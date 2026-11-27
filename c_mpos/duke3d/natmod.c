@@ -20,6 +20,7 @@
 //   start(asset, asset_name, config_dir, now_ms)         boot the engine
 //   tick(now_ms)                                        run one engine frame
 //   key(code, pressed)                                  queue a Duke key event
+//   audio_mix(buffer)                                   drain the engine's PCM
 //   stop()                                              stop presenting
 //   quit_requested()                                    the engine wants out
 //   width() / height()                                  engine resolution
@@ -40,6 +41,7 @@
 #include "duke3d.h"
 #include "duke_libc.h"
 #include "duke_platform.h"
+#include "duke_audio.h"
 #include "../../core_abi.h"
 #include "duke_data_init.h"
 
@@ -565,6 +567,7 @@ static mp_obj_t nat_start(size_t n_args, const mp_obj_t *args) {
     argv[0] = (char *)"duke3d";
     argv[1] = NULL;
     duke_platform_set_running(0);
+    mpos_audio_reset();
     duke_engine_main(1, argv);
     duke_platform_set_running(1);
     g_created = 1;
@@ -581,12 +584,26 @@ static mp_obj_t nat_tick(mp_obj_t now_obj) {
     if (!duke_run_frame()) {
         g_quit = 1;
     }
+    mpos_audio_produce();
     if (rg_system_should_exit() || mpos_libc_exit_requested()) {
         g_quit = 1;
     }
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(nat_tick_obj, nat_tick);
+
+// The engine task mixed these samples during tick(); the host only copies
+// them out. Same split as the core ABI's audio_mix().
+static mp_obj_t nat_audio_mix(mp_obj_t buffer) {
+    mp_buffer_info_t info;
+    mp_get_buffer_raise(buffer, &info, MP_BUFFER_WRITE);
+    const int frames = (int)(info.len / sizeof(int16_t));
+    if (frames <= 0) {
+        return mp_obj_new_int(0);
+    }
+    return mp_obj_new_int(mpos_audio_drain((int16_t *)info.buf, frames));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(nat_audio_mix_obj, nat_audio_mix);
 
 static mp_obj_t nat_key(mp_obj_t code_obj, mp_obj_t pressed_obj) {
     const int next = (g_key_head + 1) % NATMOD_MAX_KEYS;
@@ -606,6 +623,7 @@ static mp_obj_t nat_stop(void) {
     duke_platform_set_running(0);
     g_key_head = 0;
     g_key_tail = 0;
+    mpos_audio_stop();
     // The engine's timer keeps the base it was installed with, and keeps it in
     // the module's BSS across sessions. A later start() would then neither
     // re-install it nor take the clock it is given as its base: a test that
@@ -782,6 +800,7 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw,
     mp_store_global(MP_QSTR_surface, MP_OBJ_FROM_PTR(&nat_surface_obj));
     mp_store_global(MP_QSTR_start, MP_OBJ_FROM_PTR(&nat_start_obj));
     mp_store_global(MP_QSTR_tick, MP_OBJ_FROM_PTR(&nat_tick_obj));
+    mp_store_global(MP_QSTR_audio_mix, MP_OBJ_FROM_PTR(&nat_audio_mix_obj));
     mp_store_global(MP_QSTR_key, MP_OBJ_FROM_PTR(&nat_key_obj));
     mp_store_global(MP_QSTR_stop, MP_OBJ_FROM_PTR(&nat_stop_obj));
     mp_store_global(MP_QSTR_quit_requested,

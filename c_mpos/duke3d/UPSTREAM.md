@@ -210,3 +210,27 @@ and re-apply the MPOS shims, not from this copy.
 3. Add a canary around `ylookup`/`lastx` in a debug build and assert the view
    never writes outside them (or run a profile with a small `MAXYDIM` to
    reproduce).
+
+## audiolib (sound effects)
+
+`audiolib/` carries the mixer from the same upstream tree
+(`components/audiolib/`) in the form DukeNano3D builds for ESP32:
+`fx_man.c`, `multivoc.c`, `mv_mix.c`, `mvreverb.c`, `pitch.c`, `dsl.c`,
+`ll_man.c`, `user.c`, `nodpmi.c`. `usrhooks.c` is not included because the
+engine's own `Game/sounds.c` already defines `USRHOOKS_GetMem/FreeMem`.
+`multivoc.c`'s `MV_DecodeWAVIMAADPCM` is what decodes the compacted GRP's
+2-bit IMA ADPCM WAVs (`duke3d_compact_grp.py --adpcmwav --adpcmwidth 2`).
+
+Local changes, all needed by a core with no DOS and no device:
+
+* `fx_man.c`: `FX_VoiceAvailable()` refuses every sound until
+  `mpos_audio_wanted()` (`core/duke_audio.c`) says the host has drained the
+  PCM ring, so a board with no output loads and decodes nothing;
+* `dsl.c`, `multivoc.c`, `mvreverb.c`: include `esp_attr.h` (the core's
+  `IRAM_ATTR` is empty; the headers they pull in do not define it);
+* `nodpmi.c`: the DOS-memory shim keeps a handle table instead of storing the
+  pointer in the `int` descriptor (a 64-bit host cannot fit in one), and
+  reports a failed `malloc` as `DPMI_Error`.
+
+Music (`opl_music.c`/`oplplayer.c`/`dbopl.c`/`gmtimbre.c`) is not ported yet;
+`core/duke_audio.c` keeps the `MUSIC_*` stubs.

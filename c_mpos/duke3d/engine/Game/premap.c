@@ -34,6 +34,7 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #include "rg_system.h"
 #ifdef MPOS_CORE
 #include "duke_platform.h"
+#include "duke_audio.h"
 #endif
 
 
@@ -271,6 +272,10 @@ void precachenecessarysounds(void)
     printf("precachenecessarysounds: %ld\n", (long)SoundToggle);
 
     if (FXDevice == NumSoundCards) return;
+    // No PCM output (or no host drain yet): keep the level's samples out of
+    // the tile cache and out of start-up. They load on demand if the host
+    // asks for audio later.
+    if (!mpos_audio_wanted()) return;
     j = 0;
 
     for(i=0;i<NUM_SOUNDS;i++)

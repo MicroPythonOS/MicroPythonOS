@@ -313,7 +313,12 @@ def replace_identifier(text, name, replacement):
                 continue
         match = pattern.match(text, i)
         boundary_ok = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
-        if match and boundary_ok and text[i - 1:i] not in (".", ">"):
+        # A member access keeps its name. `a.b` and `p->b` are member reads;
+        # `a>b` is a comparison, so `>` alone is not enough to skip (mvreverb.c
+        # has `if(CurrAddr>delay-1)`).
+        member_access = text[i - 1:i] == "." or (
+            text[i - 1:i] == ">" and i >= 2 and text[i - 2] == "-")
+        if match and boundary_ok and not member_access:
             out.append(replacement)
             i = match.end()
             continue
@@ -648,10 +653,12 @@ def transform_file(path, out_path, stem, text=None):
             # A function-pointer declaration has no declarator at the end of
             # the text (`static void (*p)(void) = NULL;`), so the declarator
             # regex in parse_declaration refuses it. It is a plain BSS object
-            # with a zero initialiser; drop the `static` and the NULL.
+            # with a zero initialiser (or none at all); drop the `static` and
+            # the NULL.
             pointer = re.search(r"\(\s*\*\s*([A-Za-z_]\w*)\s*\)", statement)
             is_static = re.search(r"^\s*static\b", statement) is not None
-            zero = re.search(r"=\s*(0|NULL|false)\s*;\s*$", statement) is not None
+            equals = re.search(r"=\s*(.*?)\s*;\s*$", statement, re.S)
+            zero = equals is None or equals.group(1) in ("0", "NULL", "false")
             if pointer is not None and is_static and zero and not conditional:
                 name = pointer.group(1)
                 public = "%s__%s" % (name, stem)

@@ -200,13 +200,11 @@ void CONFIG_SetDefaults( void )
    FXDevice = SoundScape;
    MusicDevice = Adlib;
 #ifdef MPOS_CORE
-   /* The MaTouch (and the Waveshare panels) have no audio output at all, and a
-    * core has no audiolib: sound is off. That also stops the engine reading
-    * every sound lump into the tile cache at start-up, which is real RAM and
-    * real load time on a 320x200 frame budget. */
-   FXDevice = NumSoundCards;
+   /* Sound effects use the engine's own audiolib (see core/duke_audio.c).
+    * A board with no PCM output never gets a drained ring, so
+    * FX_VoiceAvailable() refuses every sound and nothing is loaded or
+    * decoded; a board with one gets the mixer. Music has no player yet. */
    MusicDevice = NumSoundCards;
-   SoundToggle = 0;
    MusicToggle = 0;
    ScreenWidth = 320;
    ScreenHeight = 200;

@@ -11,7 +11,9 @@ through the instruction cache instead of having to fit in IRAM.
 engine/        DukeNano3D's Game/, Engine/ and SDL/ sources (unchanged except
                where noted). The platform code that talked to retro-go lives
                in core/ instead.
-audiolib/      the headers the engine includes (fx_man.h, music.h, ...).
+audiolib/      the engine's sound library: its mixer (multivoc/mv_mix), the
+               Adlib decoder for the compacted GRP's 2-bit IMA ADPCM WAVs, and
+               the headers the engine includes (fx_man.h, music.h, ...).
 core/          the port:
   duke_core.c      entry table, .data copy, init/tick/stop, fatal-error jump
   duke_platform.c  the retro-go names the engine still uses, on the ABI
@@ -21,7 +23,8 @@ core/          the port:
   sdl_event.c      ABI key queue -> SDL events
   sdl_system.c     clock/delay/error/mutex shims
   sdl_input.c      "no joysticks"
-  duke_audio.c     link-time FX_/MUSIC_ stubs (sound is off; see below)
+  duke_audio.c     SDL's audio device as a PCM ring: the engine task mixes,
+                   the MicroPython task drains (see Audio below)
   lodepng.c/.h     the compacted GRP stores 900+ tiles as PNG
   duke_core.ld     fixed-address link script
 build_duke_core.sh builds build_core/esp32s3.xip
@@ -40,9 +43,9 @@ The engine is the DukeNano3D source, with a small set of host seams:
 * `Game/global.c` / `Game/game.c`: `Error()` and `gameexit()` record the exit
   and jump out instead of deleting a FreeRTOS task. There is no process to end,
   and returning into the engine after `ShutDown()` would run on freed memory.
-* `Game/config.c`: sound is off (`FXDevice = NumSoundCards`), which also stops
-  the engine caching every sample at start-up, and the screen defaults to
-  320x200.
+* `Game/config.c`: sound effects are on (`FXDevice` stays at the engine's
+  default, `SoundScape`); music stays off until the OPL player is ported. The
+  screen defaults to 320x200.
 * `Engine/tiles.c`: the DEF parse is a long C-only loop, so it yields every 32
   entries (`duke_platform_idle()`); without that the idle task is starved and
   the interrupt watchdog panics during start-up.
@@ -190,11 +193,28 @@ carries the remaining bounds.
 
 ## Audio
 
-The panels this targets (MaTouch, Waveshare) have no audio output. The engine
-still calls `FX_*`/`MUSIC_*`, so `duke_audio.c` provides them as stubs and
-`audio_mix()` returns silence. Porting audiolib (a 33k-line DOS mixer) or
-synthesising the engine's 8-bit samples through the host's mixer is a separate
-step; it is not on the load path.
+Sound effects use the engine's own audiolib (`audiolib/`: fx_man + multivoc),
+which already decodes the 2-bit IMA ADPCM WAVs the compacted GRP stores. There
+is no device inside a core, so `core/duke_audio.c` presents SDL's audio
+interface as a mono PCM ring at 11025 Hz: the engine task mixes into it during
+its frame, and the MicroPython task only copies samples out for the sink it
+opened. Keeping the mixer on the engine's task is what makes the shared state
+safe: the voices, the sample pointers into the tile cache and the completion
+callbacks that release its locks (`TestCallBack`) are never touched from two
+threads, and a callback that ends a voice still runs next to the engine.
+
+Two consequences:
+
+* the engine spends no time on audio when there is no sink. `FX_VoiceAvailable()`
+  refuses every sound until the host has drained the ring once, so a board with
+  no PCM output (the MaTouch, the Waveshares) never loads or decodes a sample;
+* the frame pays for the mixing: on the worker core it runs after the engine's
+  own work, in a burst the size of the frame's elapsed audio. That is why the
+  ring exists rather than a callback the engine calls itself.
+
+Music is not ported yet. `MUSIC_*` are still silent stubs and `MusicDevice`
+stays `NumSoundCards`; the engine's `.mid` files are in the GRP for when the
+OPL player lands.
 
 ## Desktop native module
 

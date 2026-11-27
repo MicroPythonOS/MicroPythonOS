@@ -1,156 +1,163 @@
-// Link-time audio for a badge with no sound.
+// Sound effects for the core: the engine's own audiolib, on top of a PCM ring.
 //
-// Duke's sound engine (audiolib) is a 33k-line DOS library with its own mixer,
-// DMA and OPL synth; none of it applies here, and the panels this runs on (the
-// MaTouch, the Waveshares) have no audio output. The engine still references
-// every FX_/MUSIC_ symbol from sounds.c and its menus, so they exist and do
-// nothing: FXDevice is NumSoundCards (see CONFIG_SetDefaults), which makes the
-// engine skip loading samples entirely.
+// The mixer is the DukeNano3D port's fx_man/multivoc stack (see audiolib/),
+// not a new one: it already decodes the 2-bit IMA ADPCM WAVs the compacted GRP
+// stores, and its pitch/priority/3D-volume rules are the engine's own. What it
+// expects from a host is a device that calls back for the next buffer; there is
+// none here, so SDL_OpenAudio only records the callback and mpos_audio_produce()
+// runs it for the samples the frame's elapsed time needs.
 //
-// A board with an I2S codec can grow a real mixer later: the core ABI already
-// has audio_mix(), and the engine's samples are 8-bit WAV/VOC in the GRP.
+// A worker core runs the engine on its own task while the MicroPython task
+// presents frames, so the two halves must not share mixer state: the voices,
+// the sample pointers into the tile cache and the engine's completion callback
+// (TestCallBack, which releases its cache locks) all stay on the engine task.
+// The only thing that crosses over is finished PCM, in a ring the host drains.
+//
+// On a board with no PCM output the host never drains, mpos_audio_wanted()
+// stays false and FX_VoiceAvailable() (fx_man.c) refuses every sound, so the
+// engine loads, decodes and mixes nothing at all.
 
 #include <stdint.h>
+#include <string.h>
 
+#include "duke_audio.h"
+#include "duke_platform.h"
 #include "fx_man.h"
 #include "music.h"
 #include "SDL_audio.h"
 
-char *FX_ErrorString(int ErrorNumber) {
-    (void)ErrorNumber;
-    return (char *)"no audio output";
+#define MPOS_AUDIO_RATE 11025
+#define MPOS_AUDIO_RING 8192  /* samples, ~740 ms at 11025 Hz */
+#define MPOS_AUDIO_MAX_MS 250 /* a stalled frame does not dump seconds of PCM */
+
+/* int16 samples; a power of two, indexed with a mask. */
+static int16_t s_ring[MPOS_AUDIO_RING];
+static volatile uint32_t s_head; /* written by the engine task */
+static volatile uint32_t s_tail; /* written by the MicroPython task */
+static volatile int s_wanted;    /* the host has pulled audio at least once */
+
+static void (*s_callback)(void *userdata, Uint8 *stream, int len);
+static void *s_userdata;
+static uint32_t s_last_ms;
+static int s_clocked;
+
+void mpos_audio_reset(void) {
+    s_head = 0;
+    s_tail = 0;
+    s_wanted = 0;
+    s_clocked = 0;
+    s_callback = NULL;
+    s_userdata = NULL;
 }
 
-int FX_SetupCard(int SoundCard, fx_device *device) {
-    (void)SoundCard;
-    (void)device;
-    return FX_Error;
+int mpos_audio_wanted(void) {
+    return s_wanted;
 }
 
-int FX_GetBlasterSettings(fx_blaster_config *blaster) {
-    (void)blaster;
-    return FX_Error;
+void mpos_audio_stop(void) {
+    // Release the voices and the decoded ADPCM samples into the engine's heap
+    // while it is still the heap they came from. A natmod relaunch resets that
+    // heap, and freeing the old pointers afterwards corrupts the new one.
+    FX_Shutdown();
+    mpos_audio_reset();
 }
 
-int FX_SetupSoundBlaster(fx_blaster_config blaster, int *MaxVoices,
-                         int *MaxSampleBits, int *MaxChannels) {
-    (void)blaster; (void)MaxVoices; (void)MaxSampleBits; (void)MaxChannels;
-    return FX_Error;
+/* -- the engine side -------------------------------------------------------- */
+
+void mpos_audio_produce(void) {
+    if (s_callback == NULL) {
+        return;
+    }
+    const uint32_t now = duke_platform_ticks();
+    if (!s_clocked) {
+        s_clocked = 1;
+        s_last_ms = now;
+        return;
+    }
+    uint32_t elapsed = now - s_last_ms;
+    s_last_ms = now;
+    if (!s_wanted || elapsed == 0) {
+        return;
+    }
+    if (elapsed > MPOS_AUDIO_MAX_MS) {
+        elapsed = MPOS_AUDIO_MAX_MS;
+    }
+    int frames = (int)((elapsed * MPOS_AUDIO_RATE) / 1000u);
+    int space = MPOS_AUDIO_RING - (int)(s_head - s_tail);
+    if (frames > space) {
+        frames = space;
+    }
+    while (frames > 0) {
+        const uint32_t head = s_head;
+        const int index = (int)(head & (MPOS_AUDIO_RING - 1));
+        int count = MPOS_AUDIO_RING - index;
+        if (count > frames) {
+            count = frames;
+        }
+        s_callback(s_userdata, (Uint8 *)(s_ring + index), count * 2);
+        __sync_synchronize();
+        s_head = head + (uint32_t)count;
+        frames -= count;
+    }
 }
 
-int FX_Init(int SoundCard, int numvoices, int numchannels, int samplebits,
-            unsigned mixrate) {
-    (void)SoundCard; (void)numvoices; (void)numchannels; (void)samplebits;
-    (void)mixrate;
-    return FX_Ok;
+/* -- the MicroPython side --------------------------------------------------- */
+
+int mpos_audio_drain(int16_t *dst, int frames) {
+    if (dst == NULL || frames <= 0) {
+        return 0;
+    }
+    s_wanted = 1;
+    const uint32_t head = s_head;
+    const uint32_t tail = s_tail;
+    int available = (int)(head - tail);
+    if (available > frames) {
+        available = frames;
+    }
+    const int index = (int)(tail & (MPOS_AUDIO_RING - 1));
+    int first = MPOS_AUDIO_RING - index;
+    if (first > available) {
+        first = available;
+    }
+    if (first > 0) {
+        memcpy(dst, s_ring + index, (size_t)first * sizeof(int16_t));
+    }
+    if (available > first) {
+        memcpy(dst + first, s_ring,
+               (size_t)(available - first) * sizeof(int16_t));
+    }
+    if (available < frames) {
+        memset(dst + available, 0,
+               (size_t)(frames - available) * sizeof(int16_t));
+    }
+    __sync_synchronize();
+    s_tail = tail + (uint32_t)available;
+    return available;
 }
 
-int FX_Shutdown(void) { return FX_Ok; }
-int FX_SetCallBack(void (*function)(int32_t)) { (void)function; return FX_Ok; }
-void FX_SetVolume(int volume) { (void)volume; }
-int FX_GetVolume(void) { return 0; }
-void FX_SetReverseStereo(int setting) { (void)setting; }
-int FX_GetReverseStereo(void) { return 0; }
-void FX_SetReverb(int reverb) { (void)reverb; }
-void FX_SetFastReverb(int reverb) { (void)reverb; }
-int FX_GetMaxReverbDelay(void) { return 0; }
-int FX_GetReverbDelay(void) { return 0; }
-void FX_SetReverbDelay(int delay) { (void)delay; }
+/* -- SDL's audio device, as dsl.c asks for it ------------------------------- */
 
-int FX_VoiceAvailable(int priority) { (void)priority; return 0; }
-int FX_EndLooping(int handle) { (void)handle; return FX_Ok; }
-int FX_SetPan(int handle, int vol, int left, int right) {
-    (void)handle; (void)vol; (void)left; (void)right; return FX_Ok;
-}
-int FX_SetPitch(int handle, int pitchoffset) {
-    (void)handle; (void)pitchoffset; return FX_Ok;
-}
-int FX_SetFrequency(int handle, int frequency) {
-    (void)handle; (void)frequency; return FX_Ok;
+int SDL_OpenAudio(SDL_AudioSpec *desired, SDL_AudioSpec *obtained) {
+    if (desired == NULL || desired->callback == NULL) {
+        return -1;
+    }
+    s_callback = desired->callback;
+    s_userdata = desired->userdata;
+    s_clocked = 0;
+    if (obtained != NULL) {
+        *obtained = *desired;
+    }
+    return 0;
 }
 
-int FX_PlayVOC(uint8_t *ptr, int pitchoffset, int vol, int left, int right,
-               int priority, uint32_t callbackval) {
-    (void)ptr; (void)pitchoffset; (void)vol; (void)left; (void)right;
-    (void)priority; (void)callbackval;
-    return FX_Warning;
-}
+void SDL_PauseAudio(int pause_on) { (void)pause_on; }
+void SDL_CloseAudio(void) {}
+void set_overclock_safe(int level) { (void)level; }
 
-int FX_PlayLoopedVOC(uint8_t *ptr, int loopstart, int loopend,
-                     int pitchoffset, int vol, int left, int right,
-                     int priority, uint32_t callbackval) {
-    (void)ptr; (void)loopstart; (void)loopend; (void)pitchoffset; (void)vol;
-    (void)left; (void)right; (void)priority; (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_PlayWAV(uint8_t *ptr, int pitchoffset, int vol, int left, int right,
-               int priority, uint32_t callbackval) {
-    (void)ptr; (void)pitchoffset; (void)vol; (void)left; (void)right;
-    (void)priority; (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_PlayLoopedWAV(uint8_t *ptr, int loopstart, int loopend,
-                     int pitchoffset, int vol, int left, int right,
-                     int priority, uint32_t callbackval) {
-    (void)ptr; (void)loopstart; (void)loopend; (void)pitchoffset; (void)vol;
-    (void)left; (void)right; (void)priority; (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_PlayVOC3D(uint8_t *ptr, int pitchoffset, int angle, int distance,
-                 int priority, uint32_t callbackval) {
-    (void)ptr; (void)pitchoffset; (void)angle; (void)distance; (void)priority;
-    (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_PlayWAV3D(uint8_t *ptr, int pitchoffset, int angle, int distance,
-                 int priority, uint32_t callbackval) {
-    (void)ptr; (void)pitchoffset; (void)angle; (void)distance; (void)priority;
-    (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_PlayRaw(uint8_t *ptr, uint32_t length, uint32_t rate, int pitchoffset,
-               int vol, int left, int right, int priority,
-               uint32_t callbackval) {
-    (void)ptr; (void)length; (void)rate; (void)pitchoffset; (void)vol;
-    (void)left; (void)right; (void)priority; (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_PlayLoopedRaw(uint8_t *ptr, uint32_t length, char *loopstart,
-                     char *loopend, uint32_t rate, int pitchoffset, int vol,
-                     int left, int right, int priority, uint32_t callbackval) {
-    (void)ptr; (void)length; (void)loopstart; (void)loopend; (void)rate;
-    (void)pitchoffset; (void)vol; (void)left; (void)right; (void)priority;
-    (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_Pan3D(int handle, int angle, int distance) {
-    (void)handle; (void)angle; (void)distance; return FX_Ok;
-}
-int FX_SoundActive(int handle) { (void)handle; return 0; }
-int FX_SoundsPlaying(void) { return 0; }
-int FX_StopSound(int handle) { (void)handle; return FX_Ok; }
-int FX_StopAllSounds(void) { return FX_Ok; }
-
-int FX_StartDemandFeedPlayback(void (*function)(char **ptr, uint32_t *length),
-                               int rate, int pitchoffset, int vol, int left,
-                               int right, int priority, uint32_t callbackval) {
-    (void)function; (void)rate; (void)pitchoffset; (void)vol; (void)left;
-    (void)right; (void)priority; (void)callbackval;
-    return FX_Warning;
-}
-
-int FX_StartRecording(int MixRate, void (*function)(char *ptr, int length)) {
-    (void)MixRate; (void)function;
-    return FX_Error;
-}
-void FX_StopRecord(void) {}
+/* -- music is the next step ------------------------------------------------- */
+/* The engine asks for these from its menus and from sounds.c even while
+ * MusicDevice is NumSoundCards; they stay silent until the OPL player is
+ * ported (see the audio plan). */
 
 char *MUSIC_ErrorString(int ErrorNumber) {
     (void)ErrorNumber;
@@ -197,13 +204,3 @@ void MUSIC_RerouteMidiChannel(int channel,
 }
 void MUSIC_RegisterTimbreBank(unsigned char *timbres) { (void)timbres; }
 void PlayMusic(char *filename) { (void)filename; }
-
-// The SDL shims the engine references (SDL_audio.h). They keep the old
-// interface so sounds.c compiles; nothing is mixed.
-int SDL_OpenAudio(SDL_AudioSpec *desired, SDL_AudioSpec *obtained) {
-    (void)desired; (void)obtained;
-    return -1;
-}
-void SDL_PauseAudio(int pause_on) { (void)pause_on; }
-void SDL_CloseAudio(void) {}
-void set_overclock_safe(int level) { (void)level; }

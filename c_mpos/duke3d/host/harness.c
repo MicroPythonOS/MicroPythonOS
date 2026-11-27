@@ -36,6 +36,10 @@ static int s_height = 200;
 
 static uint16_t s_frame[320 * 200];
 static uint32_t s_now;
+
+// The host harness links glibc's allocator, not core/duke_libc.c's heap, so
+// the engine's tile-cache diagnostics need this one answer from it.
+size_t mpos_heap_free(void) { return 0; }
 static uint32_t s_frames;
 static int s_dump_at;
 static const char *s_dump_path;

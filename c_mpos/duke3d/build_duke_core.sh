@@ -41,7 +41,7 @@ CFLAGS="$CFLAGS -Wno-error=implicit-function-declaration -Wno-error=implicit-int
 CFLAGS="$CFLAGS -Wno-error=return-mismatch -Wno-error=pointer-sign"
 
 sources=""
-for src in engine/Game/*.c engine/Engine/*.c core/*.c ../doom/mpos_printf.c; do
+for src in engine/Game/*.c engine/Engine/*.c core/*.c audiolib/*.c ../doom/mpos_printf.c; do
     case "$src" in
         *filesystem.c.old|*multi.c.old) continue ;;
         # dummy_multi.c and mmulti.c both define the network globals; same for

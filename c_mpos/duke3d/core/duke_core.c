@@ -24,6 +24,7 @@
 #include "duke3d.h"
 #include "duke_libc.h"
 #include "duke_platform.h"
+#include "duke_audio.h"
 #include "../../core_abi.h"
 
 // The engine's split entry points (game.c).
@@ -85,6 +86,7 @@ static int core_init(const mpos_core_abi_t *abi, const char *asset_name,
     s_initialised = 0;
     s_finished = 0;
     s_stopped = 0;
+    mpos_audio_reset();
 
     // Initialised globals first: the libc's own state is .bss, but the engine
     // has real .data (default tables, key names) and nothing may read it
@@ -182,6 +184,7 @@ static void core_tick(const mpos_core_abi_t *abi, uint32_t now_ms) {
     }
     duke_platform_add_engine(abi->now_ms(abi->host) - engine_started);
     s_fatal_armed = 0;
+    mpos_audio_produce();
     if (s_finished) {
         s_initialised = 0;
     }
@@ -196,10 +199,9 @@ static void core_stop(const mpos_core_abi_t *abi) {
 }
 
 static void core_audio_mix(int16_t *dst, int frames) {
-    // No audio output on the panels this engine targets; see duke_audio.c.
-    if (dst != NULL && frames > 0) {
-        memset(dst, 0, (size_t)frames * sizeof(int16_t));
-    }
+    // The engine task filled this ring; the voices and the engine's own
+    // completion callbacks stay on that task (see core/duke_audio.c).
+    mpos_audio_drain(dst, frames);
 }
 
 static int core_quit_requested(void) {

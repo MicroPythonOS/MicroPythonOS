@@ -40,6 +40,21 @@ CORE_SOURCES = (
     "sdl_video.c",
 )
 
+# The engine's own sound library (audiolib/). It is written as a plain C
+# library with its own mixer, and multivoc.c already decodes the 2-bit IMA
+# ADPCM WAVs the compacted GRP stores.
+AUDIO_SOURCES = (
+    "dsl.c",
+    "fx_man.c",
+    "ll_man.c",
+    "multivoc.c",
+    "mv_mix.c",
+    "mvreverb.c",
+    "nodpmi.c",
+    "pitch.c",
+    "user.c",
+)
+
 # Engine sources, matching build_duke_core.sh: the stub networking file is the
 # one that is not built (mmulti.c/network.c are the pair the core keeps).
 SKIP = {
@@ -90,6 +105,8 @@ def sources():
             yield os.path.join(path, name), os.path.join("gen", out, name)
     for name in CORE_SOURCES:
         yield os.path.join(ROOT, "core", name), os.path.join("gen", name)
+    for name in AUDIO_SOURCES:
+        yield os.path.join(ROOT, "audiolib", name), os.path.join("gen", name)
 
 
 def main():

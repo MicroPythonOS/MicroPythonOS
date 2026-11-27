@@ -16,6 +16,11 @@ CORE = \
 	gen/duke_audio.c gen/duke_libc.c gen/duke_platform.c gen/lodepng.c \
 	gen/sdl_event.c gen/sdl_input.c gen/sdl_system.c gen/sdl_video.c
 
+# The engine's sound library (audiolib/), as prepare.py rewrote it.
+AUDIO = \
+	gen/dsl.c gen/fx_man.c gen/ll_man.c gen/multivoc.c gen/mv_mix.c \
+	gen/mvreverb.c gen/nodpmi.c gen/pitch.c gen/user.c
+
 GAME = \
 	gen/Game/actors.c gen/Game/animlib.c gen/Game/config.c \
 	gen/Game/console.c gen/Game/control.c gen/Game/cvar_defs.c \
@@ -31,7 +36,7 @@ ENGINE = \
 	gen/Engine/network.c gen/Engine/tiles.c
 
 SRC = natmod.c natmod_libc.c natmod_net.c gen/duke_data_init.c \
-	gen/mpos_printf.c $(CORE) $(GAME) $(ENGINE)
+	gen/mpos_printf.c $(CORE) $(AUDIO) $(GAME) $(ENGINE)
 
 LINK_RUNTIME = 1
 
