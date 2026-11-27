@@ -184,7 +184,12 @@ static void core_tick(const mpos_core_abi_t *abi, uint32_t now_ms) {
     }
     duke_platform_add_engine(abi->now_ms(abi->host) - engine_started);
     s_fatal_armed = 0;
-    mpos_audio_produce();
+    if (!s_finished) {
+        // A frame that ended the engine has already run ShutDown(), which
+        // frees the mixer; SDL_CloseAudio() dropped the callback, and this
+        // keeps the produce off that path entirely.
+        mpos_audio_produce();
+    }
     if (s_finished) {
         s_initialised = 0;
     }

@@ -151,7 +151,16 @@ int SDL_OpenAudio(SDL_AudioSpec *desired, SDL_AudioSpec *obtained) {
 }
 
 void SDL_PauseAudio(int pause_on) { (void)pause_on; }
-void SDL_CloseAudio(void) {}
+
+void SDL_CloseAudio(void) {
+    // The engine's ShutDown() frees the mixer's buffers through this call (a
+    // menu Quit runs it inside the frame). Drop the callback with them:
+    // mpos_audio_produce() runs after the frame and must not re-enter a
+    // freed mixer.
+    s_callback = NULL;
+    s_userdata = NULL;
+    s_clocked = 0;
+}
 void set_overclock_safe(int level) { (void)level; }
 
 /* -- music is the next step ------------------------------------------------- */

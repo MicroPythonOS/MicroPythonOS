@@ -584,7 +584,9 @@ static mp_obj_t nat_tick(mp_obj_t now_obj) {
     if (!duke_run_frame()) {
         g_quit = 1;
     }
-    mpos_audio_produce();
+    if (!g_quit) {
+        mpos_audio_produce();
+    }
     if (rg_system_should_exit() || mpos_libc_exit_requested()) {
         g_quit = 1;
     }
