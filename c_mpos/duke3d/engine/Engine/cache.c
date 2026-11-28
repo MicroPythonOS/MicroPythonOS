@@ -70,6 +70,17 @@ uint8_t  zerochar = 0;
 uint8_t* cachestart = NULL;
 int32_t cacnum = 0, agecount = 0;
 
+/* Diagnostics: the tile-cache profile is only actionable if it says how often
+ * the allocator had to take blocks away from the renderer, and how much. */
+int cache_evictions = 0;
+int cache_evicted_bytes = 0;
+int cache_alloc_failures = 0;
+
+int32_t cache_size_bytes(void)
+{
+    return cachesize;
+}
+
 typedef struct { 
     uint8_t** hand;
     int32_t leng;
@@ -78,6 +89,25 @@ cactype;
 
 EXT_RAM_BSS_ATTR cactype cac[MAXCACHEOBJECTS];
 EXT_RAM_BSS_ATTR int32_t lockrecip[200];
+
+void cache_usage(int32_t *used, int32_t *free_bytes, int32_t *largest_free)
+{
+    int32_t u = 0, f = 0, largest = 0, run = 0, i;
+    for (i = 0; i < cacnum; i++)
+    {
+        if (cac[i].lock != NULL && *cac[i].lock == 0) {
+            f += cac[i].leng;
+            run += cac[i].leng;
+            if (run > largest) largest = run;
+        } else {
+            u += cac[i].leng;
+            run = 0;
+        }
+    }
+    if (used != NULL) *used = u;
+    if (free_bytes != NULL) *free_bytes = f;
+    if (largest_free != NULL) *largest_free = largest;
+}
 
 // TC game directory
 char  game_dir[512] = { RG_BASE_PATH_ROMS "/duke3d" };
@@ -126,6 +156,7 @@ void allocache (uint8_t** newhandle, int32_t newbytes, uint8_t  *newlockptr)
 			RG_LOGW("allocache: %d bytes do not fit a %d byte cache; using a fallback tile",
 			        (int)newbytes, (int)cachesize);
 		}
+		cache_alloc_failures++;
 		return;
 	}
 
@@ -186,6 +217,7 @@ void allocache (uint8_t** newhandle, int32_t newbytes, uint8_t  *newlockptr)
 			RG_LOGW("allocache: no evictable block for %d bytes (cache %d); using a fallback tile",
 			        (int)newbytes, (int)cachesize);
 		}
+		cache_alloc_failures++;
 		return;
 	}
 
@@ -202,6 +234,8 @@ void allocache (uint8_t** newhandle, int32_t newbytes, uint8_t  *newlockptr)
             } else {
                 *cac[suckz].hand = 0;
             }
+            cache_evictions++;
+            cache_evicted_bytes += cac[suckz].leng;
         }
     }
 

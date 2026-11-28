@@ -39,7 +39,10 @@ The engine is the DukeNano3D source, with a small set of host seams:
   once per display frame. The engine's menu, level transitions and game tics
   are untouched. `load_duke3d_groupfile()` asks the host for `duke3d.grp`
   directly; the file is the activity's in-RAM GRP, served through `read_file()`.
-  The default warp is E1L1 (volume 0, level 0 - the engine's own numbering).
+  A launch stops on the title menu: `Logo()` runs with the cinematics skipped
+  (they are a blocking intro), and the blocking `playback()` menu loop is
+  replaced by a `duke_run_frame()` branch that draws the menu and feeds its
+  input, so NEW GAME/LOAD GAME start a level exactly as they do on a desktop.
 * `Game/global.c` / `Game/game.c`: `Error()` and `gameexit()` record the exit
   and jump out instead of deleting a FreeRTOS task. There is no process to end,
   and returning into the engine after `ShutDown()` would run on freed memory.
@@ -49,6 +52,12 @@ The engine is the DukeNano3D source, with a small set of host seams:
 * `Engine/tiles.c`: the DEF parse is a long C-only loop, so it yields every 32
   entries (`duke_platform_idle()`); without that the idle task is starved and
   the interrupt watchdog panics during start-up.
+* `Game/premap.c`: the level's texture preload is bounded (the HUD's half of
+  the cache, then the sectors nearest the player, then a 6 s budget). While it
+  runs the core also paints a loading bar into its own surface and presents
+  it; the activity only shows it when the presenter gets CPU between decodes,
+  so on a badge the loading screen may stay on the level's name
+  (`ENTERING ...`) for the whole preload.
 * `Engine/build.h`: `MAXSECTORS` is 1024 because E1L4 of the compacted episode
   has 557 sectors (the ESP32 size profile's 512 would overflow).
 * `Engine/engine.c`: a sprite that is not in any sector carries `MAXSECTORS` as

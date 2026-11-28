@@ -8678,26 +8678,11 @@ int main(int argc,char  **argv)
     }
 
 #ifdef MPOS_CORE
-    /* The core starts a level directly instead of playing Logo(): there is no
-     * process to return to, the intro would hold the first tick for several
-     * seconds, and the player has a MENU button to reach the menus. The
-     * activity can choose another level through its intent; these are the
-     * defaults for a plain launch. */
-    if (ud.warp_on == 0)
-    {
-        /* Episode and level numbers are 0-based here: volume 0 is E1, level 0
-         * is L1 (the game's own menu and level_file_names use that order). */
-        ud.warp_on = 1;
-        ud.m_volume_number = ud.volume_number = 0;
-#ifdef DUKE_START_LEVEL
-        /* Test builds only: the level a plain launch starts at (0 = E1L1), so
-         * a level that needs no roof puzzle to leave can be scripted. */
-        ud.m_level_number = ud.level_number = DUKE_START_LEVEL;
-#else
-        ud.m_level_number = ud.level_number = 0;
-#endif
-        ud.m_player_skill = ud.player_skill = 2;
-    }
+    /* A core opens on the title menu, as the game does: the intro cinematics
+     * are seven seconds of blocking video, and playback()'s menu loop cannot
+     * be entered because the host ticks this engine once per display frame.
+     * duke_run_frame() draws and drives the menu instead. */
+    ud.showcinematics = 0;
 #endif
 
     MAIN_LOOP_RESTART:
@@ -8810,6 +8795,7 @@ int main(int argc,char  **argv)
 		vscrn();
 	}
 
+#ifndef MPOS_CORE
     if( ud.warp_on == 0 && playback() )
     {
         FX_StopAllSounds();
@@ -8817,6 +8803,18 @@ int main(int argc,char  **argv)
         nomorelogohack = 1;
         goto MAIN_LOOP_RESTART;
     }
+#else
+    if (ud.warp_on == 0)
+    {
+        /* Logo() has set the title palette and started the theme. What
+         * playback() would do next is the blocking menu loop, which a core
+         * cannot enter: park the engine on the main menu and let
+         * duke_run_frame() draw and drive it. */
+        ud.reccnt = 0;
+        ps[myconnectindex].gm = MODE_MENU;
+        cmenu(0);
+    }
+#endif
 
     ud.warp_on = 0;
 
@@ -8837,7 +8835,25 @@ int duke_run_frame(void)
         return 0;
     }
 
-    	sampletimer();
+    sampletimer();
+
+#ifdef MPOS_CORE
+    /* No level yet: the engine is at the title menu, where playback() would
+     * be spinning. Draw the menu picture and let menus() take the input; the
+     * level starts inside menus() (newgame + enterlevel), and the next frame
+     * sees MODE_GAME and runs the level below. MODE_RESTART/MODE_EOL are left
+     * to the game loop further down: they arrive without MODE_GAME. */
+    if (!(ps[myconnectindex].gm & MODE_GAME)
+            && (ps[myconnectindex].gm & MODE_MENU)
+            && !(ps[myconnectindex].gm & (MODE_EOL | MODE_RESTART)))
+    {
+        drawbackground();
+        menus();
+        nextpage();
+        return 1;
+    }
+#endif
+
         if( ud.recstat == 2 || ud.multimode > 1 || ( ud.show_help == 0 && (ps[myconnectindex].gm&MODE_MENU) != MODE_MENU ) )
             if( ps[myconnectindex].gm&MODE_GAME )
 			{

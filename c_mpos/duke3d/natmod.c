@@ -804,6 +804,20 @@ static mp_obj_t nat_debug_newgame(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(nat_debug_newgame_obj, nat_debug_newgame);
 
+// What the engine is doing, without parsing debug_state()'s console text:
+// (game mode flags, episode, level, sector). A test can tell the title menu
+// (no MODE_GAME, no level) from a running level.
+static mp_obj_t nat_debug_mode(void) {
+    const int i = myconnectindex;
+    mp_obj_t items[4];
+    items[0] = mp_obj_new_int(i >= 0 && i < MAXPLAYERS ? ps[i].gm : 0);
+    items[1] = mp_obj_new_int(ud.volume_number);
+    items[2] = mp_obj_new_int(ud.level_number);
+    items[3] = mp_obj_new_int(i >= 0 && i < MAXPLAYERS ? ps[i].cursectnum : -1);
+    return mp_obj_new_tuple(4, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(nat_debug_mode_obj, nat_debug_mode);
+
 static mp_obj_t nat_debug_tilt(mp_obj_t angle_obj) {
     const int i = myconnectindex;
     if (i < 0 || i >= MAXPLAYERS) {
@@ -848,6 +862,8 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw,
                     MP_OBJ_FROM_PTR(&nat_debug_heap_kb_obj));
     mp_store_global(MP_QSTR_debug_newgame,
                     MP_OBJ_FROM_PTR(&nat_debug_newgame_obj));
+    mp_store_global(MP_QSTR_debug_mode,
+                    MP_OBJ_FROM_PTR(&nat_debug_mode_obj));
     mp_store_global(MP_QSTR_debug_tilt, MP_OBJ_FROM_PTR(&nat_debug_tilt_obj));
 
     MP_DYNRUNTIME_INIT_EXIT

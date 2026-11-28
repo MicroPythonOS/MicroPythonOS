@@ -46,6 +46,17 @@ static void tloadtile(short tilenume)
     gotpic[tilenume>>3] |= (1<<(tilenume&7));
 }
 
+/* The HUD's own tiles (weapon, status bar, fonts, effects) are drawn every
+ * frame whatever the player is looking at, so they are picked out from the
+ * level's textures and loaded first. */
+static uint8_t hudpic[(MAXTILES+7)>>3];
+
+static void thudtile(short tilenume)
+{
+    tloadtile(tilenume);
+    hudpic[tilenume>>3] |= (1<<(tilenume&7));
+}
+
 void cachespritenum(short i)
 {
     uint8_t  maxc;
@@ -174,70 +185,70 @@ void cachegoodsprites(void)
     if(ud.screen_size >= 8)
     {
         if(tiles[BOTTOMSTATUSBAR].data == NULL)
-            tloadtile(BOTTOMSTATUSBAR);
+            thudtile(BOTTOMSTATUSBAR);
         if( ud.multimode > 1)
         {
             if(tiles[FRAGBAR].data == NULL)
-                tloadtile(FRAGBAR);
+                thudtile(FRAGBAR);
             for(i=MINIFONT;i<MINIFONT+63;i++)
                 if(tiles[i].data == NULL)
-                    tloadtile(i);
+                    thudtile(i);
         }
     }
 
-    tloadtile(VIEWSCREEN);
+    thudtile(VIEWSCREEN);
 
-    for(i=STARTALPHANUM;i<ENDALPHANUM+1;i++)
-        if (tiles[i].data == NULL)
-            tloadtile(i);
+/* The small alphabet (STARTALPHANUM..) is the message/console font: it is
+ * drawn rarely, and preloading its ~96 little PNGs costs a badge seconds for
+ * glyphs a player may never see. It loads on demand. */
 
     for(i=FOOTPRINTS;i<FOOTPRINTS+3;i++)
         if (tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = BIGALPHANUM; i < BIGALPHANUM+82; i++)
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = BURNING; i < BURNING+14; i++)
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = BURNING2; i < BURNING2+14; i++)
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = CRACKKNUCKLES; i < CRACKKNUCKLES+4; i++)
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = FIRSTGUN; i < FIRSTGUN+3 ; i++ )
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = EXPLOSION2; i < EXPLOSION2+21 ; i++ )
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
-    tloadtile(BULLETHOLE);
+    thudtile(BULLETHOLE);
 
     for( i = FIRSTGUNRELOAD; i < FIRSTGUNRELOAD+8 ; i++ )
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
-    tloadtile(FOOTPRINTS);
+    thudtile(FOOTPRINTS);
 
     for( i = JIBS1; i < (JIBS5+5); i++)
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = SCRAP1; i < (SCRAP1+19); i++)
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 
     for( i = SMALLSMOKE; i < (SMALLSMOKE+4); i++)
         if(tiles[i].data == NULL)
-            tloadtile(i);
+            thudtile(i);
 }
 
 uint8_t  getsound(uint16_t num)
@@ -276,6 +287,13 @@ void precachenecessarysounds(void)
     // the tile cache and out of start-up. They load on demand if the host
     // asks for audio later.
     if (!mpos_audio_wanted()) return;
+#ifdef MPOS_CORE
+    /* A badge's cache cannot hold the level's textures and every sample at
+     * once; precaching the samples evicts tiles now and is itself evicted by
+     * the texture preload a moment later. FX_PlaySound() loads a sample on
+     * first use, which is one short read in the frame it is first heard. */
+    return;
+#endif
     j = 0;
 
     for(i=0;i<NUM_SOUNDS;i++)
@@ -292,10 +310,82 @@ void precachenecessarysounds(void)
 }
 
 
+#ifdef MPOS_CORE
+/* Entering a level decodes its textures, which is most of the wait on a badge
+ * (about 15 of 22 s). The picture is otherwise frozen, so paint a bar and a
+ * percentage over the loading screen as the tiles land. This runs on the
+ * engine's own task, so it only touches the engine's surface: the host
+ * presents whatever has been published. */
+static uint32_t s_loading_drawn_ms;
+
+static int s_bar_drawn;
+
+static void loading_progress_draw(int permille)
+{
+    s_bar_drawn++;
+    int x, y, fill;
+    uint8_t *row;
+    char text[24];
+
+    const int bar_w = xdim * 5 / 8;
+    const int bar_h = ydim / 25;
+    const int bar_x = (xdim - bar_w) / 2;
+    const int bar_y = ydim - ydim / 4;
+
+    if (frameplace == NULL || xdim <= 0 || ydim <= 0) return;
+    if (permille < 0) permille = 0;
+    if (permille > 1000) permille = 1000;
+
+    for (y = bar_y - ydim / 10; y < bar_y + bar_h + ydim / 30; y++)
+    {
+        row = frameplace + ylookup[y];
+        memset(row + bar_x - 20, 0, bar_w + 40);
+    }
+
+    for (y = bar_y - 2; y < bar_y + bar_h + 2; y++)
+    {
+        row = frameplace + ylookup[y];
+        memset(row + bar_x - 2, 15, bar_w + 4);
+    }
+    for (y = bar_y; y < bar_y + bar_h; y++)
+    {
+        row = frameplace + ylookup[y];
+        memset(row + bar_x, 0, bar_w);
+    }
+    fill = (permille * bar_w) / 1000;
+    if (fill > 0)
+    {
+        for (y = bar_y; y < bar_y + bar_h; y++)
+        {
+            row = frameplace + ylookup[y];
+            memset(row + bar_x, 15, fill);
+        }
+    }
+
+    sprintf(text, "LOADING %d%%", (permille + 5) / 10);
+    gametext(xdim / 2, bar_y - ydim / 20 - 4, text, 0, 2 + 8 + 16);
+}
+
+/* A present costs the panel transfer, so the bar moves at most every 400 ms. */
+static void loading_progress(int permille)
+{
+    const uint32_t now = duke_platform_ticks();
+    if (permille < 1000 && s_loading_drawn_ms != 0
+            && (uint32_t)(now - s_loading_drawn_ms) < 800)
+        return;
+    s_loading_drawn_ms = now;
+    loading_progress_draw(permille);
+    nextpage();
+    duke_platform_yield_slice();
+}
+#endif
+
 void cacheit(void)
 {
     short i,j;
     const uint32_t cache_started = duke_platform_ticks();
+
+    clearbufbyte(hudpic, sizeof(hudpic), 0L);
 
     precachenecessarysounds();
 
@@ -347,36 +437,298 @@ void cacheit(void)
             (unsigned)(duke_platform_ticks() - cache_started));
 }
 
+/* The tiles one sector draws: its floor, ceiling, walls and sprites. */
+static int s_cache_loaded, s_cache_total, s_cache_full;
+static uint32_t s_cache_started, s_cache_budget_ms;
+
+/* The preload is a guess about where the player will go. A few seconds of it
+ * buys the nearest rooms; decoding the whole cache took 13 s on a badge, which
+ * is a third of the wait for a level you are about to play. */
+#ifndef CACHE_PRELOAD_BUDGET_MS
+#define CACHE_PRELOAD_BUDGET_MS 6000
+#endif
+
+static int32_t cache_used_bytes(void)
+{
+    int32_t used = 0;
+    cache_usage(&used, NULL, NULL);
+    return used;
+}
+
+/* The HUD's share of the cache. It is drawn every frame, but a level whose own
+ * room has no textures left is worse than a status bar that decodes one glyph
+ * when it is first shown. */
+static int32_t s_cache_hud_limit;
+
+static void cache_load(short tilenume)
+{
+    if (s_cache_full) return;
+    if ((uint32_t)tilenume >= (uint32_t)MAXTILES) return;
+    if (tiles[tilenume].data != NULL) return;
+    loadtile(tilenume);
+    s_cache_loaded++;
+    if ((s_cache_loaded & 7) == 0)
+    {
+        getpackets();
+        _idle();
+        if (s_cache_total > 0)
+            duke_platform_progress(s_cache_loaded * 1000 / s_cache_total,
+                                   "Textures");
+#ifdef MPOS_CORE
+        loading_progress(s_cache_total > 0
+                         ? s_cache_loaded * 1000 / s_cache_total : 1000);
+#endif
+        if (s_cache_hud_limit > 0 && cache_used_bytes() >= s_cache_hud_limit)
+            s_cache_full = 1;
+        else if (s_cache_budget_ms > 0
+                && (uint32_t)(duke_platform_ticks() - s_cache_started)
+                   >= s_cache_budget_ms)
+            s_cache_full = 1;
+    }
+}
+
+static void cache_load_sector(short s)
+{
+    int32_t i, j;
+    if (s < 0 || s >= numsectors) return;
+    cache_load(sector[s].floorpicnum);
+    cache_load(sector[s].ceilingpicnum);
+    for (i = sector[s].wallptr; i < sector[s].wallptr + sector[s].wallnum; i++)
+    {
+        cache_load(wall[i].picnum);
+        if (wall[i].overpicnum >= 0)
+            cache_load(wall[i].overpicnum);
+    }
+    for (j = headspritesect[s]; j >= 0; j = nextspritesect[j])
+        cache_load(sprite[j].picnum);
+}
+
+/* The level walks outward from the player's sector. The preload cannot hold it
+ * all, so the sectors are chosen from the far end backwards: the ones that fit
+ * are the nearest ones, and they are loaded last, which is what the cache
+ * keeps. Nothing is evicted on the way. */
+static uint8_t s_cache_counted[(MAXTILES + 7) >> 3];
+
+static int32_t cache_sector_bytes(short s)
+{
+    int32_t bytes = 0, i, j;
+    if (s < 0 || s >= numsectors) return 0;
+#define COUNT_TILE(t)                                                     \
+    do {                                                                  \
+        const int32_t t_ = (t);                                           \
+        if ((uint32_t)t_ < (uint32_t)MAXTILES                             \
+                && !(s_cache_counted[t_ >> 3] & (1u << (t_ & 7)))         \
+                && tiles[t_].data == NULL) {                              \
+            s_cache_counted[t_ >> 3] |= (uint8_t)(1u << (t_ & 7));        \
+            bytes += tiles[t_].dim.width * tiles[t_].dim.height;          \
+        }                                                                 \
+    } while (0)
+    COUNT_TILE(sector[s].floorpicnum);
+    COUNT_TILE(sector[s].ceilingpicnum);
+    for (i = sector[s].wallptr; i < sector[s].wallptr + sector[s].wallnum; i++)
+    {
+        COUNT_TILE(wall[i].picnum);
+        if (wall[i].overpicnum >= 0) COUNT_TILE(wall[i].overpicnum);
+    }
+    for (j = headspritesect[s]; j >= 0; j = nextspritesect[j])
+        COUNT_TILE(sprite[j].picnum);
+#undef COUNT_TILE
+    return bytes;
+}
+
+static int cache_order_near_sectors(short *order, uint8_t *seen)
+{
+    int count = 0, head = 0;
+    const int start = ps[myconnectindex].cursectnum;
+
+    if (start < 0 || start >= numsectors || start >= MAXSECTORS) return 0;
+    order[count++] = (short)start;
+    seen[start >> 3] |= (uint8_t)(1u << (start & 7));
+    while (head < count)
+    {
+        const short s = order[head++];
+        int w;
+        for (w = sector[s].wallptr; w < sector[s].wallptr + sector[s].wallnum; w++)
+        {
+            const short next = wall[w].nextsector;
+            if (next < 0 || next >= numsectors || next >= MAXSECTORS) continue;
+            if (seen[next >> 3] & (1u << (next & 7))) continue;
+            if (count >= MAXSECTORS) continue;
+            seen[next >> 3] |= (uint8_t)(1u << (next & 7));
+            order[count++] = next;
+        }
+    }
+    return count;
+}
+
+static void cache_load_near_sectors(void)
+{
+    static uint8_t seen[(MAXSECTORS + 7) >> 3];
+    static short order[MAXSECTORS];
+    int32_t budget, bytes = 0;
+    int count, first, i;
+
+    clearbufbyte(seen, sizeof(seen), 0L);
+    clearbufbyte(s_cache_counted, sizeof(s_cache_counted), 0L);
+    count = cache_order_near_sectors(order, seen);
+    if (count <= 0) return;
+
+    budget = cache_size_bytes() - cache_used_bytes() - (32 * 1024);
+    if (budget < 0) budget = 0;
+
+    first = count;
+    for (i = count - 1; i >= 0; i--)
+    {
+        const int32_t add = cache_sector_bytes(order[i]);
+        if (bytes + add > budget) break;
+        bytes += add;
+        first = i;
+    }
+    /* A cache too small for the player's own room would preload nothing at
+     * all; load that one anyway and let the allocator make room. */
+    if (first == count && count > 0)
+        first = count - 1;
+    RG_LOGI("loadtiles: near %d of %d sectors (%d KB) fit the %d KB cache",
+            count - first, count, (int)(bytes / 1024), (int)(budget / 1024));
+
+    for (i = count - 1; i >= first; i--)
+        cache_load_sector(order[i]);
+}
+
 void docacheit(void)
 {
-    int32_t i,j;
+    int32_t i, j;
     const uint32_t cache_started = duke_platform_ticks();
+    const int evictions_before = cache_evictions;
+    const int evicted_before = cache_evicted_bytes;
+    extern int mpos_duke_tile_decodes;
+    extern int mpos_duke_tile_read_ms;
+    extern int mpos_duke_tile_decode_ms;
+    extern int mpos_duke_tile_convert_ms;
+    const int decodes_before = mpos_duke_tile_decodes;
+    int32_t hud_total = 0, world_total = 0, planned_world, total, budget;
+    int64_t world_bytes = 0, hud_bytes = 0;
+    int32_t used = 0;
 
     j = 0;
-    int32_t total = 0;
 
-    for(i=0;i<MAXTILES;i++)
-        if( (gotpic[i>>3]&(1<<(i&7))) && tiles[i].data == NULL)
-            total++;
-
-    for(i=0;i<MAXTILES;i++)
-        if( (gotpic[i>>3]&(1<<(i&7))) && tiles[i].data == NULL)
+    for (i = 0; i < MAXTILES; i++)
     {
-        loadtile((short)i);
-        j++;
-        if((j&7) == 0)
+        if (!(gotpic[i>>3] & (1<<(i&7))) || tiles[i].data != NULL)
+            continue;
+        if (hudpic[i>>3] & (1<<(i&7)))
         {
-            getpackets();
-            _idle();
-            duke_platform_progress(j * 1000 / (total > 0 ? total : 1),
-                                   "Textures");
+            hud_total++;
+            hud_bytes += (int64_t)tiles[i].dim.width * tiles[i].dim.height;
+        }
+        else
+        {
+            world_total++;
+            world_bytes += (int64_t)tiles[i].dim.width * tiles[i].dim.height;
         }
     }
 
+    /* How many of the level's textures the cache can actually take. The rest
+     * would be decoded and then evicted by the tile after it, which is most
+     * of a badge's 17 s preload and none of its play. */
+    cache_usage(&used, NULL, NULL);
+    budget = cache_size_bytes() - used - (int32_t)hud_bytes - (64 * 1024);
+    if (budget < 0) budget = 0;
+    planned_world = world_total;
+    if (world_bytes > (int64_t)budget && world_bytes > 0)
+        planned_world = (int32_t)((int64_t)world_total * (int64_t)budget / world_bytes);
+    if (planned_world < 1) planned_world = 1;
+    total = hud_total + planned_world;
+
+    /* The HUD is drawn every frame: load all of it while there is room. */
+    s_cache_loaded = 0;
+    s_cache_total = (int)total;
+    s_cache_full = 0;
+    s_cache_started = cache_started;
+    s_cache_budget_ms = CACHE_PRELOAD_BUDGET_MS;
+    s_cache_hud_limit = cache_size_bytes() / 2;
+    for (i = 0; i < MAXTILES; i++)
+        if ((hudpic[i>>3] & (1<<(i&7))) && tiles[i].data == NULL)
+            cache_load((short)i);
+    j = s_cache_loaded;
+    RG_LOGI("loadtiles: hud %d tiles (%d decoded, %d ms png) in %d ms", (int)j,
+            mpos_duke_tile_decodes - decodes_before, mpos_duke_tile_decode_ms,
+            (int)(duke_platform_ticks() - cache_started));
+
+    /* The level's own textures, nearest sectors loaded last. */
+    s_cache_loaded = (int)j;
+    s_cache_total = (int)total;
+    s_cache_full = 0;
+    s_cache_hud_limit = 0;
+    cache_load_near_sectors();
+
+    /* Whatever the walk did not reach (a sector behind a teleport instead of a
+     * door, a sprite outside every sector) if there is still room. */
+    if (cache_size_bytes() >= 512 * 1024)
+    {
+        const int32_t limit = cache_size_bytes() - (32 * 1024);
+        for (i = 0; i < MAXTILES; i++)
+        {
+            if (!(gotpic[i>>3] & (1<<(i&7))) || (hudpic[i>>3] & (1<<(i&7)))
+                    || tiles[i].data != NULL)
+                continue;
+            if (s_cache_full || cache_used_bytes() >= limit)
+            {
+                s_cache_full = 1;
+                break;
+            }
+            cache_load((short)i);
+        }
+    }
+    j = s_cache_loaded;
+    RG_LOGI("loadtiles: rest to %d tiles (%d decoded) at %d ms", (int)j,
+            mpos_duke_tile_decodes - decodes_before,
+            (int)(duke_platform_ticks() - cache_started));
+
+    /* A preloaded tile is a guess; a tile the frame loop asked for is a fact.
+     * Mark the guesses colder so the next eviction takes one of them instead
+     * of a wall the player is looking at. setgotpic() makes the visible ones
+     * hot again on the first frame. */
+    for (i = 0; i < MAXTILES; i++)
+        if ((gotpic[i>>3] & (1<<(i&7))) && tiles[i].data != NULL)
+            if (tiles[i].lock == 199)
+                tiles[i].lock = 150;
+
     clearbufbyte(gotpic,sizeof(gotpic),0L);
+#ifdef MPOS_CORE
+    loading_progress(1000);
+#endif
+    duke_platform_progress(1000, "Textures");
     RG_LOGD("loadtiles: %d cached tiles in %u ms", (int)j,
             (unsigned)(duke_platform_ticks() - cache_started));
+    {
+        int32_t used_now = 0, free_bytes = 0, largest_free = 0;
+        cache_usage(&used_now, &free_bytes, &largest_free);
+        RG_LOGI("loadtiles: cache %d KB: %d KB live, %d KB free (largest run %d KB), %d evictions (%d KB) during the preload",
+                (int)(cache_size_bytes() / 1024), (int)(used_now / 1024),
+                (int)(free_bytes / 1024), (int)(largest_free / 1024),
+                cache_evictions - evictions_before,
+                (cache_evicted_bytes - evicted_before) / 1024);
+        {
+            const int decoded = mpos_duke_tile_decodes - decodes_before;
+            RG_LOGI("loadtiles: %d tiles decoded: read %d ms, png %d ms, convert %d ms (%d ms each)",
+                    decoded, mpos_duke_tile_read_ms,
+                    mpos_duke_tile_decode_ms, mpos_duke_tile_convert_ms,
+                    decoded > 0 ? (mpos_duke_tile_decode_ms
+                                   + mpos_duke_tile_read_ms
+                                   + mpos_duke_tile_convert_ms) / decoded : 0);
+        }
+        mpos_duke_tile_read_ms = 0;
+        mpos_duke_tile_decode_ms = 0;
+        mpos_duke_tile_convert_ms = 0;
+        RG_LOGI("loadtiles: loading bar drawn %d times (frameplace %p, xdim %d ydim %d)",
+                s_bar_drawn, (void *)frameplace, (int)xdim, (int)ydim);
+        RG_LOGI("loadtiles: engine heap %d KB total, %d KB free, %d KB largest",
+                (int)(mpos_heap_total() / 1024), (int)(mpos_heap_free() / 1024),
+                (int)(mpos_heap_largest() / 1024));
+    }
 }
+
 
 
 
@@ -1456,6 +1808,7 @@ void dofrontscreens(void)
         nextpage();
     }
 }
+
 
 void clearfifo(void)
 {

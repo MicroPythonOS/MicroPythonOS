@@ -275,6 +275,22 @@ static void apply_animtilerange_to_tiles(long startTile, long endTile, long spee
 }
 
 int mpos_duke_tile_decodes;
+/* One pixel out of the packed indices lodepng returns for a palette PNG. */
+static int packed_palette_index(const unsigned char *data, int32_t pixel, int bits)
+{
+    switch (bits)
+    {
+        case 8: return data[pixel];
+        case 4: return (data[pixel >> 1] >> ((pixel & 1) ? 0 : 4)) & 0x0F;
+        case 2: return (data[pixel >> 2] >> (6 - 2 * (pixel & 3))) & 0x03;
+        default: return (data[pixel >> 3] >> (7 - (pixel & 7))) & 0x01;
+    }
+}
+/* Where the preload's time goes: reading the PNG, decoding it, and copying it
+ * into the tile (the palette lookup is per pixel). */
+int mpos_duke_tile_read_ms;
+int mpos_duke_tile_decode_ms;
+int mpos_duke_tile_convert_ms;
 
 static void parse_tile_overrides_from_def(void)
 {
@@ -692,12 +708,16 @@ static int try_loadtile_from_override_png(short tilenume)
         return 0;
     }
 
-    if (kread(fileHandle, pngBytes, fileSize) != fileSize)
     {
-        missingPngTile[missing_idx] |= missing_mask;
-        free(pngBytes);
-        kclose(fileHandle);
-        return 0;
+        const uint32_t read_started = duke_platform_ticks();
+        if (kread(fileHandle, pngBytes, fileSize) != fileSize)
+        {
+            missingPngTile[missing_idx] |= missing_mask;
+            free(pngBytes);
+            kclose(fileHandle);
+            return 0;
+        }
+        mpos_duke_tile_read_ms += (int)(duke_platform_ticks() - read_started);
     }
     kclose(fileHandle);
 
@@ -709,13 +729,23 @@ static int try_loadtile_from_override_png(short tilenume)
      * nearest-colour search per pixel. */
     lodepng_state_init(&state);
     state.decoder.color_convert = 0;
-    err = lodepng_decode(&indices, &width, &height, &state, pngBytes,
-                         (size_t)fileSize);
+    {
+        const uint32_t decode_started = duke_platform_ticks();
+        err = lodepng_decode(&indices, &width, &height, &state, pngBytes,
+                             (size_t)fileSize);
+        mpos_duke_tile_decode_ms += (int)(duke_platform_ticks() - decode_started);
+    }
+    /* Any palette bit depth is usable: lodepng hands back the PNG's own packed
+     * indices, and one lookup per pixel expands them. The overrides are mostly
+     * 4-bit (and some 2- and 1-bit) PNGs, and asking only for 8-bit ones sent
+     * the rest through a second full decode to RGBA plus a nearest-colour
+     * search per pixel - which was most of a badge's tile preload. */
     if (err == 0 && indices != NULL
             && state.info_raw.colortype == LCT_PALETTE
-            && state.info_raw.bitdepth == 8
+            && state.info_raw.bitdepth >= 1
+            && state.info_raw.bitdepth <= 8
             && state.info_raw.palettesize > 0) {
-        paletted = 1;
+        paletted = state.info_raw.bitdepth;
         for (int i = 0; i < 256; i++) {
             if (i < (int)state.info_raw.palettesize) {
                 const unsigned char *entry = &state.info_raw.palette[i * 4];
@@ -729,7 +759,7 @@ static int try_loadtile_from_override_png(short tilenume)
             }
         }
     } else if (err == 0) {
-        /* Not an 8-bit palette image: the general path. */
+        /* Not a palette image: the general path. */
         free(indices);
         indices = NULL;
         err = lodepng_decode32(&rgba, &width, &height, pngBytes,
@@ -815,7 +845,23 @@ static int try_loadtile_from_override_png(short tilenume)
         }
     }
 
+    mpos_duke_tile_decodes++;
+
+    const uint32_t convert_started = duke_platform_ticks();
     dst = tiles[tilenume].data;
+    if (paletted && (int32_t)width == targetWidth && (int32_t)height == targetHeight)
+    {
+        /* The tile is the image at its own size, which is the usual case: no
+         * scaling maths, and no divide per pixel. */
+        for (y = 0; y < targetHeight; y++)
+        {
+            const int32_t row = y * (int32_t)width;
+            for (x = 0; x < targetWidth; x++)
+                dst[x * targetHeight + y] =
+                    palette_lut[packed_palette_index(indices, row + x, paletted)];
+        }
+    }
+    else
     for (y = 0; y < targetHeight; y++)
     {
         for (x = 0; x < targetWidth; x++)
@@ -825,7 +871,8 @@ static int try_loadtile_from_override_png(short tilenume)
             const int32_t dstIndex = x * targetHeight + y;
             if (paletted)
             {
-                dst[dstIndex] = palette_lut[indices[srcY * (int32_t)width + srcX]];
+                dst[dstIndex] = palette_lut[packed_palette_index(
+                    indices, srcY * (int32_t)width + srcX, paletted)];
             }
             else
             {
@@ -839,6 +886,7 @@ static int try_loadtile_from_override_png(short tilenume)
         }
     }
 
+    mpos_duke_tile_convert_ms += (int)(duke_platform_ticks() - convert_started);
     {
         static int overrideDecodeLogBudget = 128;
         if (overrideDecodeLogBudget > 0)
@@ -1064,6 +1112,7 @@ void loadtile(short tilenume)
         // Track where the file really is: after a short read the next tile's
         // seek is relative to this.
         artfilplc = tilefileoffs[tilenume] + (got > 0 ? got : 0);
+        mpos_duke_tile_decodes++;
     }
 }
 

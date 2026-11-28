@@ -432,6 +432,11 @@ int screencapture(char *filename, uint8_t inverseit);
 #define KILLIT(i) { deletesprite(i); }
 
 void allocache(uint8_t **ptr, int32_t size, uint8_t *lock);
+int32_t cache_size_bytes(void);
+void cache_usage(int32_t *used, int32_t *free_bytes, int32_t *largest_free);
+extern int cache_evictions;
+extern int cache_evicted_bytes;
+extern int cache_alloc_failures;
 void clearsoundlocks(void);
 void testcallback(uint32_t num);
 

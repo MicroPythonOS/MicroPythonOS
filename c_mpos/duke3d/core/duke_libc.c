@@ -95,6 +95,10 @@ void mpos_heap_init(void *base, size_t size) {
     s_heap_used = 0;
 }
 
+size_t mpos_heap_total(void) {
+    return s_heap_size;
+}
+
 size_t mpos_heap_free(void) {
     size_t free_bytes = 0;
     for (heap_block_t *block = s_heap; block != NULL; block = block->next) {

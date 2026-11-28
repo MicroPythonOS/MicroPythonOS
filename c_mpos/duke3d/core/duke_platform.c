@@ -49,6 +49,7 @@ const uint8_t *mpos_duke_asset_data;
 uint32_t mpos_duke_asset_size;
 
 static uint32_t s_frames;
+static uint32_t s_engine_max;
 static uint32_t s_present_ms;
 static uint32_t s_convert_ms;
 static uint32_t s_engine_ms;
@@ -136,6 +137,9 @@ void duke_platform_add_present(uint32_t ms) {
 
 void duke_platform_add_engine(uint32_t ms) {
     s_engine_ms += ms;
+    if (ms > s_engine_max) {
+        s_engine_max = ms;
+    }
 }
 
 // Time the engine spent waiting for the host to finish with a buffer: that is
@@ -158,31 +162,65 @@ void duke_platform_frame_presented(void) {
     if (elapsed >= 5000 && s_frames > 1) {
         char line[168];
         snprintf(line, sizeof(line),
-                 "duke: %u frames in %u ms (%.1f fps), engine %.1f, convert %.1f, present %.1f, wait %.1f",
+                 "duke: %u frames in %u ms (%.1f fps), engine %.1f/%.0f, convert %.1f, present %.1f, wait %.1f",
                  (unsigned)s_frames, (unsigned)elapsed,
                  (double)s_frames * 1000.0 / (double)elapsed,
                  (double)s_engine_ms / (double)s_frames,
+                 (double)s_engine_max,
                  (double)s_convert_ms / (double)s_frames,
                  (double)s_present_ms / (double)s_frames,
                  (double)s_wait_ms / (double)s_frames);
-        int decodes = mpos_duke_tile_decodes;
-        mpos_duke_tile_decodes = 0;
+        static int last_decodes;
+        const int decodes = mpos_duke_tile_decodes - last_decodes;
+        last_decodes = mpos_duke_tile_decodes;
+        {
+            extern int cache_evictions, cache_evicted_bytes, cache_alloc_failures;
+            extern int32_t cache_size_bytes(void);
+            extern void cache_usage(int32_t *, int32_t *, int32_t *);
+            static int last_evictions, last_evicted;
+            static int last_failures;
+            int32_t used = 0, free_bytes = 0, largest_free = 0;
+            cache_usage(&used, &free_bytes, &largest_free);
+            snprintf(line + strlen(line), sizeof(line) - strlen(line),
+                     ", decodes %d, evict %d/%dKB, fail %d, cache %d/%dKB",
+                     decodes,
+                     cache_evictions - last_evictions,
+                     (cache_evicted_bytes - last_evicted) / 1024,
+                     cache_alloc_failures - last_failures,
+                     (int)(used / 1024), (int)(cache_size_bytes() / 1024));
+            last_evictions = cache_evictions;
+            last_evicted = cache_evicted_bytes;
+            last_failures = cache_alloc_failures;
+        }
 #if defined(MPOS_CORE) && !defined(MPOS_HOST)
         snprintf(line + strlen(line), sizeof(line) - strlen(line),
-                 ", tile decodes %d, heap %u/%u KB", decodes,
+                 ", heap %u/%u KB",
                  (unsigned)(mpos_heap_free() / 1024),
                  (unsigned)(mpos_heap_largest() / 1024));
 #else
-        snprintf(line + strlen(line), sizeof(line) - strlen(line),
-                 ", tile decodes %d", decodes);
+        (void)decodes;
 #endif
         s_abi->log(s_abi->host, line);
         s_frames = 0;
+        s_engine_max = 0;
         s_present_ms = 0;
         s_convert_ms = 0;
         s_engine_ms = 0;
         s_wait_ms = 0;
         s_profile_start_ms = now;
+    }
+}
+
+/* A slice long enough for the presenter to run a whole LVGL pass. The idle
+ * path yields one tick at a time, which a pass cannot fit into; while a level
+ * is loading this task decodes for seconds without ever blocking on
+ * frame_ready(), so without this the loading bar never reaches the panel. */
+void duke_platform_yield_slice(void) {
+    if (s_abi == NULL || s_abi->yield == NULL) {
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        s_abi->yield(s_abi->host);
     }
 }
 

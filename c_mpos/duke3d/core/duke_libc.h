@@ -9,6 +9,7 @@ int mpos_libc_exit_requested(void);
 void mpos_fatal_jump(void);
 
 void mpos_heap_init(void *base, size_t size);
+size_t mpos_heap_total(void);
 size_t mpos_heap_free(void);
 size_t mpos_heap_largest(void);
 

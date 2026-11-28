@@ -40,6 +40,8 @@ static uint32_t s_now;
 // The host harness links glibc's allocator, not core/duke_libc.c's heap, so
 // the engine's tile-cache diagnostics need this one answer from it.
 size_t mpos_heap_free(void) { return 0; }
+size_t mpos_heap_largest(void) { return 0; }
+size_t mpos_heap_total(void) { return 0; }
 static uint32_t s_frames;
 static int s_dump_at;
 static const char *s_dump_path;
@@ -66,7 +68,11 @@ static int poll_key(void *host, int *pressed) {
 
 static uint32_t now_ms(void *host) {
     (void)host;
-    return s_now;
+    // Real milliseconds: start-up and the tile preload happen before the first
+    // tick, so the fake clock would report every phase as 0 ms.
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
 }
 
 static int read_file(void *host, const char *path, uint32_t offset, void *dst,
@@ -115,12 +121,12 @@ static void log_line(void *host, const char *text) {
 // The engine's tile cache sizes itself from these.
 size_t heap_caps_get_free_size(unsigned caps) {
     (void)caps;
-    return 2 * 1024 * 1024;
+    return 9 * 1024 * 1024;
 }
 
 size_t heap_caps_get_largest_free_block(unsigned caps) {
     (void)caps;
-    return 1536 * 1024;
+    return 8 * 1024 * 1024;
 }
 
 void *heap_caps_malloc(size_t size, unsigned caps) {
@@ -195,6 +201,25 @@ int main(int argc, char **argv) {
     char *engine_argv[] = {(char *)"duke3d", NULL};
     int result = duke_engine_main(1, engine_argv);
     printf("harness: init returned %d\n", result);
+    // The engine converts a frame into abi.frame (and so into s_frame) only
+    // once the host says it is presenting; a core sets this when its init
+    // returns, and the harness has to do the same or every dump is black.
+    duke_platform_set_running(1);
+
+    // "--level": skip the title menu and start E1L1, so level-load behaviour
+    // (the tile preload, the cache) can be measured without a UI.
+    if (argc > 4 && strcmp(argv[4], "--level") == 0) {
+        extern void newgame(int volume, int level, int skill);
+        extern void enterlevel(unsigned char g);
+        newgame(0, 0, 2);
+        enterlevel(2 /* MODE_GAME */);
+        printf("harness: entered E1L1\n");
+        if (s_dump_path != NULL) {
+            // The loading screen is still the last presented frame here: it is
+            // where the preload's bar has to be visible.
+            dump_ppm("loading.ppm");
+        }
+    }
 
     for (int i = 0; i < frames; i++) {
         s_now += 33;
