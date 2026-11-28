@@ -2074,6 +2074,16 @@ if (!VOLUMEONE)
 
      resettimevars();  // Here we go
 
+#ifdef MPOS_CORE
+     /* The preload cannot know which tiles the first frame draws: the start
+      * view can reach across a teleport, not only through a door. Draw that
+      * frame now, while the loading screen is still up, so the player's first
+      * frame is at full speed instead of decoding a room's worth of textures
+      * in the first seconds of play. */
+     displayrooms(myconnectindex, 65536);
+     nextpage();
+#endif
+
 	 if(numplayers > 1) 
 	 {
 		buf[0] = 132;	// xDuke TAG ID
