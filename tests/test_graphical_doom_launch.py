@@ -13,6 +13,7 @@ APP_DIR = "apps/com.micropythonos.doom"
 sys.path.insert(0, APP_DIR)
 
 import doom
+from mpos import platform as mpos_platform
 
 
 class TestDoomPackage(unittest.TestCase):
@@ -39,13 +40,16 @@ class TestDoomPackage(unittest.TestCase):
             self.assertFalse(os.stat(APP_DIR + "/" + name)[0] & 0x4000,
                              "%s is a directory" % name)
 
-    def test_engine_candidates_on_desktop(self):
-        if not doom.engine_candidates():
+    def test_engine_names_on_desktop(self):
+        # The naming rule is mpos.platform's: a chip is a core, an .mpy
+        # architecture is a module, and a package's manifest installs exactly
+        # those names.
+        if not mpos_platform.engine_names():
             raise unittest.SkipTest("no Doom engine for this host")
-        self.assertEqual(doom.engine_candidates(), ["module_x64.mpy"])
+        self.assertEqual(mpos_platform.engine_names(), ["module_x64.mpy"])
 
     def test_find_engine(self):
-        if not doom.engine_candidates():
+        if not mpos_platform.engine_names():
             raise unittest.SkipTest("no Doom engine for this host")
         path, name = doom.find_engine()
         self.assertEqual(name, "module_x64.mpy")

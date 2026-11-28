@@ -21,6 +21,13 @@
 // No file names, no time, no display: everything OS-like is passed in.
 
 #include "py/dynruntime.h"
+#include "z_zone.h"
+
+// mpos_libc.c: keep a block (or an object) reachable for the collector.
+extern void mpos_keep(void *ptr, size_t len);
+extern void mpos_keep_obj(mp_obj_t obj);
+// z_zone.c does not export its type (memzone_t is private to it).
+extern void *mainzone;
 
 // Doom defines `true`/`false` as enumerators, MicroPython's headers get them
 // from <stdbool.h>: drop the macros before the engine headers are parsed.
@@ -212,6 +219,19 @@ static void engine_boot(const char *wad_name) {
     g_argv[5] = NULL;
     doomgeneric_Create(5, g_argv);
     mpos_sound_report();
+    // The engine keeps its memory in C globals (the zone in z_zone.c, the
+    // framebuffer in i_video.c), and the collector does not scan those: without
+    // this, the first collection after start-up frees the zone under the
+    // running engine, which shows up seconds later as a garbage patch
+    // ("Bad V_DrawPatch") and then a crash. The zone's *base* is what has to be
+    // kept - the collector only marks the head of the block a pointer lands in,
+    // and a lump's address is in the middle of the zone's one allocation. Once
+    // the zone is marked its interior is scanned, so every lump, screen and
+    // string it references survives with it.
+    mpos_keep(mainzone, 1);
+    mpos_keep(DG_ScreenBuffer,
+              (size_t)DOOMGENERIC_RESX * (size_t)DOOMGENERIC_RESY);
+    mpos_keep_obj(g_config_obj);
 }
 
 static mp_obj_t create(size_t n_args, const mp_obj_t *args) {
@@ -316,6 +336,77 @@ static void convert_pixels(uint16_t *out, const unsigned char *src,
     }
 }
 
+// One 32x32 tile of the transpose. A plain global, not a static one: a native
+// module has no static BSS. It lives in the module's BSS, which the loader
+// zeroes, and the conversion runs on the MicroPython task whose stack an S3
+// keeps small.
+uint16_t g_rotate_tile[32][32];
+
+// Rotate the engine's 320x200 frame into the surface the panel shows, one band
+// at a time: dst(dx, dy) = src(dy, src_h - 1 - dx). The engine's x axis runs
+// down the panel and its y axis left to right, which is what puts the picture
+// upright when the device lies on its long side. This is the same transpose the
+// flash-resident core does (c_mpos/doom/core/doom_core.c).
+//
+// Tiled: an output row is a source *column*, so pixel by pixel every read is a
+// 320-byte stride apart and the cache thrashes. A 32x32 tile keeps the reads
+// and the writes contiguous.
+static void convert_band_rotated(uint16_t *dst, int dst_y0, int rows) {
+    const unsigned char *src = (const unsigned char *)DG_ScreenBuffer;
+    const int src_w = DOOMGENERIC_RESX;
+    const int src_h = DOOMGENERIC_RESY;
+    const int out_w = g_target_width;
+
+    for (int ty = 0; ty < rows; ty += 32) {
+        const int tile_rows = (rows - ty) < 32 ? (rows - ty) : 32;
+        const int dy0 = dst_y0 + ty;
+        for (int dx0 = 0; dx0 < out_w; dx0 += 32) {
+            const int cols = (out_w - dx0) < 32 ? (out_w - dx0) : 32;
+            for (int c = 0; c < cols; c++) {
+                const int sy = src_h - 1 - (dx0 + c);
+                const unsigned char *src_row = src + sy * src_w + dy0;
+                for (int r = 0; r < tile_rows; r++) {
+                    g_rotate_tile[r][c] = g_palette[src_row[r]];
+                }
+            }
+            for (int r = 0; r < tile_rows; r++) {
+                uint16_t *row = dst + (dy0 + r) * out_w + dx0;
+                for (int c = 0; c < cols; c++) {
+                    row[c] = g_rotate_tile[r][c];
+                }
+            }
+        }
+    }
+}
+
+// A landscape surface is the frame as it is, cropped when the panel cannot
+// show all of it: the host asks only for the sizes this file presents (see
+// mpos.ui.native_activity.surface_for_display), and the middle of the picture
+// is what stays.
+static void convert_band_direct(uint16_t *dst, int dst_y0, int rows) {
+    const unsigned char *src = (const unsigned char *)DG_ScreenBuffer;
+    const int out_w = g_target_width;
+    const int out_h = g_target_height;
+    const int left = out_w < DOOMGENERIC_RESX
+        ? (DOOMGENERIC_RESX - out_w) / 2 : 0;
+    const int top = out_h < DOOMGENERIC_RESY
+        ? (DOOMGENERIC_RESY - out_h) / 2 : 0;
+    for (int y = dst_y0; y < dst_y0 + rows; y++) {
+        const unsigned char *src_row = src + (y + top) * DOOMGENERIC_RESX + left;
+        uint16_t *dst_row = dst + y * out_w;
+        for (int x = 0; x < out_w; x++) {
+            dst_row[x] = g_palette[src_row[x]];
+        }
+    }
+}
+
+// True when the host's surface is the frame turned a quarter turn - the shape
+// the core calls "rotate" for a portrait panel held sideways.
+static int surface_is_rotated(void) {
+    return g_target_width == DOOMGENERIC_RESY
+        && g_target_height == DOOMGENERIC_RESX;
+}
+
 static mp_obj_t blit_band(mp_obj_t dst_obj, mp_obj_t band_obj, mp_obj_t rows_obj) {
     if (DG_ScreenBuffer == NULL) {
         return mp_const_none;
@@ -349,22 +440,32 @@ static MP_DEFINE_CONST_FUN_OBJ_3(blit_band_obj, blit_band);
 // host's buffer one display band at a time and calls present(y, rows) for each
 // finished band, so the panel transfer of one band overlaps the conversion of
 // the next. buffer=None (or present=None) stops presenting.
+//
+// The shapes accepted are the ones mpos.ui.native_activity.surface_for_display()
+// asks for: Doom's own 320x200 frame, the 200x320 surface of a panel held
+// sideways (the frame turned a quarter turn), or a smaller landscape surface
+// showing the middle of the frame.
 static mp_obj_t surface(size_t n_args, const mp_obj_t *args) {
     if (n_args != 5) {
         mp_raise_TypeError("surface() takes 5 arguments");
     }
     if (args[0] == mp_const_none || args[4] == mp_const_none) {
         g_target = NULL;
+        g_target_width = 0;
+        g_target_height = 0;
         g_present_cb = mp_const_none;
         return mp_const_none;
     }
     const int width = (int)mp_obj_get_int(args[1]);
     const int height = (int)mp_obj_get_int(args[2]);
     const int band_rows = (int)mp_obj_get_int(args[3]);
-    if (width != DOOMGENERIC_RESX || height != DOOMGENERIC_RESY) {
-        // The module presents the engine's own frame; it cannot transpose it
-        // for a portrait panel the way the core does.
-        mp_raise_ValueError("surface must be the engine resolution");
+    const int rotated = (width == DOOMGENERIC_RESY
+                         && height == DOOMGENERIC_RESX);
+    const int direct = (width <= DOOMGENERIC_RESX
+                        && height <= DOOMGENERIC_RESY);
+    if (!rotated && !direct) {
+        mp_raise_ValueError("surface must be the engine resolution, the "
+                            "rotated shape, or smaller");
     }
     if (band_rows < 1) {
         mp_raise_ValueError("band_rows must be positive");
@@ -389,17 +490,27 @@ static void present_frame(void) {
     if (g_target == NULL || g_present_cb == mp_const_none || DG_ScreenBuffer == NULL) {
         return;
     }
-    const size_t width = (size_t)g_target_width;
-    const size_t height = (size_t)g_target_height;
-    for (size_t y = 0; y < height; y += (size_t)g_band_rows) {
-        size_t rows = (size_t)g_band_rows;
+    if (!g_palette_ready || palette_changed) {
+        for (int i = 0; i < 256; i++) {
+            g_palette[i] = rgb565((int)colors[i].r, (int)colors[i].g,
+                                  (int)colors[i].b);
+        }
+        g_palette_ready = 1;
+        palette_changed = false;
+    }
+    const int height = g_target_height;
+    const int rotated = surface_is_rotated();
+    for (int y = 0; y < height; y += g_band_rows) {
+        int rows = g_band_rows;
         if (y + rows > height) {
             rows = height - y;
         }
-        const size_t start = y * width;
-        convert_pixels(g_target + start,
-                       (const unsigned char *)DG_ScreenBuffer + start,
-                       rows * width);
+        if (rotated) {
+            convert_band_rotated(g_target, y, rows);
+        }
+        else {
+            convert_band_direct(g_target, y, rows);
+        }
         mp_obj_t call_args[2];
         call_args[0] = mp_obj_new_int((int)y);
         call_args[1] = mp_obj_new_int((int)rows);
@@ -456,8 +567,14 @@ static mp_obj_t quit_requested(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(quit_requested_obj, quit_requested);
 
+extern void mpos_globals_init(void);
+
 mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *args) {
     MP_DYNRUNTIME_INIT_ENTRY
+
+    // File handles and the engine's rooted allocations live in lists in the
+    // module's globals, which the collector does scan (see mpos_libc.c).
+    mpos_globals_init();
 
     mp_store_global(MP_QSTR_create, MP_OBJ_FROM_PTR(&create_obj));
     mp_store_global(MP_QSTR_create_from_memory,

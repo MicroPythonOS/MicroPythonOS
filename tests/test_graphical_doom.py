@@ -34,6 +34,7 @@ if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
 import mpos.ui.native_activity as native_activity  # noqa: E402
+from mpos.ui.native_assets import absolute  # noqa: E402
 import doom  # noqa: E402
 
 try:
@@ -310,6 +311,16 @@ class TestCoreEngine(unittest.TestCase):
         width, height = self.engine.surface_size(_FakeDisplay(320, 240))
         self.assertEqual((width, height), (doom.GAME_WIDTH, doom.GAME_HEIGHT))
 
+    def test_a_taller_panel_that_fits_the_frame_gets_it_landscape(self):
+        # A desktop window of 320x480 is tall, but it is as wide as the frame:
+        # turning the picture on its side there would make the game unreadable
+        # for no reason (the display can simply letterbox it).
+        for display in (_FakeDisplay(320, 480), _FakeDisplay(480, 800)):
+            width, height = self.engine.surface_size(display)
+            self.assertEqual((width, height),
+                             (doom.GAME_WIDTH, doom.GAME_HEIGHT))
+            self.assertIsNone(self.engine.frame_window)
+
     def test_a_narrower_panel_gets_the_middle_of_the_frame(self):
         # The fri3d 2024 is 296x240: neither orientation holds the frame, so
         # the core keeps the full height and drops the outer 12 columns at each
@@ -425,12 +436,17 @@ class TestNatmodEngine(unittest.TestCase):
     def tearDown(self):
         doom.prefs_dir = self._real_prefs_dir
 
-    def test_the_surface_is_dooms_own_frame(self):
+    def test_the_surface_is_the_frame_or_its_rotation(self):
+        # The module presents the same shapes the core does, so the desktop
+        # asks for the same surface as the badge: a 320x200 window gets the
+        # frame, a 240x320 one its quarter turn.
         if natmod is None:
             self.skipTest("no native module for this host")
         engine = doom._NatmodEngine()
-        self.assertEqual(engine.surface_size(_FakeDisplay(240, 320)),
+        self.assertEqual(engine.surface_size(_FakeDisplay(320, 240)),
                          (doom.GAME_WIDTH, doom.GAME_HEIGHT))
+        self.assertEqual(engine.surface_size(_FakeDisplay(240, 320)),
+                         (doom.GAME_HEIGHT, doom.GAME_WIDTH))
 
     def test_the_module_can_ask_to_close_the_app(self):
         if natmod is None:
@@ -1020,7 +1036,7 @@ class TestDoomOnTheRealApp(unittest.TestCase):
 
     def test_the_demo_renders_into_the_surface(self):
         stats = self.activity.get_stats()
-        self.assertEqual(stats["wad"], doom._absolute(self.wad))
+        self.assertEqual(stats["wad"], absolute(self.wad))
         self.assertEqual(stats["engine"], "natmod")
         self.assertTrue(stats["frames"] > 0, "no frames were presented")
         surface = self.activity._surface
@@ -1077,8 +1093,8 @@ class TestDoomOnTheRealDisplay(unittest.TestCase):
         display = mpos.ui.main_display
         if (display.get_horizontal_resolution() < doom.GAME_WIDTH
                 or display.get_vertical_resolution() < doom.GAME_HEIGHT):
-            # A portrait badge is narrower than Doom's landscape frame; the app
-            # rotates it into a 200x320 surface instead (see surface_size).
+            # A display narrower than Doom's landscape frame gets the picture
+            # rotated into a 200x320 surface instead (see surface_size).
             self.skipTest("panel is smaller than Doom's landscape frame")
         screen = lv.obj()
         lv.screen_load(screen)

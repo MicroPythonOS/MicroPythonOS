@@ -437,10 +437,76 @@ char *getcwd(char *buf, size_t size) {
 const void *const stdout = (const void *)1;
 const void *const stderr = (const void *)2;
 
+// The engine keeps a FILE* for as long as it has a lump open, so the wrapper
+// and the MicroPython file object behind it must stay alive for that whole
+// time. Neither may live where the collector cannot see it, or be forgotten by
+// it: a wrapper taken from the GC heap is freed (and zeroed) by the next
+// collection, and the file object it held is closed, so the engine's next
+// fseek runs on freed memory or on a closed file. The wrappers therefore come
+// from a fixed table in the module's own memory, and the handles are also kept
+// in a list stored in the module's globals, which the collector does trace.
+#define MPOS_MAX_FILES 16
+
 typedef struct {
     mp_obj_t handle;
     const mp_stream_p_t *stream;
+    int used;
 } mpos_file_t;
+
+mpos_file_t g_files[MPOS_MAX_FILES];
+mp_obj_t g_file_slots;
+
+// What the engine allocates is invisible to the collector: a native module
+// keeps its pointers in C globals, and the collector only scans Python objects
+// and the C stack. Without a reference from Python side, a collection frees the
+// engine's zone - with every lump, screen buffer and string cached in it -
+// while the engine is running, which shows up seconds later as a corrupted
+// patch ("Bad V_DrawPatch", "bad texturecolumn") or a crash in the mixer. The
+// module therefore keeps one by-ref view per large allocation in a list that
+// lives in its globals, so the collector marks the block behind the view and
+// then everything the zone points at.
+mp_obj_t g_roots;  // list, in the module's globals
+
+void mpos_globals_init(void) {
+    g_file_slots = mp_obj_new_list(MPOS_MAX_FILES, NULL);
+    mp_store_global(MP_QSTR__file_slots, g_file_slots);
+    g_roots = mp_obj_new_list(0, NULL);
+    mp_store_global(MP_QSTR__roots, g_roots);
+}
+
+void mpos_keep(void *ptr, size_t len) {
+    if (g_roots == MP_OBJ_NULL || ptr == NULL) {
+        return;
+    }
+    // len only says how much the view covers; the collector marks the whole
+    // block the pointer lands in.
+    mp_obj_list_append(g_roots, mp_obj_new_bytearray_by_ref(len, ptr));
+}
+
+void mpos_keep_obj(mp_obj_t obj) {
+    if (g_roots == MP_OBJ_NULL || obj == MP_OBJ_NULL || obj == mp_const_none) {
+        return;
+    }
+    mp_obj_list_append(g_roots, obj);
+}
+
+static mpos_file_t *mpos_file_slot(void *stream) {
+    uintptr_t address = (uintptr_t)stream;
+    uintptr_t first = (uintptr_t)g_files;
+    if (address < first || address >= first + sizeof(g_files)) {
+        return NULL;
+    }
+    mpos_file_t *file = &g_files[(address - first) / sizeof(mpos_file_t)];
+    return file->used ? file : NULL;
+}
+
+static void mpos_file_release(mpos_file_t *file) {
+    mp_obj_subscr(g_file_slots, mp_obj_new_int((mp_int_t)(file - g_files)),
+                  mp_const_none);
+    file->handle = mp_const_none;
+    file->stream = NULL;
+    file->used = 0;
+}
 
 static mp_obj_t mpos_open_file(const char *path, const char *mode) {
     // C code expects fopen() to return NULL for a missing file, and Doom opens
@@ -474,31 +540,40 @@ static mpos_file_t *mpos_file_wrap(mp_obj_t file_obj) {
     if (file_obj == mp_const_none) {
         return NULL;
     }
-    mpos_file_t *file = mpos_malloc(sizeof(mpos_file_t));
+    mpos_file_t *file = NULL;
+    for (int i = 0; i < MPOS_MAX_FILES; i++) {
+        if (!g_files[i].used) {
+            file = &g_files[i];
+            break;
+        }
+    }
     if (file == NULL) {
         return NULL;
     }
-    file->handle = file_obj;
     // Read-only files (a WAD) do not support write, and get_stream_raise
     // would raise for them: try read+write, then read alone.
+    const mp_stream_p_t *stream = NULL;
     nlr_buf_t nlr;
     if (mp_fun_table.nlr_push(&nlr) == 0) {
-        file->stream = mp_fun_table.get_stream_raise(
+        stream = mp_fun_table.get_stream_raise(
             file_obj, MP_STREAM_OP_READ | MP_STREAM_OP_WRITE);
         mp_fun_table.nlr_pop();
-        return file;
+    } else {
+        if (mp_fun_table.nlr_push(&nlr) == 0) {
+            stream = mp_fun_table.get_stream_raise(
+                file_obj, MP_STREAM_OP_READ);
+            mp_fun_table.nlr_pop();
+        }
     }
-    if (nlr.ret_val != NULL) {
-        // fall through to read-only
+    if (stream == NULL) {
+        return NULL;
     }
-    if (mp_fun_table.nlr_push(&nlr) == 0) {
-        file->stream = mp_fun_table.get_stream_raise(
-            file_obj, MP_STREAM_OP_READ);
-        mp_fun_table.nlr_pop();
-        return file;
-    }
-    mpos_free(file);
-    return NULL;
+    file->handle = file_obj;
+    file->stream = stream;
+    file->used = 1;
+    mp_obj_subscr(g_file_slots, mp_obj_new_int((mp_int_t)(file - g_files)),
+                  file_obj);
+    return file;
 }
 
 void *mpos_fopen(const char *path, const char *mode) {
@@ -508,19 +583,22 @@ void *mpos_fopen(const char *path, const char *mode) {
 }
 
 int mpos_fclose(void *stream) {
-    if (stream == NULL) {
+    mpos_file_t *file = mpos_file_slot(stream);
+    if (file == NULL) {
         return 0;
     }
-    mpos_file_t *file = (mpos_file_t *)stream;
     mp_obj_t close_args[2];
     mp_load_method(file->handle, MP_QSTR_close, close_args);
     mp_fun_table.call_method_n_kw(0, 0, close_args);
-    mpos_free(file);
+    mpos_file_release(file);
     return 0;
 }
 
 size_t mpos_fread(void *ptr, size_t size, size_t nmemb, void *stream) {
-    mpos_file_t *file = (mpos_file_t *)stream;
+    mpos_file_t *file = mpos_file_slot(stream);
+    if (file == NULL) {
+        return 0;
+    }
     size_t total = size * nmemb;
     int err = 0;
     int bytes = file->stream->read(file->handle, ptr, total, &err);
@@ -531,7 +609,10 @@ size_t mpos_fread(void *ptr, size_t size, size_t nmemb, void *stream) {
 }
 
 size_t mpos_fwrite(const void *ptr, size_t size, size_t nmemb, void *stream) {
-    mpos_file_t *file = (mpos_file_t *)stream;
+    mpos_file_t *file = mpos_file_slot(stream);
+    if (file == NULL) {
+        return 0;
+    }
     size_t total = size * nmemb;
     int err = 0;
     int bytes = file->stream->write(file->handle, ptr, total, &err);
@@ -542,7 +623,10 @@ size_t mpos_fwrite(const void *ptr, size_t size, size_t nmemb, void *stream) {
 }
 
 int mpos_fseek(void *stream, long offset, int whence) {
-    mpos_file_t *file = (mpos_file_t *)stream;
+    mpos_file_t *file = mpos_file_slot(stream);
+    if (file == NULL) {
+        return -1;
+    }
     mp_obj_t seek_args[4];
     mp_load_method(file->handle, MP_QSTR_seek, seek_args);
     seek_args[2] = mp_obj_new_int(offset);
@@ -552,7 +636,10 @@ int mpos_fseek(void *stream, long offset, int whence) {
 }
 
 long mpos_ftell(void *stream) {
-    mpos_file_t *file = (mpos_file_t *)stream;
+    mpos_file_t *file = mpos_file_slot(stream);
+    if (file == NULL) {
+        return -1;
+    }
     mp_obj_t tell_args[2];
     mp_load_method(file->handle, MP_QSTR_tell, tell_args);
     mp_obj_t pos_obj = mp_fun_table.call_method_n_kw(0, 0, tell_args);

@@ -1,6 +1,6 @@
 """The launch message must be painted while the start-up blocks.
 
-``Doom._loading()`` is the only thing on screen for the seconds the WAD takes
+``NativeActivity.show_progress()`` is the only thing on screen for the seconds the WAD takes
 to inflate, and it repaints by hand because the frame loop is not running yet.
 The display binding's ``refr_now()`` takes the display as an argument; the
 no-argument form raises ``TypeError`` on a badge, and the old
@@ -51,7 +51,7 @@ class TestLoadingMessage(unittest.TestCase):
         self.screen.delete()
 
     def test_the_launch_message_is_laid_out_for_the_panel(self):
-        doom.Doom._loading(self.activity, "Unpacking WAD", 50, 100)
+        self.activity.show_progress("Unpacking WAD", 50, 100)
         label = self.activity.hint
         self.assertIsNotNone(label)
         self.assertEqual(label.get_text(), "Unpacking WAD 50%")
@@ -59,8 +59,8 @@ class TestLoadingMessage(unittest.TestCase):
         self.assertTrue(label.get_height() > 0, "the message was never laid out")
 
     def test_a_percentage_is_only_shown_when_it_is_known(self):
-        doom.Doom._loading(self.activity, "Checking the Doom engine")
+        self.activity.show_progress("Checking the Doom engine")
         self.assertEqual(
             self.activity.hint.get_text(), "Checking the Doom engine")
-        doom.Doom._loading(self.activity, "Unpacking WAD", 0, 100)
+        self.activity.show_progress("Unpacking WAD", 0, 100)
         self.assertEqual(self.activity.hint.get_text(), "Unpacking WAD 0%")

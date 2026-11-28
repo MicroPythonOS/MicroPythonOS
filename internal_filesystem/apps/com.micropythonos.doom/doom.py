@@ -48,7 +48,9 @@ import time
 import lvgl as lv
 
 from mpos.ui.input_manager import InputManager
-from mpos.ui.native_activity import NativeActivity
+from mpos.ui.native_activity import NativeActivity, surface_for_display
+from mpos.ui.native_assets import (
+    absolute, asset_buffer, free_asset_buffer, prefs_directory)
 from mpos.ui.native_input import ThumbZones
 from doom_overlay import TouchOverlay
 
@@ -105,39 +107,14 @@ TOUCH_HINT_MS = 6000
 LICENSE_HOLD_MS = 600
 
 WAD_ZIP_NAME = "doom1.wad.zip"
-# The engine writes .default.cfg and .savegame/ relative to the working
-# directory, so it runs inside the app's prefs.
-PREFS_DIR = "prefs/com.micropythonos.doom"
+APP_NAME = "com.micropythonos.doom"
 
 
 def _app_directory():
     path = globals().get("__file__")
     if path and "/" in path:
         return path.rsplit("/", 1)[0]
-    return "apps/com.micropythonos.doom"
-
-
-def _absolute(path):
-    """An absolute VFS path, resolved against the current directory."""
-    if path.startswith("/"):
-        return path
-    cwd = os.getcwd()
-    if cwd.endswith("/"):
-        return cwd + path
-    return cwd + "/" + path
-
-
-def _makedirs(path):
-    parts = path.split("/")
-    acc = ""
-    for part in parts:
-        if not part:
-            continue
-        acc += "/" + part
-        try:
-            os.mkdir(acc)
-        except OSError:
-            pass
+    return "apps/" + APP_NAME
 
 
 WAD_CANDIDATES = (
@@ -150,37 +127,17 @@ WAD_CANDIDATES = (
 )
 
 
-def engine_candidates():
-    """The engine file names this host installs (see mpos.platform)."""
-    names = []
-    if mpos_platform is not None:
-        chip = mpos_platform.soc()
-        if chip is not None:
-            names.append(chip + ".xip")
-        arch = mpos_platform.natmod_arch()
-        if arch is not None:
-            names.append("module_" + arch + ".mpy")
-    return names
-
-
 def find_engine():
     """(path, file name) of the installed engine, or a RuntimeError saying why."""
     if mpos_platform is None:
         raise RuntimeError(
             "Doom needs a newer MicroPythonOS (mpos.platform is missing)")
-    names = engine_candidates()
-    if not names:
-        raise RuntimeError("Doom has no engine for this platform")
-    for name in names:
-        path = _absolute(_app_directory() + "/" + name)
-        try:
-            open(path, "rb").close()
-        except OSError:
-            continue
-        return path, name
-    raise RuntimeError(
-        "Doom's engine (%s) is not installed; reinstall Doom"
-        % (", ".join(names),))
+    path, name = mpos_platform.find_engine(absolute(_app_directory()))
+    if path is None:
+        raise RuntimeError(
+            "Doom's engine (%s) is not installed; reinstall Doom"
+            % (", ".join(mpos_platform.engine_names()),))
+    return path, name
 
 
 def find_wad(intent=None):
@@ -191,7 +148,7 @@ def find_wad(intent=None):
         except Exception:
             extra = None
         if extra:
-            return _absolute(extra)
+            return absolute(extra)
     for path in WAD_CANDIDATES:
         if path.startswith("/sdcard/"):
             try:
@@ -201,8 +158,8 @@ def find_wad(intent=None):
             except Exception:
                 continue
         try:
-            open(_absolute(path), "rb").close()
-            return _absolute(path)
+            open(absolute(path), "rb").close()
+            return absolute(path)
         except Exception:
             continue
     return None
@@ -242,7 +199,7 @@ def _wad_source_from_file(path):
 
 
 def _wad_zip():
-    path = _absolute(_app_directory() + "/" + WAD_ZIP_NAME)
+    path = absolute(_app_directory() + "/" + WAD_ZIP_NAME)
     try:
         open(path, "rb").close()
     except OSError:
@@ -298,42 +255,6 @@ def _require_ram(size):
             "the engine's zone)" % (free // 1024, size // 1024))
 
 
-def _asset_buffer(size):
-    """RAM for the inflated WAD, outside MicroPython's garbage collector.
-
-    A bytearray that large makes the split GC heap add an area, and once any
-    other object lives in that area it can never go back to the IDF heap -
-    while the core's zone needs one contiguous 3 MiB block after the WAD is in
-    RAM. A host without mpos_core (the desktop) has no such pressure, so a
-    plain bytearray is fine there.
-    """
-    try:
-        import mpos_core
-    except ImportError:
-        return bytearray(size)
-    alloc = getattr(mpos_core, "buffer", None)
-    if alloc is None:
-        return bytearray(size)
-    return alloc(size)
-
-
-def _free_asset_buffer(buffer):
-    """Give back a buffer from :func:`_asset_buffer`; a bytearray needs nothing."""
-    if buffer is None:
-        return
-    try:
-        import mpos_core
-    except ImportError:
-        return
-    free = getattr(mpos_core, "buffer_free", None)
-    if free is None:
-        return
-    try:
-        free(buffer)
-    except Exception as error:
-        print("doom: cannot free the WAD buffer: %s" % (error,))
-
-
 def prepare_wad(intent, loading):
     """The WAD source for this launch, or None when there is no WAD at all.
 
@@ -362,20 +283,18 @@ def prepare_wad(intent, loading):
         loading("Unpacking WAD", done, total)
 
     progress(0, size)
-    buffer = _asset_buffer(size)
+    buffer = asset_buffer(size)
     try:
         buffer, size = zipasset.load(archive, progress=progress, buffer=buffer)
     except Exception:
-        _free_asset_buffer(buffer)
+        free_asset_buffer(buffer)
         raise
     return _WadSource(WAD_ZIP_NAME[:-4], size, buffer=buffer)
 
 
 def prefs_dir():
     """The engine's config/save directory, absolute and created."""
-    path = _absolute(PREFS_DIR)
-    _makedirs(path)
-    return path
+    return prefs_directory(APP_NAME)
 
 
 class _CoreEngine:
@@ -410,34 +329,14 @@ class _CoreEngine:
         self._quit_query = getattr(mpos_core, "quit_requested", None)
 
     def surface_size(self, display):
-        # A portrait panel cannot show Doom's landscape frame, so the core
-        # rotates it into a 200x320 surface; a landscape panel takes the frame
-        # straight, which also keeps the touches unrotated. A landscape panel
-        # narrower or shorter than the frame (the fri3d 2024 is 296x240) gets
-        # the middle of the picture at full resolution - the core drops the
-        # outer columns, 12 at each edge there - rather than a resampled
-        # frame. `frame_window` tells the touch map which part it is showing.
-        self.frame_window = None
-        width = display.get_horizontal_resolution()
-        height = display.get_vertical_resolution()
-        if height > width:
-            if GAME_HEIGHT <= width and GAME_WIDTH <= height:
-                return GAME_HEIGHT, GAME_WIDTH
-            raise RuntimeError(
-                "Doom needs a portrait screen of at least 200x320; "
-                "this panel is %dx%d" % (width, height))
-        if GAME_WIDTH <= width and GAME_HEIGHT <= height:
-            return GAME_WIDTH, GAME_HEIGHT
-        if width >= 160 and height >= 100:
-            width = min(width, GAME_WIDTH)
-            height = min(height, GAME_HEIGHT)
-            self.frame_window = ((GAME_WIDTH - width) // 2,
-                                 (GAME_HEIGHT - height) // 2,
-                                 width, height)
-            return width, height
-        raise RuntimeError(
-            "Doom needs a screen of at least 160x100; "
-            "this panel is %dx%d" % (width, height))
+        # The engine presents a landscape 320x200 surface as the frame itself
+        # (cropped when the panel is smaller), and a 200x320 one as the frame
+        # turned a quarter turn - the badge held sideways. Both are the rule in
+        # mpos.ui.native_activity.surface_for_display(), so the desktop module
+        # and the flash-resident core ask for the same surface.
+        width, height, self.frame_window = surface_for_display(
+            display, GAME_WIDTH, GAME_HEIGHT, "Doom")
+        return width, height
 
     def start(self, wad, surface):
         self._surface = surface
@@ -584,6 +483,9 @@ class _NatmodEngine:
 
     name = "natmod"
     frame_size = (GAME_WIDTH, GAME_HEIGHT)
+    # (x, y, width, height) of the frame the surface shows, when the panel is
+    # too small for all of it. None means the whole frame is on screen.
+    frame_window = None
 
     def __init__(self):
         _path, name = find_engine()
@@ -598,9 +500,12 @@ class _NatmodEngine:
         self.quit = False
 
     def surface_size(self, display):
-        # The module only ever presents Doom's landscape frame; it cannot
-        # transpose it for a portrait panel.
-        return GAME_WIDTH, GAME_HEIGHT
+        # The module presents the same shapes the core does (a 200x320 surface
+        # is the frame turned a quarter turn, anything smaller is cropped), so
+        # the desktop asks for the same surface as the badge.
+        width, height, self.frame_window = surface_for_display(
+            display, GAME_WIDTH, GAME_HEIGHT, "Doom")
+        return width, height
 
     def start(self, wad, surface):
         self._surface = surface
@@ -719,32 +624,18 @@ class Doom(NativeActivity):
     def make_engine(self):
         return _make_engine()
 
-    def _loading(self, text, done=0, total=0):
-        """Show (and draw) what the launch is waiting for."""
-        if total:
-            text = "%s %d%%" % (text, (done * 100) // total)
-        self.set_message(text)
-        try:
-            # The binding takes the display explicitly; a no-argument call
-            # raises TypeError, and swallowing that silently is what made the
-            # whole start-up look frozen (nothing repainted until the engine's
-            # first frame).
-            lv.refr_now(None)
-        except Exception as error:
-            print("doom: cannot repaint the launch message: %s" % (error,))
-
     def _extent_progress(self, phase, percent):
         """Repaint the launch message while an extent is defragmented."""
         if phase == extent.PHASE_SPACE or percent <= 0:
-            self._loading("Defragmenting storage...")
+            self.show_progress("Defragmenting storage...")
         else:
-            self._loading("Defragmenting storage... %d%%" % percent)
+            self.show_progress("Defragmenting storage... %d%%" % percent)
 
     def start_engine(self, surface):
-        self._loading("Checking the Doom engine")
+        self.show_progress("Checking the Doom engine")
         try:
             wad = prepare_wad(
-                getattr(self, "intent", None), self._loading)
+                getattr(self, "intent", None), self.show_progress)
         except Exception as error:
             self.show_message("Doom cannot start:\n%s" % (error,))
             return False
@@ -754,7 +645,7 @@ class Doom(NativeActivity):
                 "Reinstall Doom, or put doom1.wad at /doom1.wad.")
             return False
         self._wad = wad
-        self._loading("Starting the engine")
+        self.show_progress("Starting the engine")
         self.engine.progress = self._extent_progress
         try:
             self.engine.start(wad, surface)
@@ -766,7 +657,7 @@ class Doom(NativeActivity):
                 self.engine.stop()
             except Exception:
                 pass
-            _free_asset_buffer(wad.buffer)
+            free_asset_buffer(wad.buffer)
             raise
         if self.hint is not None:
             self._clear_hint()
@@ -814,7 +705,7 @@ class Doom(NativeActivity):
         # back to the heap the core's zone has to come from.
         super().onStop(screen)
         if self._wad is not None:
-            _free_asset_buffer(self._wad.buffer)
+            free_asset_buffer(self._wad.buffer)
             self._wad = None
 
     def on_frame(self, now):
