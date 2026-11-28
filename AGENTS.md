@@ -418,6 +418,7 @@ app's own README and in `../docs/` (Duke: `c_mpos/duke3d/README.md`,
 - Each architecture needs its **own object dir** (`BUILD=build_$@`). With the default `BUILD=build` the second architecture links the first one's objects and you get an "incompatible arch" link error or a silently wrong `.mpy`.
 - xtensawin needs `xtensa-esp32-elf-gcc` on `PATH` (`~/.espressif/tools/xtensa-esp-elf/*/xtensa-esp-elf/bin`) and `ar` + `pyelftools` importable by the python that runs `mpy_ld.py` — system pip is blocked, so build with `PATH="$PWD/tmp/venv/bin:$PATH" make` (or `build.sh`).
 - libc is not linked: provide `memset`/`memcpy` (word-wise; the band clear runs once per band).
+- **A large Xtensa core needs `-mlongcalls`.** The Duke core hit `dangerous relocation: call8: call target out of range` once the OPL music code grew the text; `-mlongcalls` emits indirect calls and fixes it. Add it when a core's text outgrows the 256 KB `call8` reach.
 - **glibc's ctype inline is a natmod trap.** `toupper(c)` in glibc's `ctype.h` compiles to `(*__ctype_toupper_loc())[c]` — a *double* dereference — so the port must supply `__ctype_toupper_loc` returning `const int **` (a pointer to the table pointer). Returning the table itself hands back two chars as a pointer and the module segfaults the first time it draws text through a function that got the inline: Doom's quit prompt died there (`M_StringWidth`), while the menus happened not to be inlined. `mpos_libc.c` has the implementation; keep the signature.
 
 **Never import in C on the hot path**
@@ -572,6 +573,22 @@ app's own README and in `../docs/` (Duke: `c_mpos/duke3d/README.md`,
   enter the raw REPL while the engine renders), or photograph the panel with
   `scripts/mpos_screen_camera.py`. On the fri3d the USB CDC stops accepting
   writes while an engine runs; the MaTouch's UART REPL does not.
+- **Sound and music are the engine's own audiolib, on one ring.** Effects
+  (`fx_man`/`multivoc`) and the OPL3 player (`opl_music`/`oplplayer`/`midifile`/
+  `dbopl`/`gmtimbre`) mix on the engine task into a single 11025 Hz mono ring
+  that the host drains. `FX_VoiceAvailable()` and `playmusic()` gate on
+  `mpos_audio_wanted()`, so a board with no PCM output loads, allocates and
+  renders nothing; the level's song is deferred until the first drain. The OPL
+  player starts on the first song (the engine's `MusicStartup` is skipped), so
+  apply `MUSIC_SetVolume(MusicVolume)` there; unregister the song in
+  `MUSIC_Shutdown()` before a natmod heap reset, or the next launch frees the
+  previous session's MIDI blocks into the new heap. `dbopl.c`'s `pow()`/`sin()`
+  tables are precomputed in `dbopl_tables.h` (a core links no libm). Continuous
+  music costs ~1.5-3 ms/frame (~0.5 fps on the fri3d 2026); the renderer
+  (50-57 ms) still sets the pace.
+- **`uninitgroupfile()` must reset `grpSet.num`.** The GRP archive array has
+  four slots; the function freed the archives but left the count, so four
+  launches in one process exhausted the slots. The count now returns to zero.
 - **The heap ladder and PSRAM fragmentation are the launch limit**, not a leak:
   the engine needs GRP + arena + heap from the same PSRAM, repeated launches
   shrink the heap because GC areas never return, so refuse a start below
