@@ -221,6 +221,24 @@ class TestKeyHoldsState(unittest.TestCase):
         self.assertFalse(self.hold.is_held(1))
         self.assertEqual(self.keys, [(1, True), (1, False)])
 
+    def test_tapping_a_second_key_does_not_release_the_first(self):
+        # Walking forward while tapping turn: the device reports both keys
+        # down, so letting go of the turn must not end the walk.
+        self.down = ("UP", "LEFT")
+        self.hold.hold(1, "UP")
+        self.hold.hold(2, "LEFT")
+        for _ in range(6):
+            self.hold.tick(time.ticks_add(time.ticks_ms(), 1000))
+        self.assertTrue(self.hold.is_held(1))
+        self.assertTrue(self.hold.is_held(2))
+
+        self.down = ("UP",)
+        for _ in range(6):
+            self.hold.tick(time.ticks_add(time.ticks_ms(), 1000))
+        self.assertTrue(self.hold.is_held(1), "turning released forward")
+        self.assertFalse(self.hold.is_held(2))
+        self.assertEqual(self.keys, [(1, True), (2, True), (2, False)])
+
     def test_a_quick_tap_last_long_enough_for_one_tic(self):
         self.hold.hold(1, "LEFT")
         self.down = ()

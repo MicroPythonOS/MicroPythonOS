@@ -91,10 +91,81 @@ class _FakePanel:
         return self.height
 
 
+class _DisplayOf:
+    """A display of any size, for the surface rule."""
+
+    def __init__(self, width, height):
+        self._width = width
+        self._height = height
+
+    def get_horizontal_resolution(self):
+        return self._width
+
+    def get_vertical_resolution(self):
+        return self._height
+
+
+class TestTheSurfaceRule(unittest.TestCase):
+    """Which surface an engine is given for a display.
+
+    Both apps ask the framework this one question, so what they draw matches on
+    every host instead of each app having its own idea of when to rotate.
+    """
+
+    def test_the_frame_goes_up_landscape_whenever_it_fits(self):
+        # Including a tall window: a 320x480 display is as wide as the frame,
+        # so the game is letterboxed, not turned on its side.
+        for width, height in ((320, 200), (320, 240), (320, 480),
+                              (480, 800), (720, 576), (1920, 1080)):
+            self.assertEqual(
+                native_activity.surface_for_display(
+                    _DisplayOf(width, height), 320, 200),
+                (320, 200, None),
+                "%dx%d" % (width, height))
+
+    def test_a_display_narrower_than_the_frame_gets_the_quarter_turn(self):
+        # The badge held sideways: 240x320 logical for a 320x200 frame.
+        self.assertEqual(
+            native_activity.surface_for_display(_DisplayOf(240, 320), 320, 200),
+            (200, 320, None))
+        self.assertEqual(
+            native_activity.surface_for_display(_DisplayOf(240, 400), 320, 200),
+            (200, 320, None))
+
+    def test_a_display_that_holds_neither_gets_the_middle(self):
+        # The fri3d 2024 is 296x240: 12 columns dropped at each edge.
+        self.assertEqual(
+            native_activity.surface_for_display(_DisplayOf(296, 240), 320, 200),
+            (296, 200, (12, 0, 296, 200)))
+        self.assertEqual(
+            native_activity.surface_for_display(_DisplayOf(240, 240), 320, 200),
+            (240, 200, (40, 0, 240, 200)))
+        # ... and a short one loses rows as well.
+        self.assertEqual(
+            native_activity.surface_for_display(_DisplayOf(480, 180), 320, 200),
+            (320, 180, (0, 10, 320, 180)))
+
+    def test_a_display_too_small_to_show_the_game_says_so(self):
+        with self.assertRaises(RuntimeError) as caught:
+            native_activity.surface_for_display(
+                _DisplayOf(120, 120), 320, 200, "Doom")
+        self.assertIn("Doom", str(caught.exception))
+        self.assertIn("160x100", str(caught.exception))
+        self.assertIn("120x120", str(caught.exception))
+
+    def test_an_engine_frame_of_another_size_follows_the_same_rule(self):
+        # Not Doom-shaped: a 256x224 engine on a 240x320 panel.
+        self.assertEqual(
+            native_activity.surface_for_display(_DisplayOf(320, 240), 256, 224),
+            (256, 224, None))
+        self.assertEqual(
+            native_activity.surface_for_display(_DisplayOf(240, 320), 256, 224),
+            (224, 256, None))
+
+
 class _FakeEngine:
     name = "fake"
     quit = False
-
     def __init__(self, size=(WIDTH, HEIGHT)):
         self.size = size
         self.started = []
@@ -572,6 +643,20 @@ class TestNativeActivity(unittest.TestCase):
         self.assertEqual((self.game._surface.width, self.game._surface.height),
                          (240, 150))
 
+    def test_a_narrow_panel_showing_the_middle_is_not_a_rotation(self):
+        # A 160x200 surface is the middle of a 320x200 frame on a 160-wide
+        # display. It is taller than it is wide, but it is not the frame's
+        # transpose: turning the touch map there would point a thumb at the
+        # wrong pixel.
+        engine = _FakeEngine(size=(160, 200))
+        engine.frame_size = (WIDTH, HEIGHT)
+        engine.frame_window = (80, 0, 160, 200)
+        self.game.engine = engine
+        self.game._surface = None
+        self.game._begin_session()
+        self.assertFalse(self.game._rotated)
+        self.assertEqual(self.game._frame_window, (80, 0, 160, 200))
+
     # -- audio ------------------------------------------------------------
 
     def _patch_pcm(self, chosen=None, outputs=()):
@@ -704,6 +789,20 @@ class TestNativeActivity(unittest.TestCase):
             self._restore_audio()
 
     # -- labels -----------------------------------------------------------
+
+    def test_show_progress_paints_the_step_it_is_waiting_for(self):
+        # A launch is one blocking call, so the message has to be painted at
+        # the moment it is set; otherwise the screen keeps the previous frame
+        # until the engine's first one and the start-up looks frozen.
+        painted = []
+        self.game._repaint = lambda: painted.append(True)
+        self.game.show_progress("Unpacking WAD", 50, 100)
+        self.assertEqual(self.game.hint.get_text(), "Unpacking WAD 50%")
+        self.assertEqual(len(painted), 1)
+
+        self.game.show_progress("Starting the engine")
+        self.assertEqual(self.game.hint.get_text(), "Starting the engine")
+        self.assertEqual(len(painted), 2)
 
     def test_the_hint_expires_and_a_message_does_not(self):
         self.game.show_hint("help", 50)

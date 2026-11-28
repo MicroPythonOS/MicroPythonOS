@@ -1,7 +1,7 @@
 import sys
 import unittest
 
-from mpos.platform import natmod_arch, native_keys, soc
+from mpos.platform import engine_names, find_engine, natmod_arch, native_keys, soc
 
 # py/persistentcode.h: MP_NATIVE_ARCH_X64 = 2, MP_NATIVE_ARCH_XTENSAWIN = 10.
 NATMOD_NAMES = {
@@ -48,6 +48,27 @@ class TestPlatformKeys(unittest.TestCase):
         if arch is not None:
             self.assertIn(arch, keys)
         self.assertEqual(len(keys), len(set(keys)))
+
+    def test_engine_names_follow_the_manifest_keys(self):
+        # A chip's key is a flash-resident core (`<soc>.xip`), an .mpy
+        # architecture's is a native module (`module_<arch>.mpy`) - the same
+        # keys a package's manifest "native" map installs under.
+        names = engine_names()
+        chip = soc()
+        arch = natmod_arch()
+        if chip is not None:
+            self.assertIn(chip + ".xip", names)
+        if arch is not None:
+            self.assertIn("module_" + arch + ".mpy", names)
+        if chip is None and arch is None:
+            self.assertEqual(names, [])
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_find_engine_reports_a_missing_file_as_none(self):
+        # An app that was not installed (or a firmware without the build) gets
+        # (None, None) instead of an exception, so it can fall back or say so.
+        self.assertEqual(find_engine("/nonexistent-app-directory"),
+                         (None, None))
 
 
 if __name__ == "__main__":

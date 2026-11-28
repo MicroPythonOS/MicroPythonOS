@@ -12,12 +12,15 @@ from drivers.indev.sdl_keyboard import MposSDLKeyboard
 import mpos.clipboard
 import mpos
 import mpos.ui
-import mpos.ui.focus_direction
 from mpos import InputManager
 
 # Same as Waveshare ESP32-S3-Touch-LCD-2 and Fri3d Camp 2026 Badge
 TFT_HOR_RES=320
 TFT_VER_RES=240
+
+# Waveshare ESP32-S3 3.5
+TFT_HOR_RES=320
+TFT_VER_RES=480
 
 # Fri3d Camp 2024 Badge:
 #TFT_HOR_RES=296
@@ -60,31 +63,7 @@ mouse = sdl_pointer.SDLPointer()
 InputManager.register_indev(mouse)
 
 
-def catch_escape_key(indev, indev_data):
-    global sdlkeyboard
-    #key = indev.get_key() # always 0
-    #key = indev_data.key
-    #state = indev_data.state
-    pressed, code = sdlkeyboard._get_key() # get the current key and state
-    if __debug__: logger.debug("catch_escape_key caught: %s, %s" % (pressed, code))
-    if pressed == 1 and code == 27: # ESCAPE
-        mpos.ui.back_screen()
-    elif pressed == 1 and code == 2: # HOME
-        from mpos.ui import topmenu as topmenu
-        topmenu.toggle_drawer()
-    elif pressed == 1 and code == lv.KEY.RIGHT:
-        mpos.ui.focus_direction.move_focus_direction(90)
-    elif pressed == 1 and code == lv.KEY.LEFT:
-        mpos.ui.focus_direction.move_focus_direction(270)
-    elif pressed == 1 and code == lv.KEY.UP:
-        mpos.ui.focus_direction.move_focus_direction(0)
-    elif pressed == 1 and code == lv.KEY.DOWN:
-        mpos.ui.focus_direction.move_focus_direction(180)
-
-    sdlkeyboard._read(indev, indev_data)
-
 sdlkeyboard = MposSDLKeyboard()
-sdlkeyboard._indev_drv.set_read_cb(catch_escape_key) # check for escape
 InputManager.register_indev(sdlkeyboard)
 try:
     sdlkeyboard.set_paste_text_callback(mpos.clipboard.paste_text)

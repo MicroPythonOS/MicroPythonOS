@@ -82,3 +82,38 @@ def native_keys():
     if arch is not None and arch not in keys:
         keys.append(arch)
     return keys
+
+
+def engine_names():
+    """The file names an app's engine build can have on this host.
+
+    A chip selects a flash-resident core (``<soc>.xip``, linked for that chip's
+    instruction and data windows) and a .mpy architecture selects a native
+    module (``module_<arch>.mpy``). Those are the keys a package's manifest
+    ``"native"`` map installs under, so an installed app holds exactly one of
+    these names; the apps look for them in this order.
+    """
+    names = []
+    chip = soc()
+    if chip is not None:
+        names.append(chip + ".xip")
+    arch = natmod_arch()
+    if arch is not None:
+        names.append("module_" + arch + ".mpy")
+    return names
+
+
+def find_engine(directory):
+    """(path, file name) of the engine file in ``directory``, or (None, None).
+
+    The path is ``directory`` joined with the name, as given: a caller that
+    needs it absolute resolves it before asking.
+    """
+    for name in engine_names():
+        path = directory + "/" + name
+        try:
+            open(path, "rb").close()
+        except OSError:
+            continue
+        return path, name
+    return None, None

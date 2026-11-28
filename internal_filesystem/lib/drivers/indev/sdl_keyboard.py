@@ -4,6 +4,8 @@ from micropython import const  # NOQA
 import micropython  # NOQA  # NOQA
 import keypad_framework
 import mpos.clipboard
+import mpos.ui
+import mpos.ui.focus_direction
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +202,17 @@ class MposSDLKeyboard(keypad_framework.KeypadDriver):
         super().__init__()
         self.__last_key = -1
         self.__current_state = self.RELEASED
+        # Every key the keyboard says is down, by the key SDL reported (so a
+        # release can only drop its own key) mapped to the LVGL key it became.
+        # A game holds forward and taps turn at the same time, and it can only
+        # do that if held_keys() lists both (mpos.ui.native_input.KeyHolds).
+        self.__down = {}
+        # Presses and releases waiting to be handed to LVGL, in the order they
+        # happened. LVGL's keypad takes one key per read, so reading the latest
+        # key straight from SDL dropped the first of two quick presses ("walk
+        # forward, then turn" as one input) - the queue keeps both, and _read
+        # schedules the next read for whatever is left.
+        self.__queue = []
         self.set_group(lv.group_get_default()) # otherwise the non-custom keys (ENTER, letters) don't go through
         self.set_mode(lv.INDEV_MODE.EVENT)  # NOQA
         self._py_disp_drv._data_bus.register_keypad_callback(self._keypad_cb)  # NOQA
@@ -399,19 +412,95 @@ class MposSDLKeyboard(keypad_framework.KeypadDriver):
 
         if state:
             self.__current_state = self.PRESSED
+            repeat = key in self.__down
+            self.__down[key] = self.__last_key
+            if repeat:
+                # SDL repeats a key that stays down. LVGL reports a key only
+                # when the keypad goes from released to pressed, so hand the
+                # repeat over as a release and a press: otherwise holding a
+                # direction would be a single move and the focus/list would
+                # stop there.
+                self.__queue.append((self.RELEASED, self.__last_key))
+            self.__queue.append((self.PRESSED, self.__last_key))
         else:
             self.__current_state = self.RELEASED
+            self.__down.pop(key, None)
+            self.__queue.append((self.RELEASED, self.__last_key))
+        self._schedule_read()
 
+    def _read(self, drv, data):
+        if not self.__queue:
+            # Nothing new: repeat what LVGL already has, so a held key stays
+            # pressed for its long-press repeats.
+            data.key = self._last_key
+            data.state = self._current_state
+            return
+
+        state, key = self.__queue[0]
+        if (state == self.PRESSED
+                and self._current_state == self.PRESSED
+                and key >= 0 and key != self._last_key):
+            # LVGL sends a key to the app only when the keypad goes from
+            # released to pressed, so a key pressed while another one is still
+            # down is not an event at all - the indev is already pressed. It
+            # would sit there until the held key is released, or until the OS
+            # repeat of the new one (about a second): that is "walk forward,
+            # then turn" applying the turn late. Hand LVGL the release of the
+            # held key now; the queued press goes out on the read scheduled
+            # right here.
+            data.key = self._last_key
+            data.state = self.RELEASED
+            self._current_state = self.RELEASED
+            self._schedule_read()
+            return
+
+        self.__queue.pop(0)
+        # The navigation keys are the OS's, not the focused widget's: they move
+        # the focus, go back and open the drawer. Fire that on the press edge
+        # (a repeat counts as a press, so holding a direction keeps moving),
+        # never on the release - a release is not a second key press.
+        self._fire_nav_hook(state, key)
+        data.key = self._last_key = key
+        data.state = self._current_state = state
+        if self.__queue:
+            # This driver reads in EVENT mode, where LVGL does not follow
+            # `continue_reading`: the next event of the queue needs its own
+            # read, or it waits for the next key the user presses.
+            self._schedule_read()
+
+    def _fire_nav_hook(self, state, key):
+        if state != self.PRESSED:
+            return
+        if key == lv.KEY.ESC:
+            mpos.ui.back_screen()
+        elif key == lv.KEY.HOME:
+            from mpos.ui import topmenu as topmenu
+            topmenu.toggle_drawer()
+        elif key == lv.KEY.RIGHT:
+            mpos.ui.focus_direction.move_focus_direction(90)
+        elif key == lv.KEY.LEFT:
+            mpos.ui.focus_direction.move_focus_direction(270)
+        elif key == lv.KEY.UP:
+            mpos.ui.focus_direction.move_focus_direction(0)
+        elif key == lv.KEY.DOWN:
+            mpos.ui.focus_direction.move_focus_direction(180)
+
+    def _schedule_read(self):
         try:
             micropython.schedule(MposSDLKeyboard.read, self)
-        except Exception as e:
-            print(f"mpos_sdl_keyboard.py failed to call micropython.schedule: {e}")
+        except Exception:
+            # A full scheduler queue is not a lost key: the press waits for the
+            # next read (the keyboard's own repeat, a frame later).
+            pass
 
     def _get_key(self):
         return self.__current_state, self.__last_key
 
     def held_keys(self):
-        """The key SDL last reported down (a desktop keyboard sends both edges)."""
-        if self.__current_state == self.PRESSED:
-            return (self.__last_key,)
-        return ()
+        """Every key SDL reported down and has not reported up again.
+
+        A desktop keyboard sends both edges, so this is the real state, not a
+        guess: holding Up and tapping Left keeps Up in the set, which is what
+        lets a game keep walking while it turns.
+        """
+        return tuple(self.__down.values())

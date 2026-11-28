@@ -35,6 +35,33 @@ def _apply_system_gestures():
         True if activity is None
         else getattr(activity, "system_gestures_enabled", True))
 
+def _drop_keys_pressed_on_the_previous_screen():
+    """Swallow the release of a key that was pressed before a screen change.
+
+    LVGL sends a key's CLICKED to whatever object is focused when the
+    *release* arrives. If the activity changed in between - a game quitting
+    from its own menu, a dialog answered with ENTER - that object belongs to
+    the new screen, and it acts on a click nobody made: the launcher starts the
+    app that happens to be focused. The press is already gone with its own
+    screen, so swallow the rest of it (`lv_indev_wait_release`) instead of
+    handing the new screen a click.
+
+    Only a keypad that is *pressed* right now gets the flag: one that is
+    released has nothing left to swallow, and setting it there would eat the
+    next real press.
+    """
+    for indev in InputManager.list_indevs():
+        try:
+            if indev.get_type() != lv.INDEV_TYPE.KEYPAD:
+                continue
+            if indev.get_state() == lv.INDEV_STATE.PRESSED:
+                indev.wait_release()
+        except (AttributeError, TypeError):
+            # A driver that does not expose the state (or is not an LVGL indev)
+            # has nothing to swallow; it also cannot straddle a screen change.
+            continue
+
+
 def setContentView(new_activity, new_screen):
     global screen_stack, _orphan_screen
     if screen_stack:
@@ -78,6 +105,7 @@ def setContentView(new_activity, new_screen):
     else:
         lv.screen_load_anim(
             new_screen, lv.SCREEN_LOAD_ANIM.NONE, 0, 0, auto_del)
+    _drop_keys_pressed_on_the_previous_screen()
     if new_activity:
         try:
             new_activity.onResume(new_screen)
@@ -172,6 +200,7 @@ def finish_current_activity():
     # auto_del below deletes the screen just popped, so it is no longer orphaned.
     _orphan_screen = None
     lv.screen_load_anim(prev_screen, lv.SCREEN_LOAD_ANIM.OVER_RIGHT, 500, 0, True)
+    _drop_keys_pressed_on_the_previous_screen()
 
     default_group = lv.group_get_default()
     if default_group:

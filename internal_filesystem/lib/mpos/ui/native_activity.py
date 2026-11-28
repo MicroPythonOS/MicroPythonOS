@@ -30,9 +30,12 @@ stats, the hint/message labels (rotated with the picture on a portrait panel),
 OS back key or when ``engine.quit`` goes true.
 
 The engine contract's one asymmetry: an engine presents in *the surface's*
-orientation. The core rotates Doom's 320x200 frame into a 200x320 surface for a
-portrait panel; the native module cannot, so on such a panel the surface is the
-engine's own and the picture is letterboxed sideways.
+orientation. What that surface is comes from :func:`surface_for_display`, which
+both native games use: the engine's own landscape frame whenever the display
+holds it, a quarter turn when the display is too narrow but fits rotated, and
+the middle of the frame otherwise. Both engines implement all three shapes - as
+a flash-resident core *and* as a desktop native module - so a desktop window can
+be laid out like a badge and the app asks for something the engine can fill.
 """
 
 import os
@@ -64,6 +67,43 @@ TOUCH_EVENTS = {
 # that also delivers refresh, draw and style events. on_pointer() is only
 # promised the three input codes, and a refresh event has no touch position.
 POINTER_EVENTS = (lv.EVENT.PRESSED, lv.EVENT.PRESSING, lv.EVENT.RELEASED)
+
+
+def surface_for_display(display, game_width, game_height, name="This engine"):
+    """(width, height, frame_window) for a display, for an engine of this size.
+
+    The picture goes up in the engine's own landscape frame whenever the
+    display can hold it - a 320x200 game on a 320x480 desktop window is 320
+    wide, not turned on its side just because the window is taller than it is
+    wide. Only a display too *narrow* for the frame is turned a quarter turn,
+    which is the badge held sideways (240x320 for a 200x320 surface).
+
+    A display that cannot hold the frame either way round (the fri3d 2024 is
+    296x240) gets the middle of the picture: the engine drops the outer columns
+    and ``frame_window`` - (x, y, width, height) in the engine's frame - tells
+    the touch map which part is shown. Cropping keeps every remaining pixel
+    sharp; a resample would blur the whole picture to save those few pixels.
+
+    The engines implement exactly this rule (``c_mpos/doom`` and
+    ``c_mpos/duke3d`` present a 200x320 surface as the frame turned a quarter
+    turn and anything else as the frame itself, cropped), so what an app asks
+    for here is what the engine knows how to fill.
+    """
+    width = display.get_horizontal_resolution()
+    height = display.get_vertical_resolution()
+    if game_width <= width and game_height <= height:
+        return game_width, game_height, None
+    if height > width and game_height <= width and game_width <= height:
+        return game_height, game_width, None
+    if width >= 160 and height >= 100:
+        shown_width = min(width, game_width)
+        shown_height = min(height, game_height)
+        return (shown_width, shown_height,
+                ((game_width - shown_width) // 2, (game_height - shown_height) // 2,
+                 shown_width, shown_height))
+    raise RuntimeError(
+        "%s needs a screen of at least 160x100; this panel is %dx%d"
+        % (name, width, height))
 
 
 class NativeActivity(Activity):
@@ -286,20 +326,30 @@ class NativeActivity(Activity):
                 height = self.surface_height or display.get_vertical_resolution()
             self._surface = NativeDisplay(
                 self.screen, width=width, height=height)
-            # A surface taller than it is wide means the engine transposed the
-            # picture, so overlays and touch coordinates have to follow.
-            self._rotated = height > width
-            # An engine that presents its frame scaled says what its own frame
-            # is; a 240x240 panel gets Doom's 320x200 at three quarters.
+            # An engine that presents its frame scaled (or cropped) says what
+            # its own frame is; a 240x240 panel gets Doom's 320x200 at three
+            # quarters.
             self._game_width = None
             self._game_height = None
-            self._frame_window = None
             frame = getattr(engine, "frame_size", None) if engine else None
             if frame is not None:
                 self._game_width, self._game_height = frame
+            # A surface is the frame transposed only when its sides are the
+            # frame's swapped: that is what tells the engine to turn the picture
+            # (mpos.ui.native_activity.surface_for_display()). A surface that is
+            # merely taller than it is wide - a narrow panel that can only show
+            # the middle of the frame - is not rotated, so overlays and touch
+            # coordinates must not be turned for it. Without a frame size to
+            # compare against, the surface's own shape is all there is to go on.
+            self._rotated = height > width
+            if (self._game_width is not None
+                    and self._game_width != self._game_height):
+                self._rotated = (height == self._game_width
+                                 and width == self._game_height)
             # An engine whose 320x200 frame is cropped to fit a narrower panel
             # says which part of the frame the surface shows, so a touch maps
             # to the pixel it is over instead of stretching across the frame.
+            self._frame_window = None
             window = getattr(engine, "frame_window", None) if engine else None
             if window is not None:
                 self._frame_window = window
@@ -681,6 +731,21 @@ class NativeActivity(Activity):
             lv.refr_now(None)
         except Exception as error:
             print("%s: cannot repaint: %s" % (self.who(), error))
+
+    def show_progress(self, text, done=0, total=0):
+        """Say (and paint) what the launch is waiting for.
+
+        An engine's start-up is one blocking call - inflating the data,
+        indexing it, decoding the first level - so nothing repaints while it
+        runs. A step that has a known size adds its percentage. The repaint is
+        what makes the message visible at all: without it the whole start-up
+        looks frozen, because the label is only drawn when the engine's first
+        frame arrives.
+        """
+        if total:
+            text = "%s %d%%" % (text, (done * 100) // total)
+        self.set_message(text)
+        self._repaint()
 
     def set_message(self, text):
         """Replace the standing message's text, reusing its label.
