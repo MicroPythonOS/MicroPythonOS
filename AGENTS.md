@@ -549,11 +549,11 @@ app's own README and in `../docs/` (Duke: `c_mpos/duke3d/README.md`,
   torn-down screen into a lost savegame. The reply goes first, best-effort
   labels after it.
 - **A worker core cannot paint, so it reports start-up progress (ABI 11).** Its
-  task must not enter MicroPython, but a launch can be 22 s (Duke: 5.7 s of
-  data, then a 15 s texture preload) and a blank screen that long reads as a
-  hang. `progress(host, permille, text)` copies a phase and a permille from the
-  core's task; `mpos_core.start_task(progress=...)` forwards the newest one from
-  the host's task while it waits, so that callback may touch LVGL. Test the
+  task must not enter MicroPython, but a launch can be tens of seconds (Duke:
+  5.7 s of data, then the engine's start-up) and a blank screen that long reads
+  as a hang. `progress(host, permille, text)` copies a phase and a permille
+  from the core's task; `mpos_core.start_task(progress=...)` forwards the newest
+  one from the host's task while it waits, so that callback may touch LVGL. Test the
   pointer, not the version: `progress` is NULL when the same core runs on the
   host's own task (`start()`), and a worker core just declares the ABI it needs
   because the loader refuses an older host - with API level 0 there is no
@@ -589,6 +589,29 @@ app's own README and in `../docs/` (Duke: `c_mpos/duke3d/README.md`,
 - **`uninitgroupfile()` must reset `grpSet.num`.** The GRP archive array has
   four slots; the function freed the archives but left the count, so four
   launches in one process exhausted the slots. The count now returns to zero.
+- **A core's menu is a state the frame loop has to drive.** Duke's `playback()`
+  is a blocking menu loop, so the core used to skip it and warp into E1L1 — a
+  launch that ignored the game's own title screen. `main()` still runs `Logo()`
+  (with cinematics off) and then parks the engine on `MODE_MENU`; a
+  `duke_run_frame()` branch before the game code draws `drawbackground()` +
+  `menus()` + `nextpage()` while `MODE_MENU` is set without `MODE_GAME`. Do not
+  test only `!MODE_GAME`: `MODE_RESTART`/`MODE_EOL` arrive without it and must
+  fall through to the game loop (a restart would otherwise never run).
+- **A tile cache smaller than a level turns the preload into a policy, and the
+  decode is the budget.** Duke's E1L1 is ~2 MB of tiles against a ~1 MB cache;
+  `lodepng` costs ~25 ms per tile on an S3 (PSRAM-bound: `-O3` and no
+  `-mlongcalls` changed nothing), so decoding every tile spends 17 s and then
+  evicts the start room anyway (the first frames ran at 6 fps re-decoding it).
+  The preload now loads the HUD up to half the cache, picks the sectors nearest
+  the player from the far end backwards (loaded last, so they survive), caps
+  itself at 6 s, and marks what it guessed at `lock = 150` so the first real
+  frame's `setgotpic()` makes the visible set win the next eviction. Everything
+  else loads on demand; `TILE_MakeAvailable`/`setgotpic` are the existing LRU.
+- **Palette PNGs are not all 8-bit.** Asking `lodepng` for 8-bit palette output
+  sent the 4/2/1-bit overrides (most of the GRP) through a second full decode to
+  RGBA plus a nearest-colour search per pixel. `color_convert = 0` returns the
+  packed indices at the PNG's own depth; unpack them (MSB first, one bit
+  stream across the whole image, no row padding) and look them up.
 - **The heap ladder and PSRAM fragmentation are the launch limit**, not a leak:
   the engine needs GRP + arena + heap from the same PSRAM, repeated launches
   shrink the heap because GC areas never return, so refuse a start below
