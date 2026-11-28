@@ -232,5 +232,12 @@ Local changes, all needed by a core with no DOS and no device:
   pointer in the `int` descriptor (a 64-bit host cannot fit in one), and
   reports a failed `malloc` as `DPMI_Error`.
 
-Music (`opl_music.c`/`oplplayer.c`/`dbopl.c`/`gmtimbre.c`) is not ported yet;
-`core/duke_audio.c` keeps the `MUSIC_*` stubs.
+* `opl_music.c`, `midifile.c`, `opl.c`, `dbopl.c`, `gmtimbre.c`,
+  `oplplayer.c`: the engine's music device. The only changes are
+  `opl_music.c` starting the player lazily (and applying `MusicVolume`) and
+  unregistering the song in `MUSIC_Shutdown()` so a relaunch does not free the
+  previous session's buffers from the new heap; `dbopl_tables.h` replaces the
+  `pow()`/`sin()` table generation because the core links no libm; and
+  `oplplayer.c` logs through the core's `rg_system.h` shim. `opl_queue.c` is
+  not built (the stream player does not use the callback queue, and the
+  header's `opl_callback_t` is not in this `opl.h`).

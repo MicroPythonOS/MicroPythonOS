@@ -24,11 +24,13 @@
 #include "duke_platform.h"
 #include "fx_man.h"
 #include "music.h"
+#include "oplplayer.h"
 #include "SDL_audio.h"
 
 #define MPOS_AUDIO_RATE 11025
 #define MPOS_AUDIO_RING 8192  /* samples, ~740 ms at 11025 Hz */
 #define MPOS_AUDIO_MAX_MS 250 /* a stalled frame does not dump seconds of PCM */
+#define MPOS_MUSIC_CHUNK 256  /* stereo frames rendered per OPL call */
 
 /* int16 samples; a power of two, indexed with a mask. */
 static int16_t s_ring[MPOS_AUDIO_RING];
@@ -41,6 +43,15 @@ static void *s_userdata;
 static uint32_t s_last_ms;
 static int s_clocked;
 
+/* The OPL player renders stereo; the ring is mono like the engine's mixer.
+ * Both channels carry the same signal, so either one is the mix contribution. */
+static int16_t s_music[MPOS_MUSIC_CHUNK * 2];
+
+/* A song requested before the first drain; started from mpos_audio_produce()
+ * once the host has shown it wants audio. Melodies are short and the engine
+ * passes a pointer to its own table, so the name is copied. */
+static char s_pending_music[16];
+
 void mpos_audio_reset(void) {
     s_head = 0;
     s_tail = 0;
@@ -48,6 +59,19 @@ void mpos_audio_reset(void) {
     s_clocked = 0;
     s_callback = NULL;
     s_userdata = NULL;
+    s_pending_music[0] = '\0';
+}
+
+void mpos_audio_defer_music(const char *name) {
+    if (name == NULL) {
+        s_pending_music[0] = '\0';
+        return;
+    }
+    int i = 0;
+    for (; name[i] != '\0' && i < (int)sizeof(s_pending_music) - 1; i++) {
+        s_pending_music[i] = name[i];
+    }
+    s_pending_music[i] = '\0';
 }
 
 int mpos_audio_wanted(void) {
@@ -55,9 +79,11 @@ int mpos_audio_wanted(void) {
 }
 
 void mpos_audio_stop(void) {
-    // Release the voices and the decoded ADPCM samples into the engine's heap
-    // while it is still the heap they came from. A natmod relaunch resets that
-    // heap, and freeing the old pointers afterwards corrupts the new one.
+    // Release the voices, the decoded ADPCM samples and the current song into
+    // the engine's heap while it is still the heap they came from. A natmod
+    // relaunch resets that heap, and freeing the old pointers afterwards
+    // corrupts the new one.
+    MUSIC_Shutdown();
     FX_Shutdown();
     mpos_audio_reset();
 }
@@ -79,6 +105,12 @@ void mpos_audio_produce(void) {
     if (!s_wanted || elapsed == 0) {
         return;
     }
+    if (s_pending_music[0] != '\0') {
+        char name[sizeof(s_pending_music)];
+        memcpy(name, s_pending_music, sizeof(name));
+        s_pending_music[0] = '\0';
+        PlayMusic(name);
+    }
     if (elapsed > MPOS_AUDIO_MAX_MS) {
         elapsed = MPOS_AUDIO_MAX_MS;
     }
@@ -95,6 +127,28 @@ void mpos_audio_produce(void) {
             count = frames;
         }
         s_callback(s_userdata, (Uint8 *)(s_ring + index), count * 2);
+        if (MUSIC_SongPlaying()) {
+            /* Add the OPL synth's output to the effects the callback just
+             * mixed, in the same samples, so the two stay in step. */
+            int done = 0;
+            while (done < count) {
+                int chunk = count - done;
+                if (chunk > MPOS_MUSIC_CHUNK) {
+                    chunk = MPOS_MUSIC_CHUNK;
+                }
+                opl_synth_player.render(s_music, (unsigned int)chunk);
+                for (int i = 0; i < chunk; i++) {
+                    int value = s_ring[index + done + i] + s_music[i * 2];
+                    if (value > 32767) {
+                        value = 32767;
+                    } else if (value < -32768) {
+                        value = -32768;
+                    }
+                    s_ring[index + done + i] = (int16_t)value;
+                }
+                done += chunk;
+            }
+        }
         __sync_synchronize();
         s_head = head + (uint32_t)count;
         frames -= count;
@@ -162,54 +216,3 @@ void SDL_CloseAudio(void) {
     s_clocked = 0;
 }
 void set_overclock_safe(int level) { (void)level; }
-
-/* -- music is the next step ------------------------------------------------- */
-/* The engine asks for these from its menus and from sounds.c even while
- * MusicDevice is NumSoundCards; they stay silent until the OPL player is
- * ported (see the audio plan). */
-
-char *MUSIC_ErrorString(int ErrorNumber) {
-    (void)ErrorNumber;
-    return (char *)"no music device";
-}
-int MUSIC_Init(int SoundCard, int Address) {
-    (void)SoundCard; (void)Address;
-    return MUSIC_Ok;
-}
-int MUSIC_Shutdown(void) { return MUSIC_Ok; }
-void MUSIC_SetMaxFMMidiChannel(int channel) { (void)channel; }
-void MUSIC_SetVolume(int volume) { (void)volume; }
-void MUSIC_SetMidiChannelVolume(int channel, int volume) {
-    (void)channel; (void)volume;
-}
-void MUSIC_ResetMidiChannelVolumes(void) {}
-int MUSIC_GetVolume(void) { return 0; }
-void MUSIC_SetLoopFlag(int loopflag) { (void)loopflag; }
-int MUSIC_SongPlaying(void) { return 0; }
-void MUSIC_Continue(void) {}
-void MUSIC_Pause(void) {}
-int MUSIC_StopSong(void) { return MUSIC_Ok; }
-int MUSIC_PlaySong(char *songData, int loopflag) {
-    (void)songData; (void)loopflag;
-    return MUSIC_Ok;
-}
-void MUSIC_SetContext(int context) { (void)context; }
-int MUSIC_GetContext(void) { return 0; }
-void MUSIC_SetSongTick(uint32_t PositionInTicks) { (void)PositionInTicks; }
-void MUSIC_SetSongTime(uint32_t milliseconds) { (void)milliseconds; }
-void MUSIC_SetSongPosition(int measure, int beat, int tick) {
-    (void)measure; (void)beat; (void)tick;
-}
-void MUSIC_GetSongPosition(songposition *pos) { (void)pos; }
-void MUSIC_GetSongLength(songposition *pos) { (void)pos; }
-int MUSIC_FadeVolume(int tovolume, int milliseconds) {
-    (void)tovolume; (void)milliseconds; return MUSIC_Ok;
-}
-int MUSIC_FadeActive(void) { return 0; }
-void MUSIC_StopFade(void) {}
-void MUSIC_RerouteMidiChannel(int channel,
-                              int (*function)(int event, int c1, int c2)) {
-    (void)channel; (void)function;
-}
-void MUSIC_RegisterTimbreBank(unsigned char *timbres) { (void)timbres; }
-void PlayMusic(char *filename) { (void)filename; }

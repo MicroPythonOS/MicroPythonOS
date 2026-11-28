@@ -43,9 +43,9 @@ The engine is the DukeNano3D source, with a small set of host seams:
 * `Game/global.c` / `Game/game.c`: `Error()` and `gameexit()` record the exit
   and jump out instead of deleting a FreeRTOS task. There is no process to end,
   and returning into the engine after `ShutDown()` would run on freed memory.
-* `Game/config.c`: sound effects are on (`FXDevice` stays at the engine's
-  default, `SoundScape`); music stays off until the OPL player is ported. The
-  screen defaults to 320x200.
+* `Game/config.c`: sound effects and music are on (`FXDevice` stays at the
+  engine's default, `SoundScape`; `MusicDevice` is `Adlib`). The screen
+  defaults to 320x200.
 * `Engine/tiles.c`: the DEF parse is a long C-only loop, so it yields every 32
   entries (`duke_platform_idle()`); without that the idle task is starved and
   the interrupt watchdog panics during start-up.
@@ -212,9 +212,17 @@ Two consequences:
   own work, in a burst the size of the frame's elapsed audio. That is why the
   ring exists rather than a callback the engine calls itself.
 
-Music is not ported yet. `MUSIC_*` are still silent stubs and `MusicDevice`
-stays `NumSoundCards`; the engine's `.mid` files are in the GRP for when the
-OPL player lands.
+Music uses the same audiolib: `opl_music.c` is the engine's `MUSIC_*`
+device, `oplplayer.c` sequences the GRP's `.mid` files, and `dbopl.c` is the
+DOSBox OPL3 emulator with the Adlib timbre bank (`gmtimbre.c`). Everything is
+rendered at 11025 Hz and added to the effects in the same ring, on the engine
+task. The player is initialised on the first song, not at start-up: the level
+asks for it before the host's first drain, so `playmusic()` keeps the name
+until `mpos_audio_produce()` sees a drained ring. A board with no sink never
+gets there and loads, allocates and renders nothing. `MUSIC_SetVolume()` is
+applied when the player starts, so the engine's default `MusicVolume` (124)
+and its sound menu work. `dbopl_tables.h` holds the tables the upstream player
+generated with `pow()`/`sin()`; the core links no libm.
 
 ## Desktop native module
 

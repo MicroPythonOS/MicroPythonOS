@@ -29,7 +29,7 @@ mkdir -p "$build"
 # -O2: the renderer's inner loops are the frame time. -fno-common keeps every
 # tentative definition in one place so the link can resolve them.
 CFLAGS="-O2 -std=gnu99 -ffreestanding -fno-builtin -fno-common"
-CFLAGS="$CFLAGS -ffunction-sections -fdata-sections -mtext-section-literals"
+CFLAGS="$CFLAGS -ffunction-sections -fdata-sections -mtext-section-literals -mlongcalls"
 CFLAGS="$CFLAGS -DMPOS_CORE -DCONFIG_IDF_TARGET_ESP32S3 -DCONFIG_IDF_TARGET_ESP32 -DLINUX -D_DEFAULT_SOURCE"
 CFLAGS="$CFLAGS -Icore -Iengine/Game -Iengine/Engine -Iengine/SDL -Iaudiolib"
 CFLAGS="$CFLAGS -I../doom -I../doom/core"

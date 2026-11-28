@@ -19,4 +19,10 @@ void mpos_audio_stop(void);
  * loads or decodes a sample. */
 int mpos_audio_wanted(void);
 
+/* The engine asks for a level's song as the level loads, before the host has
+ * pulled audio for the first time. Hold the name until the ring is drained,
+ * then start it on the engine task from mpos_audio_produce(): starting it
+ * directly would allocate and parse a song on a board that has no sink. */
+void mpos_audio_defer_music(const char *name);
+
 #endif

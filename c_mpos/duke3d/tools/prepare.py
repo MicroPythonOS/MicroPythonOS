@@ -44,13 +44,19 @@ CORE_SOURCES = (
 # library with its own mixer, and multivoc.c already decodes the 2-bit IMA
 # ADPCM WAVs the compacted GRP stores.
 AUDIO_SOURCES = (
+    "dbopl.c",
     "dsl.c",
     "fx_man.c",
+    "gmtimbre.c",
     "ll_man.c",
+    "midifile.c",
     "multivoc.c",
     "mv_mix.c",
     "mvreverb.c",
     "nodpmi.c",
+    "opl.c",
+    "opl_music.c",
+    "oplplayer.c",
     "pitch.c",
     "user.c",
 )

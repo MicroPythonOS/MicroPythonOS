@@ -28,6 +28,7 @@ for src in engine/Game/*.c engine/Engine/*.c; do
 done
 sources="$sources core/duke_platform.c core/sdl_video.c core/sdl_event.c core/sdl_system.c core/sdl_input.c core/duke_audio.c core/lodepng.c"
 sources="$sources audiolib/dsl.c audiolib/fx_man.c audiolib/ll_man.c audiolib/multivoc.c audiolib/mv_mix.c audiolib/mvreverb.c audiolib/nodpmi.c audiolib/pitch.c audiolib/user.c"
+sources="$sources audiolib/dbopl.c audiolib/gmtimbre.c audiolib/midifile.c audiolib/opl.c audiolib/opl_music.c audiolib/oplplayer.c"
 
 # The engine's main() is renamed so the harness can own main().
 gcc $CFLAGS -Dmain=duke_engine_main -c -x c /dev/null -o "$build/empty.o" 2>/dev/null || true

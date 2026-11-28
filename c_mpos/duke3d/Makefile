@@ -19,7 +19,9 @@ CORE = \
 # The engine's sound library (audiolib/), as prepare.py rewrote it.
 AUDIO = \
 	gen/dsl.c gen/fx_man.c gen/ll_man.c gen/multivoc.c gen/mv_mix.c \
-	gen/mvreverb.c gen/nodpmi.c gen/pitch.c gen/user.c
+	gen/mvreverb.c gen/nodpmi.c gen/pitch.c gen/user.c \
+	gen/dbopl.c gen/gmtimbre.c gen/midifile.c gen/opl.c gen/opl_music.c \
+	gen/oplplayer.c
 
 GAME = \
 	gen/Game/actors.c gen/Game/animlib.c gen/Game/config.c \

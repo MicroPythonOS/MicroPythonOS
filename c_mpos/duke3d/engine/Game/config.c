@@ -200,12 +200,14 @@ void CONFIG_SetDefaults( void )
    FXDevice = SoundScape;
    MusicDevice = Adlib;
 #ifdef MPOS_CORE
-   /* Sound effects use the engine's own audiolib (see core/duke_audio.c).
-    * A board with no PCM output never gets a drained ring, so
-    * FX_VoiceAvailable() refuses every sound and nothing is loaded or
-    * decoded; a board with one gets the mixer. Music has no player yet. */
-   MusicDevice = NumSoundCards;
-   MusicToggle = 0;
+   /* Sound effects and music both use the engine's own audiolib (see
+    * core/duke_audio.c). A board with no PCM output never gets a drained
+    * ring, so FX_VoiceAvailable() refuses every sound and nothing is loaded
+    * or decoded; the OPL player only renders when the same ring is drained.
+    * Music is the Adlib device: there is no FM hardware, so the OPL3
+    * emulator renders the MIDI files from the GRP. */
+   MusicDevice = Adlib;
+   MusicToggle = 1;
    ScreenWidth = 320;
    ScreenHeight = 200;
 #else
@@ -705,6 +707,17 @@ void CONFIG_ReadSetup( void )
     #endif
 
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "MusicDevice",(int32_t*)&MusicDevice);
+
+#ifdef MPOS_CORE
+   /* A setup file written before music was supported says "None" and has
+    * MusicToggle off; there was no way to enable it from the menu. Treat
+    * that pair as the old default, not as the player's choice. */
+   if (MusicDevice == NumSoundCards)
+      {
+      MusicDevice = Adlib;
+      MusicToggle = 1;
+      }
+#endif
 
    //#if !PLATFORM_DOS   // reimplementation of ASS expects a "SoundScape".
    //  if (MusicDevice != NumSoundCards)

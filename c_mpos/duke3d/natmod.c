@@ -21,6 +21,7 @@
 //   tick(now_ms)                                        run one engine frame
 //   key(code, pressed)                                  queue a Duke key event
 //   audio_mix(buffer)                                   drain the engine's PCM
+//   music_playing()                                     is the OPL song running
 //   stop()                                              stop presenting
 //   quit_requested()                                    the engine wants out
 //   width() / height()                                  engine resolution
@@ -42,8 +43,11 @@
 #include "duke_libc.h"
 #include "duke_platform.h"
 #include "duke_audio.h"
+#include "music.h"
+#include "fx_man.h"
 #include "../../core_abi.h"
 #include "duke_data_init.h"
+#include "filesystem.h"
 
 // Split entry points in engine/Game/game.c (the Makefile renames main).
 int duke_engine_main(int argc, char **argv);
@@ -607,6 +611,23 @@ static mp_obj_t nat_audio_mix(mp_obj_t buffer) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(nat_audio_mix_obj, nat_audio_mix);
 
+// Diagnostics: the OPL player reports whether a song is actually running.
+// A board with no sink never starts one, because the level's request waits
+// for the first drain.
+static mp_obj_t nat_music_playing(void) {
+    return mp_obj_new_bool(MUSIC_SongPlaying());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(nat_music_playing_obj, nat_music_playing);
+
+// Diagnostics: muting the effects isolates the song in a drain, which is how
+// a host test proves the OPL output reached the ring (an ambience would
+// otherwise hide or imitate it).
+static mp_obj_t nat_set_fx_volume(mp_obj_t volume_obj) {
+    FX_SetVolume((int)mp_obj_get_int(volume_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(nat_set_fx_volume_obj, nat_set_fx_volume);
+
 static mp_obj_t nat_key(mp_obj_t code_obj, mp_obj_t pressed_obj) {
     const int next = (g_key_head + 1) % NATMOD_MAX_KEYS;
     if (next == g_key_tail) {
@@ -626,6 +647,10 @@ static mp_obj_t nat_stop(void) {
     g_key_head = 0;
     g_key_tail = 0;
     mpos_audio_stop();
+    // The module's BSS outlives a session, so the GRP index (allocated from
+    // this session's heap) has to go before the next start resets that heap.
+    // A fresh GRP is registered by the next start().
+    uninitgroupfile();
     // The engine's timer keeps the base it was installed with, and keeps it in
     // the module's BSS across sessions. A later start() would then neither
     // re-install it nor take the clock it is given as its base: a test that
@@ -803,6 +828,10 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw,
     mp_store_global(MP_QSTR_start, MP_OBJ_FROM_PTR(&nat_start_obj));
     mp_store_global(MP_QSTR_tick, MP_OBJ_FROM_PTR(&nat_tick_obj));
     mp_store_global(MP_QSTR_audio_mix, MP_OBJ_FROM_PTR(&nat_audio_mix_obj));
+    mp_store_global(MP_QSTR_music_playing,
+                    MP_OBJ_FROM_PTR(&nat_music_playing_obj));
+    mp_store_global(MP_QSTR_set_fx_volume,
+                    MP_OBJ_FROM_PTR(&nat_set_fx_volume_obj));
     mp_store_global(MP_QSTR_key, MP_OBJ_FROM_PTR(&nat_key_obj));
     mp_store_global(MP_QSTR_stop, MP_OBJ_FROM_PTR(&nat_stop_obj));
     mp_store_global(MP_QSTR_quit_requested,

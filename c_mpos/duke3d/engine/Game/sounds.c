@@ -38,6 +38,9 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #include "global.h"
 #include "filesystem.h"
 #include <rg_system.h>
+#ifdef MPOS_CORE
+#include "duke_audio.h"
+#endif
 
 
 #define LOUDESTVOLUME 150
@@ -151,6 +154,15 @@ void MusicStartup( void )
    if ((MusicDevice == NumSoundCards) || (eightytwofifty && numplayers > 1) )
       return;
 
+#ifdef MPOS_CORE
+   /* The OPL player loads a 44 KB mix buffer and the song data; a board with
+    * no PCM output must not pay for either. The host has not drained the ring
+    * yet at start-up on any board, so the player is initialised on the first
+    * song request instead (PlayMusic does that), after playmusic() has seen a
+    * drain. */
+   return;
+#endif
+
    // satisfy AWE32 and WAVEBLASTER stuff
    BlasterConfig.Midi = MidiPort;
 
@@ -262,6 +274,15 @@ void playmusic(char  *fn)
 {
     if(MusicToggle == 0) return;
     if(MusicDevice == NumSoundCards) return;
+#ifdef MPOS_CORE
+    /* The level asks for its song while it loads, before the host's first
+     * drain. Keep it until the ring is drained (mpos_audio_produce starts
+     * it on the engine task); a board with no sink never gets there. */
+    if (!mpos_audio_wanted()) {
+        mpos_audio_defer_music(fn);
+        return;
+    }
+#endif
 
     // the SDL_mixer version does more or less this same thing.  --ryan.
     PlayMusic(fn);

@@ -243,7 +243,9 @@ void uninitgroupfile(void)
 	       free(grpSet.archives[i].filesizes);
 	       memset(&grpSet.archives[i], 0, sizeof(grpArchive_t));
 	   }
-    
+    /* The next archive takes the first slot again; without this every
+     * shutdown-then-start in one process leaks a slot (MAXGROUPFILES is 4). */
+    grpSet.num = 0;
 }
 
 void crc32_table_gen(uint32_t* crc32_table) /* build CRC32 table */

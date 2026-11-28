@@ -188,6 +188,72 @@ class TestDuke3DDesktop(unittest.TestCase):
             if not isinstance(buffer, str):
                 free_asset_buffer(buffer)
 
+    def test_the_engine_plays_music(self):
+        """The level's MIDI song has to reach audio_mix() through the OPL player.
+
+        The level asks for its song while it loads, before the host has pulled
+        audio; the engine holds the request until the first drain and then
+        starts it on the engine task. The effects are muted for the measurement
+        so an ambience cannot pass for the song, and the default MusicVolume is
+        left alone: the OPL player's own default is silence until the engine's
+        volume reaches it.
+        """
+        if sys.platform == "esp32":
+            self.skipTest("the badge runs the flash-resident core")
+        if module_x64 is None:
+            self.skipTest("no native Duke3D module for this host")
+        if zipasset is None:
+            self.skipTest("this firmware has no zipasset support")
+
+        loading = lambda text, done=0, total=0: None
+        grp = duke3d.prepare_grp(loading)
+        engine = duke3d._NatmodEngine()
+        surface = _FakeSurface(duke3d.GAME_WIDTH, duke3d.GAME_HEIGHT,
+                               rows=72)
+        pcm = bytearray(441 * 2)
+        try:
+            engine.start(grp, surface)
+            # A board with no sink never drains, so no song may start.
+            self.assertFalse(module_x64.music_playing(),
+                             "a song started before the first drain")
+            engine.audio_mix(pcm)
+            now = time.ticks_ms()
+
+            def frames(count):
+                nonlocal now
+                energies = []
+                for _ in range(count):
+                    now = time.ticks_add(now, 25)
+                    engine.tick(now)
+                    view = memoryview(pcm)[:441 * 2]
+                    engine.audio_mix(view)
+                    energy = 0
+                    for i in range(441):
+                        value = pcm[i * 2] | (pcm[i * 2 + 1] << 8)
+                        if value >= 0x8000:
+                            value -= 0x10000
+                        energy += value * value
+                    energies.append((energy / 441) ** 0.5)
+                return energies
+
+            frames(80)  # the level and the deferred song start
+            self.assertTrue(module_x64.music_playing(),
+                            "the level's song never started")
+            module_x64.set_fx_volume(0)  # only the OPL output is left
+            levels = frames(80)
+            loud = 0
+            for level in levels:
+                if level > 50.0:
+                    loud += 1
+            self.assertTrue(loud > len(levels) // 2,
+                            "the song reached the drain as silence "
+                            "(%d of %d loud windows)" % (loud, len(levels)))
+        finally:
+            engine.stop()
+            buffer, _size = grp
+            if not isinstance(buffer, str):
+                free_asset_buffer(buffer)
+
     def test_the_jump_key_leaves_the_floor(self):
         """B is the pad's jump and the engine's own jump binding (A)."""
         if sys.platform == "esp32":
