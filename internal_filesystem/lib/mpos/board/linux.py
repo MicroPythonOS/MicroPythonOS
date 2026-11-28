@@ -18,10 +18,6 @@ from mpos import InputManager
 TFT_HOR_RES=320
 TFT_VER_RES=240
 
-# Waveshare ESP32-S3 3.5
-TFT_HOR_RES=320
-TFT_VER_RES=480
-
 # Fri3d Camp 2024 Badge:
 #TFT_HOR_RES=296
 #TFT_VER_RES=240
