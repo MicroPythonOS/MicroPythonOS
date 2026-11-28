@@ -234,6 +234,17 @@ class TestDuke3DSurfaceSize(unittest.TestCase):
         self.assertEqual(self._size(320, 240), (320, 200))
         self.assertEqual(self._size(240, 320), (200, 320))
 
+    def test_a_taller_panel_that_fits_the_frame_gets_it_landscape(self):
+        # A 320x480 desktop window is tall, but it is as wide as the frame:
+        # turning the picture on its side there reads as a broken game (the
+        # HUD ends up down the left edge). Only a display too *narrow* for the
+        # frame gets the quarter turn.
+        for width, height in ((320, 480), (480, 800)):
+            engine = _SurfaceEngine()
+            self.assertEqual(engine.surface_size(_FakeDisplay(width, height)),
+                             (320, 200))
+            self.assertIsNone(engine.frame_window)
+
     def test_a_narrower_panel_gets_the_middle_of_the_frame(self):
         # The fri3d 2024 is 296x240: the 320x200 frame does not fit either way
         # round, so the core keeps the full height and drops the outer 12

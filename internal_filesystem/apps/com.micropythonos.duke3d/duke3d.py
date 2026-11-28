@@ -41,7 +41,9 @@ import time
 import lvgl as lv
 
 from mpos.ui.input_manager import InputManager
-from mpos.ui.native_activity import NativeActivity
+from mpos.ui.native_activity import NativeActivity, surface_for_display
+from mpos.ui.native_assets import (
+    absolute, asset_buffer, free_asset_buffer, make_dirs, prefs_directory)
 from duke_controls import (
     DukeTouch, KEY_CROUCH, KEY_DOWN, KEY_FIRE, KEY_JUMP,
     KEY_LEFT, KEY_MENU, KEY_RIGHT, KEY_UP, KEY_USE, KEY_WEAPON)
@@ -126,34 +128,6 @@ def _log_run_start():
 
 GAME_WIDTH = 320
 GAME_HEIGHT = 200
-
-
-def _surface_for_display(display):
-    """(width, height, frame_window) for a display.
-
-    A portrait panel gets the frame turned a quarter turn (200x320); a
-    landscape panel gets it as it is. A panel that cannot hold it either way
-    (the fri3d 2024 is 296x240) gets the middle of the picture: the engine
-    drops the outer columns and `frame_window` tells the touch map which part
-    is shown. Cropping keeps every remaining pixel sharp; a resample would blur
-    the whole picture to save those 12 pixels.
-    """
-    width = display.get_horizontal_resolution()
-    height = display.get_vertical_resolution()
-    if height > width:
-        if GAME_HEIGHT <= width and GAME_WIDTH <= height:
-            return GAME_HEIGHT, GAME_WIDTH, None
-    elif GAME_WIDTH <= width and GAME_HEIGHT <= height:
-        return GAME_WIDTH, GAME_HEIGHT, None
-    if width >= 160 and height >= 100:
-        width = min(width, GAME_WIDTH)
-        height = min(height, GAME_HEIGHT)
-        return (width, height,
-                ((GAME_WIDTH - width) // 2, (GAME_HEIGHT - height) // 2,
-                 width, height))
-    raise RuntimeError(
-        "Duke Nukem 3D needs a screen of at least 160x100; "
-        "this panel is %dx%d" % (width, height))
 
 # Where the engine comes from. An installed app carries ``esp32s3.xip`` and the
 # loader turns it into a contiguous littlefs2e extent inside the filesystem
@@ -247,104 +221,35 @@ MENU_TAP_MS = 150
 # other.
 WORKER_AFFINITY = 0
 
-PREFS_DIR = "prefs/com.micropythonos.duke3d"
+APP_NAME = "com.micropythonos.duke3d"
 
 
 def _app_directory():
     path = globals().get("__file__")
     if path and "/" in path:
         return path.rsplit("/", 1)[0]
-    return "apps/com.micropythonos.duke3d"
+    return "apps/" + APP_NAME
 
 
-def _absolute(path):
-    if path.startswith("/"):
-        return path
-    cwd = os.getcwd()
-    if cwd.endswith("/"):
-        return cwd + path
-    return cwd + "/" + path
+def _make_config_dir():
+    """The engine's own directory, absolute and created.
 
-
-def _makedirs(path):
-    parts = path.split("/")
-    acc = ""
-    for part in parts:
-        if not part:
-            continue
-        acc += "/" + part
-        try:
-            os.mkdir(acc)
-        except OSError:
-            pass
-
-
-def engine_candidates():
-    """The engine file names this host installs (see mpos.platform)."""
-    names = []
-    if mpos_platform is not None:
-        chip = mpos_platform.soc()
-        if chip is not None:
-            names.append(chip + ".xip")
-        arch_query = getattr(mpos_platform, "natmod_arch", None)
-        arch = arch_query() if arch_query is not None else None
-        if arch is not None:
-            names.append("module_" + arch + ".mpy")
-    return names
+    The engine writes `/config/duke3d.cfg` and `/saves/duke3d/game0.sav`, which
+    the file callbacks map under here; its save directory sits one level below.
+    """
+    path = prefs_directory(APP_NAME)
+    make_dirs(path + "/duke3d")
+    return path
 
 
 def find_engine():
-    """(path, file name) of the installed engine, or a RuntimeError saying why."""
+    """(path, file name) of the installed engine, or (None, None) when there is none."""
     if mpos_platform is None:
         raise RuntimeError(
             "Duke Nukem 3D needs a newer MicroPythonOS (mpos.platform is missing)")
-    names = engine_candidates()
-    if not names:
+    if not mpos_platform.engine_names():
         raise RuntimeError("this platform has no Duke3D engine build")
-    for name in names:
-        path = _absolute(_app_directory() + "/" + name)
-        try:
-            open(path, "rb").close()
-        except OSError:
-            continue
-        return path, name
-    return None, None
-
-
-def _asset_buffer(size):
-    """RAM for the inflated GRP, outside MicroPython's garbage collector.
-
-    A bytearray this large makes the split GC heap add an area that can never
-    be returned to the IDF heap, and the core's arena is allocated next to it;
-    mpos_core.buffer is ordinary C memory with an explicit free.
-    """
-    try:
-        import mpos_core
-    except ImportError:
-        return bytearray(size)
-    alloc = getattr(mpos_core, "buffer", None)
-    if alloc is None:
-        return bytearray(size)
-    return alloc(size)
-
-
-def _free_asset_buffer(buffer):
-    """Release the GRP, whether it is one buffer or a list of chunks."""
-    if buffer is None:
-        return
-    try:
-        import mpos_core
-    except ImportError:
-        return
-    free = getattr(mpos_core, "buffer_free", None)
-    if free is None:
-        return
-    parts = buffer if isinstance(buffer, (list, tuple)) else (buffer,)
-    for part in parts:
-        try:
-            free(part)
-        except Exception as error:
-            print("duke3d: cannot free the GRP buffer: %s" % (error,))
+    return mpos_platform.find_engine(absolute(_app_directory()))
 
 
 # 512 KiB chunks: a fragmented heap can find five of those where it cannot find
@@ -387,7 +292,7 @@ def find_grp(intent=None):
         except Exception:
             extra = None
         if extra:
-            path = _absolute(extra)
+            path = absolute(extra)
             try:
                 open(path, "rb").close()
                 return path
@@ -402,12 +307,12 @@ def find_grp(intent=None):
             except Exception:
                 continue
         try:
-            path = _absolute(path)
+            path = absolute(path)
             open(path, "rb").close()
             return path
         except OSError:
             continue
-    path = _absolute(_app_directory() + "/" + GRP_NAME)
+    path = absolute(_app_directory() + "/" + GRP_NAME)
     try:
         open(path, "rb").close()
         return path
@@ -443,7 +348,7 @@ def prepare_grp(loading, intent=None):
                             done, size)
             return buffer, done
         return path, size
-    archive = _absolute(_app_directory() + "/" + GRP_ZIP_NAME)
+    archive = absolute(_app_directory() + "/" + GRP_ZIP_NAME)
     try:
         open(archive, "rb").close()
     except OSError:
@@ -456,7 +361,7 @@ def prepare_grp(loading, intent=None):
 
     size = zipasset.entry_size(archive)
     loading("Unpacking Duke3D data", 0, size)
-    buffer = _asset_buffer(size)
+    buffer = asset_buffer(size)
 
     def progress(done, total):
         loading("Unpacking Duke3D data", done, total)
@@ -464,7 +369,7 @@ def prepare_grp(loading, intent=None):
     try:
         buffer, size = zipasset.load(archive, progress=progress, buffer=buffer)
     except Exception:
-        _free_asset_buffer(buffer)
+        free_asset_buffer(buffer)
         # One contiguous block is the fast path; when it does not fit, take the
         # same asset in chunks rather than failing the launch.
         try:
@@ -524,12 +429,13 @@ class _CoreEngine:
         self._stack_query = stack_query
 
     def surface_size(self, display):
-        # A portrait panel (240x320 logical, the badge held sideways) cannot
-        # show the 320x200 frame untransposed, so the engine turns it into a
-        # 200x320 surface. A landscape panel gets the frame as it is. This is
-        # the same rule the Doom core uses, and NativeActivity's touch mapping
-        # undoes the rotation for the game's own coordinates.
-        width, height, self.frame_window = _surface_for_display(display)
+        # A display too narrow for the 320x200 frame gets it turned a quarter
+        # turn (200x320, the badge held sideways) or cropped, which is the same
+        # rule the Doom core uses; see mpos.ui.native_activity.
+        # surface_for_display(). NativeActivity's touch mapping undoes the
+        # rotation for the game's own coordinates.
+        width, height, self.frame_window = surface_for_display(
+            display, GAME_WIDTH, GAME_HEIGHT, "Duke Nukem 3D")
         return width, height
 
     def start(self, grp, surface):
@@ -571,10 +477,7 @@ class _CoreEngine:
             # A development badge with the blob flashed into its partition.
             partition = RETRO_CORE_PARTITION
             offset, length, crc = 0, RETRO_CORE_SIZE, 0
-        config_dir = _absolute(PREFS_DIR)
-        _makedirs(config_dir)
-        # The engine's own save directory, one level under the app's prefs.
-        _makedirs(config_dir + "/duke3d")
+        config_dir = _make_config_dir()
         self._config_dir = config_dir
         if self._worker:
             self._start_worker(partition, offset, length, crc, surface,
@@ -927,7 +830,10 @@ class _NatmodEngine:
         self.quit = False
 
     def surface_size(self, display):
-        width, height, self.frame_window = _surface_for_display(display)
+        # Same rule as the core; the engine's own SDL_Flip presents a 200x320
+        # surface as the frame turned a quarter turn (core/sdl_video.c).
+        width, height, self.frame_window = surface_for_display(
+            display, GAME_WIDTH, GAME_HEIGHT, "Duke Nukem 3D")
         return width, height
 
     def start(self, grp, surface, now_ms=None):
@@ -942,10 +848,7 @@ class _NatmodEngine:
             size = len(joined)
         self._surface = surface
         self._grp = (buffer, size)
-        self._config_dir = _absolute(PREFS_DIR)
-        _makedirs(self._config_dir)
-        # The engine's save directory, one level under the app's prefs.
-        _makedirs(self._config_dir + "/duke3d")
+        self._config_dir = _make_config_dir()
         self.quit = False
         self._present = self._present_band
         self._duke.surface(surface.buffer, surface.width, surface.height,
@@ -980,7 +883,7 @@ class _NatmodEngine:
             self.quit = True
 
     def audio_mix(self, buffer):
-        pass
+        self._duke.audio_mix(buffer)
 
     def key(self, code, pressed):
         self._duke.key(code, pressed)
@@ -1042,9 +945,10 @@ class Duke3D(NativeActivity):
     # The drivers that can report their real state (the fri3d 2026 expander)
     # make it a continuous hold instead.
     key_state = True
-    # No audio output on the panels this engine targets; the core's mixer is a
-    # silent stub (see c_mpos/duke3d/core/duke_audio.c).
-    audio_rate = None
+    # The engine's audiolib mixes its own effects at 11025 Hz (mono). The base
+    # class opens a PCM sink when the board has one and pulls audio_mix() every
+    # frame; a board with none never drains, and the core decodes nothing.
+    audio_rate = 11025
     screen_transition_ms = 0
     # Built on launch by start_engine(); they exist before onCreate() so a key
     # that arrives early (and a test that builds the activity directly) is
@@ -1138,19 +1042,11 @@ class Duke3D(NativeActivity):
         self._selftest_down = ()
         super().onCreate()
 
-    def _loading(self, text, done=0, total=0):
-        if total:
-            text = "%s %d%%" % (text, done * 100 // total)
-        self.set_message(text)
-        # The binding takes the display explicitly; without it nothing is
-        # repainted until the engine's first frame.
-        self._repaint()
-
     def _extent_progress(self, phase, percent):
         if phase == extent.PHASE_SPACE or percent <= 0:
-            self._loading("Preparing the engine in storage...")
+            self.show_progress("Preparing the engine in storage...")
         else:
-            self._loading("Preparing the engine in storage... %d%%" % percent)
+            self.show_progress("Preparing the engine in storage... %d%%" % percent)
 
     def make_engine(self):
         return _make_engine()
@@ -1192,11 +1088,11 @@ class Duke3D(NativeActivity):
             pass
         _debug("start: surface %dx%d in %d-row bands"
                % (surface.width, surface.height, surface.rows_per_band))
-        self._loading("Unpacking Duke3D data 0%")
+        self.show_progress("Unpacking Duke3D data 0%")
         began = time.ticks_ms()
         try:
             self._grp = prepare_grp(
-                self._loading, getattr(self, "intent", None))
+                self.show_progress, getattr(self, "intent", None))
             _debug("start: data ready in %d ms"
                    % (time.ticks_diff(time.ticks_ms(), began),))
         except Exception as error:
@@ -1211,7 +1107,7 @@ class Duke3D(NativeActivity):
         # The engine's start is one blocking call: it indexes the GRP, sets up
         # the palette and decodes the level's textures (tens of seconds on a
         # badge, and nothing can repaint while it runs). Say what the wait is.
-        self._loading("Loading the level's textures...")
+        self.show_progress("Loading the level's textures...")
         self.engine.progress = self._extent_progress
         self.engine.file_progress = self._file_progress
         self.engine.start_progress = self._start_progress
@@ -1249,7 +1145,7 @@ class Duke3D(NativeActivity):
         if self._grp is not None:
             buffer, _size = self._grp
             if not isinstance(buffer, str):
-                _free_asset_buffer(buffer)
+                free_asset_buffer(buffer)
             self._grp = None
 
     def on_resumed(self):
@@ -1349,7 +1245,7 @@ class Duke3D(NativeActivity):
         if percent == self._start_percent:
             return
         self._start_percent = percent
-        self._loading("%s %d%%" % (text, percent))
+        self.show_progress("%s %d%%" % (text, percent))
 
     def _file_progress(self, what, done, total):
         """Show how far a savegame has got.

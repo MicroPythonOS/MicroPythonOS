@@ -25,10 +25,12 @@ APP_DIR = "apps/com.micropythonos.duke3d"
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
+from mpos.ui.native_assets import absolute, free_asset_buffer  # noqa: E402
+
 import duke3d  # noqa: E402
 
 try:
-    import zipasset  # noqa: F401
+    from mpos import zipasset  # noqa: F401
 except ImportError:
     zipasset = None
 
@@ -74,7 +76,7 @@ class _FakeSurface:
 class TestDuke3DDesktop(unittest.TestCase):
 
     def setUp(self):
-        self.prefs = duke3d._absolute(duke3d.PREFS_DIR)
+        self.prefs = absolute("prefs/" + duke3d.APP_NAME)
         self.save = self.prefs + "/duke3d/game0.sav"
         try:
             os.remove(self.save)
@@ -129,7 +131,62 @@ class TestDuke3DDesktop(unittest.TestCase):
             engine.stop()
             buffer, _size = grp
             if not isinstance(buffer, str):
-                duke3d._free_asset_buffer(buffer)
+                free_asset_buffer(buffer)
+
+    def test_the_engine_mixes_sound(self):
+        """Firing the pistol has to reach audio_mix() as real samples.
+
+        The badge's engine task is what mixes, and the host only drains a ring.
+        On the desktop the same split runs on one thread. This is the cheapest
+        end-to-end check of the path: audiolib decodes the GRP's 2-bit IMA
+        ADPCM sample, the mixer runs it into the ring, and the drain returns
+        non-silence with the completion callback wired up.
+        """
+        if sys.platform == "esp32":
+            self.skipTest("the badge runs the flash-resident core")
+        if module_x64 is None:
+            self.skipTest("no native Duke3D module for this host")
+        if zipasset is None:
+            self.skipTest("this firmware has no zipasset support")
+
+        loading = lambda text, done=0, total=0: None
+        grp = duke3d.prepare_grp(loading)
+        engine = duke3d._NatmodEngine()
+        surface = _FakeSurface(duke3d.GAME_WIDTH, duke3d.GAME_HEIGHT,
+                               rows=72)
+        pcm = bytearray(1024 * 2)
+        try:
+            engine.start(grp, surface)
+            now = time.ticks_ms()
+            # The first drain is what tells the engine a host wants audio;
+            # before it, FX_VoiceAvailable() refuses every sound (a board with
+            # no PCM output must cost nothing).
+            engine.audio_mix(pcm)
+            engine.key(duke3d.KEY_FIRE, True)
+            energy = 0
+            samples = 0
+            for _ in range(40):
+                now = time.ticks_add(now, 25)
+                engine.tick(now)
+                engine.key(duke3d.KEY_FIRE, False)
+                view = memoryview(pcm)[:441 * 2]  # 40 ms at 11025 Hz
+                engine.audio_mix(view)
+                for i in range(441):
+                    value = pcm[i * 2] | (pcm[i * 2 + 1] << 8)
+                    if value >= 0x8000:
+                        value -= 0x10000
+                    energy += value * value
+                    samples += 1
+            self.assertTrue(samples)
+            rms = (energy / samples) ** 0.5
+            self.assertTrue(rms > 100.0,
+                            "the pistol reached the mixer as silence "
+                            "(rms %.1f)" % rms)
+        finally:
+            engine.stop()
+            buffer, _size = grp
+            if not isinstance(buffer, str):
+                free_asset_buffer(buffer)
 
     def test_the_jump_key_leaves_the_floor(self):
         """B is the pad's jump and the engine's own jump binding (A)."""
@@ -169,7 +226,7 @@ class TestDuke3DDesktop(unittest.TestCase):
             engine.stop()
             buffer, _size = grp
             if not isinstance(buffer, str):
-                duke3d._free_asset_buffer(buffer)
+                free_asset_buffer(buffer)
 
     def test_a_held_key_does_not_run_at_render_speed(self):
         """A held direction must advance the game at the engine's tic rate.
@@ -239,4 +296,4 @@ class TestDuke3DDesktop(unittest.TestCase):
             engine.stop()
             buffer, _size = grp
             if not isinstance(buffer, str):
-                duke3d._free_asset_buffer(buffer)
+                free_asset_buffer(buffer)
