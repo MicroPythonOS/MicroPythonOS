@@ -2,17 +2,27 @@ Future release (next version)
 =====
 
 Frameworks:
+- `cryptography.hazmat.primitives.ciphers`: AES encryption no longer prints the plaintext to the console (NIP-04 direct messages and Nostr Wallet Connect requests were written there in hex)
+- micropython-nostr: NIP-44 is about 100 times faster on MicroPython, with a Viper ChaCha20 core (an 11 KB payload takes 32 ms on an ESP32-S3 instead of 3.6 s)
 - `mpos_core.start_task()`: a core can run on a FreeRTOS task of its own (ABI 9), with C-only services for input, its asset and its log, and a two-buffer frame hand-off to the activity.
 - `mpos_core.start_task(progress=...)`: a worker core reports a start-up phase and how far it has got (ABI 11, copy-only from the core's task), and the host's task forwards it to a callback while it waits - so a fifteen-second texture preload can show a percentage A Duke-sized engine then needs 48 KiB on that task instead of 48 KiB on the MicroPython task, which is back to 24 KiB
 - `NativeDisplay`: `add_buffer()` / `select_buffer()` show whichever of a device's buffers is finished
 - `mpos.ui.native_input.KeyHolds.tap_held()`: a key that an engine samples once a tic stays down for one tic; `tap()` only suits engines that act on the key event itself
 - native modules on x64: the loader maps the module's BSS/rodata below 4 GB (falling back to the heap), so an engine that keeps addresses in 32-bit words (Duke3D's Build renderer) works as a desktop module
+- InputActivity: a text setting's optional `scan_check(text)` runs after a QR code is scanned into the field and shows a warning below it when the data doesn't have the expected format, so a scan of the wrong QR code gets noticed before Save
 - Duke3D: the death view keeps the renderer's write pointer on the screen, so the picture no longer freezes at the moment of death and the menu over it renders again; a level's sky is painted flat instead of as stripes when one of its textures cannot be decoded, and palette PNG overrides decode with a quarter of the memory (a level loads noticeably faster); a savegame reports its progress on screen, and the launch message says what it is waiting for
 - `mpos.ui.native_activity.surface_for_display()`: one surface rule for native games - the engine's own landscape frame whenever the display holds it, a quarter turn only for a display narrower than the frame, and the middle of the frame otherwise. Both Doom and Duke ask it, and both engines present all three shapes as a core and as a desktop module, so a desktop window can be laid out like a badge (a 320x480 window came out rotated 90 degrees on one engine and upright on the other)
 - `NativeActivity.show_progress()`: paints a launch step (with a percentage when it has a size) so the blocking start-up no longer looks frozen until the engine's first frame
 - `mpos.ui.native_assets`: `asset_buffer()`, `free_asset_buffer()`, `prefs_directory()`, `absolute()` and `make_dirs()` - the host side (game data outside the GC heap, the app's own prefs directory) both native games had their own copy of
 - a key released after the screen changed is swallowed instead of clicking the new screen's focused widget: a game quitting from its own menu used to start whichever app the launcher had focused
 - desktop keyboard: presses and releases are queued and the navigation hook fires on the press edge, so one arrow press moves the focus once (it could move none, or two rows, depending on timing), a key pressed while another is held still gets its own press, and Home opens the drawer like the badge's MENU button
+
+Testing:
+- test runner: desktop tests run headless by default (SDL's dummy video driver), so the test binaries no longer take the keyboard focus; `--show-window` or `MPOS_TEST_SHOW_WINDOW=1` brings the window back. `tests/cpython_mpos_controller.py` and `tests/cpython_aiorepl_probe.py` start their desktop binary the same way
+
+Builtin Apps:
+- AppStore: add selectable uPyStore support with verified staged installs and launcher/cache checks; keep BadgeHub as the default.
+- Nostr Chat 1.1.2: NostrManager speaks NIP-44 to Nostr Wallet Connect wallets whose info event (kind 13194) lists nip44_v2, listens for kind 23197 notifications instead of 23196, and falls back to NIP-04 when the wallet answers UNSUPPORTED_ENCRYPTION or never answers a NIP-44 request; wallets without the tag (LNbits) stay on NIP-04. The first poll of a connection waits up to 3 s for the info event, so it is sent once, and NWC replies from anyone but the wallet are ignored
 
 0.23.0
 ======
