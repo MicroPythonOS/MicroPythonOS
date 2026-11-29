@@ -131,6 +131,10 @@ class ReviewTests(previous.EnvironmentMixin, unittest.TestCase):
         self.assertNotIn(old_name, sys.modules)
         with self.assertRaises(ImportError):
             importlib.import_module(old_name)
+        # The finder cached the directory listing for this second, and the
+        # rename does not change the path it keys on; drop it explicitly (the
+        # device runtime has no such cache, so this is a CPython-test detail).
+        importlib.invalidate_caches()
         self.assertEqual(importlib.import_module(new_name).MARKER, "new")
 
     def test_explicit_badgehub_source_remains_selectable(self):

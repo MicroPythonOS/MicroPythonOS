@@ -1,9 +1,6 @@
 Future release (next version)
 =====
 
-Builtin Apps:
-- AppStore: add selectable uPyStore support with verified staged installs and launcher/cache checks; keep BadgeHub as the default.
-
 Frameworks:
 - `cryptography.hazmat.primitives.ciphers`: AES encryption no longer prints the plaintext to the console (NIP-04 direct messages and Nostr Wallet Connect requests were written there in hex)
 - micropython-nostr: NIP-44 is about 100 times faster on MicroPython, with a Viper ChaCha20 core (an 11 KB payload takes 32 ms on an ESP32-S3 instead of 3.6 s)
@@ -24,6 +21,7 @@ Testing:
 - test runner: desktop tests run headless by default (SDL's dummy video driver), so the test binaries no longer take the keyboard focus; `--show-window` or `MPOS_TEST_SHOW_WINDOW=1` brings the window back. `tests/cpython_mpos_controller.py` and `tests/cpython_aiorepl_probe.py` start their desktop binary the same way
 
 Builtin Apps:
+- AppStore: add selectable uPyStore support with verified staged installs and launcher/cache checks; keep BadgeHub as the default.
 - Nostr Chat 1.1.2: NostrManager speaks NIP-44 to Nostr Wallet Connect wallets whose info event (kind 13194) lists nip44_v2, listens for kind 23197 notifications instead of 23196, and falls back to NIP-04 when the wallet answers UNSUPPORTED_ENCRYPTION or never answers a NIP-44 request; wallets without the tag (LNbits) stay on NIP-04. The first poll of a connection waits up to 3 s for the info event, so it is sent once, and NWC replies from anyone but the wallet are ignored
 
 0.23.0
