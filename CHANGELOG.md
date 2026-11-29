@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Builtin Apps:
+- AppStore: add selectable uPyStore support with verified staged installs and launcher/cache checks; keep BadgeHub as the default.
+
 Frameworks:
 - `cryptography.hazmat.primitives.ciphers`: AES encryption no longer prints the plaintext to the console (NIP-04 direct messages and Nostr Wallet Connect requests were written there in hex)
 - micropython-nostr: NIP-44 is about 100 times faster on MicroPython, with a Viper ChaCha20 core (an 11 KB payload takes 32 ms on an ESP32-S3 instead of 3.6 s)
