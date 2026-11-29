@@ -11,6 +11,16 @@ import store_source
 
 
 class TestCoexist(unittest.TestCase):
+    def setUp(self):
+        # A device runs the whole suite in one interpreter, and any earlier
+        # test that reached AppUpdateManager.get_instance() leaves _instance
+        # set; the direct construction below is only legal on a fresh one.
+        self._saved_instance = appstore_core.AppUpdateManager._instance
+        appstore_core.AppUpdateManager._instance = None
+
+    def tearDown(self):
+        appstore_core.AppUpdateManager._instance = self._saved_instance
+
     def test_store_object_is_separate_from_global_app(self):
         original = App(name='Installed', fullname='com.test.coexist', version='1.0.0', installed_path='apps/com.test.coexist', load_icons=False)
         copied = appstore.AppStore._copy_installed_app(original)

@@ -300,6 +300,41 @@ def _serial_log_write(log_f, direction, data):
         pass
 
 
+def _freeze_ui(backend, log_f=None):
+    """Stop the background frame loop before an on-device test run.
+
+    The tests drive LVGL themselves (wait_for_render), and on a slow panel
+    link the frame loop is what truncates a pasted payload. A firmware whose
+    mpos.ui has no task_handler (or a test that already disabled it) is fine.
+    """
+    try:
+        backend.exec(
+            "import mpos.ui as _mpos_ui\n"
+            "_mpos_ui.task_handler.disable()\n",
+            timeout=20,
+        )
+    except Exception as error:
+        _serial_log_write(
+            log_f, "TST",
+            "could not freeze the UI: {}\n".format(error).encode(),
+        )
+
+
+def _thaw_ui(backend, log_f=None):
+    """Let the frame loop run again after an on-device test run."""
+    try:
+        backend.exec(
+            "import mpos.ui as _mpos_ui\n"
+            "_mpos_ui.task_handler.enable()\n",
+            timeout=20,
+        )
+    except Exception as error:
+        _serial_log_write(
+            log_f, "TST",
+            "could not thaw the UI: {}\n".format(error).encode(),
+        )
+
+
 def _find_usb_device_info(port):
     """Find sysfs info for a /dev/tty* port: returns (tty_name, usb_dev, driver, sysfs_tty_path) or None."""
     try:
@@ -810,11 +845,24 @@ def _run_one_test(test_path, backend, tests_dir, timeout, log_path, reset=False,
             log_f, "TST",
             b"--- " + os.path.basename(test_path).encode() + b" ---\n",
         )
-        passed, out = be.run_test_file(
-            test_path, tests_dir=tests_dir, timeout=timeout,
-            line_callback=_line_cb,
-            **({"coverage": coverage} if backend == "process" else {})
-        )
+        # A slow panel link (the MaTouch's CH340 at 115200) is starved by the
+        # LVGL frame loop: staging the test and pasting the runner snippet
+        # come back truncated (an IndentationError in the wrapper, or
+        # mpremote's "could not complete raw paste"). The graphical tests
+        # drive lv.task_handler() themselves through wait_for_render(), so the
+        # background handler can stay off for the run and the REPL gets the
+        # whole loop.
+        if backend == "serial":
+            _freeze_ui(be, log_f)
+        try:
+            passed, out = be.run_test_file(
+                test_path, tests_dir=tests_dir, timeout=timeout,
+                line_callback=_line_cb,
+                **({"coverage": coverage} if backend == "process" else {})
+            )
+        finally:
+            if backend == "serial":
+                _thaw_ui(be, log_f)
         _serial_log_write(log_f, "RX", out)
     finally:
         if cpulimit_proc is not None:

@@ -1841,15 +1841,40 @@ for s in t:
                 pass
 
         code = _build_import_runner_code(tests_dir, coverage=coverage)
+        # The runner snippet is ~3.5 KB, which aiorepl truncates on a slow
+        # link as readily as a test body does. Stage it as well and paste only
+        # a one-line exec: a 1.5 KB paste is where the input buffer starts
+        # losing bytes, and every board carries the same aiorepl.
+        fd, tmpname = tempfile.mkstemp(suffix=".py")
+        try:
+            os.write(fd, code.encode("utf-8"))
+            os.close(fd)
+            staged = subprocess.run(
+                _mpremote_cmd(self.port, "cp", tmpname, ":_runner_wrapper.py"),
+                capture_output=True, timeout=120,
+            )
+            if staged.returncode != 0:
+                detail = (staged.stderr or staged.stdout).decode("utf-8", "replace").strip()
+                raise RuntimeError(
+                    "could not stage the test runner on the device: {}".format(
+                        detail or "mpremote exited {}".format(staged.returncode)
+                    )
+                )
+        finally:
+            try:
+                os.remove(tmpname)
+            except OSError:
+                pass
+        run_code = "exec(open('_runner_wrapper.py').read())"
         last_err = None
         for attempt in range(3):
             try:
                 if line_callback is not None:
                     out = self.repl.exec_streaming(
-                        code, timeout=timeout, line_callback=line_callback
+                        run_code, timeout=timeout, line_callback=line_callback
                     )
                 else:
-                    out = self.exec_multiline(code, timeout=timeout)
+                    out = self.exec_multiline(run_code, timeout=timeout)
                 out_str = out.decode("utf-8", errors="replace")
                 passed = "TEST WAS A SUCCESS" in out_str
                 return passed, out
