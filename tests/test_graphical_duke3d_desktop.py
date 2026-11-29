@@ -36,7 +36,7 @@ except ImportError:
 
 try:
     import module_x64  # noqa: F401
-except ImportError:
+except Exception:  # noqa: BLE001 - no native module for this host/arch
     module_x64 = None
 
 
