@@ -115,9 +115,19 @@ class TestDuke3DDesktop(unittest.TestCase):
         try:
             engine.start(grp, surface)
             now = time.ticks_ms()
-            for _ in range(120):
+            for _ in range(10):
                 now = time.ticks_add(now, 20)
                 engine.tick(now)
+            # A launch lands on the title menu, as the game does; go into a
+            # level before measuring the frame path or saving (a save from
+            # the menu has no level to thumbnail and is not a real flow).
+            engine._duke.debug_newgame()
+            for _ in range(110):
+                now = time.ticks_add(now, 20)
+                engine.tick(now)
+            mode = engine._duke.debug_mode()
+            self.assertEqual(mode[0] & 4, 4,
+                             "no level is running: %r" % (mode,))
             self.assertFalse(engine.quit, "the engine asked to quit")
             self.assertTrue(surface.invalidated,
                             "no band reached the surface")
@@ -162,6 +172,13 @@ class TestDuke3DDesktop(unittest.TestCase):
             # before it, FX_VoiceAvailable() refuses every sound (a board with
             # no PCM output must cost nothing).
             engine.audio_mix(pcm)
+            for _ in range(10):
+                now = time.ticks_add(now, 20)
+                engine.tick(now)
+            engine._duke.debug_newgame()
+            for _ in range(20):
+                now = time.ticks_add(now, 20)
+                engine.tick(now)
             engine.key(duke3d.KEY_FIRE, True)
             energy = 0
             samples = 0
@@ -236,6 +253,8 @@ class TestDuke3DDesktop(unittest.TestCase):
                     energies.append((energy / 441) ** 0.5)
                 return energies
 
+            frames(10)  # let the title menu settle
+            engine._duke.debug_newgame()
             frames(80)  # the level and the deferred song start
             self.assertTrue(module_x64.music_playing(),
                             "the level's song never started")
@@ -271,6 +290,10 @@ class TestDuke3DDesktop(unittest.TestCase):
         try:
             engine.start(grp, surface)
             now = time.ticks_ms()
+            for _ in range(10):
+                now = time.ticks_add(now, 20)
+                engine.tick(now)
+            engine._duke.debug_newgame()
             for _ in range(60):
                 now = time.ticks_add(now, 20)
                 engine.tick(now)
@@ -323,6 +346,10 @@ class TestDuke3DDesktop(unittest.TestCase):
         try:
             engine.start(grp, surface, now_ms=started_at)
             now = started_at
+            for _ in range(10):
+                now = time.ticks_add(now, 20)
+                engine.tick(now)
+            engine._duke.debug_newgame()
             for _ in range(60):
                 now = time.ticks_add(now, 20)
                 engine.tick(now)
