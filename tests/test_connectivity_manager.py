@@ -272,11 +272,13 @@ class TestConnectivityManagerWithNetwork(unittest.TestCase):
         self.assertFalse(notifications3[0])
 
     def test_is_wifi_connected(self):
-        """Test is_wifi_connected() method."""
+        """Test is_wifi_connected() method reflects the live link state."""
         cm = self.ConnectivityManager()
 
-        # is_connected is set to False during init for platforms with network module
-        # It's only set to True for platforms without network module (desktop)
+        # MockNetwork starts connected, so the link is up.
+        self.assertTrue(cm.is_wifi_connected())
+
+        cm.wlan.disconnect()
         self.assertFalse(cm.is_wifi_connected())
 
 

@@ -3,6 +3,8 @@ Future release (next version)
 
 Frameworks:
 - `cryptography.hazmat.primitives.ciphers`: AES encryption no longer prints the plaintext to the console (NIP-04 direct messages and Nostr Wallet Connect requests were written there in hex)
+- `DownloadManager`: a response body that ends before its Content-Length/Content-Range total is a dropped connection, not a finished download - it now reconnects with a Range request instead of returning success, so a truncated OS update (or app) is re-fetched rather than silently installed
+- `ConnectivityManager.is_wifi_connected()`: reports the driver's live link state (it was never updated after init), and `request_reconnect()` rejoins a saved network on demand
 - micropython-nostr: NIP-44 is about 100 times faster on MicroPython, with a Viper ChaCha20 core (an 11 KB payload takes 32 ms on an ESP32-S3 instead of 3.6 s)
 - `mpos_core.start_task()`: a core can run on a FreeRTOS task of its own (ABI 9), with C-only services for input, its asset and its log, and a two-buffer frame hand-off to the activity.
 - `mpos_core.start_task(progress=...)`: a worker core reports a start-up phase and how far it has got (ABI 11, copy-only from the core's task), and the host's task forwards it to a callback while it waits - so a fifteen-second texture preload can show a percentage A Duke-sized engine then needs 48 KiB on that task instead of 48 KiB on the MicroPython task, which is back to 24 KiB
@@ -21,6 +23,7 @@ Testing:
 - test runner: desktop tests run headless by default (SDL's dummy video driver), so the test binaries no longer take the keyboard focus; `--show-window` or `MPOS_TEST_SHOW_WINDOW=1` brings the window back. `tests/cpython_mpos_controller.py` and `tests/cpython_aiorepl_probe.py` start their desktop binary the same way
 
 Builtin Apps:
+- OSUpdate: a Retry button is available while waiting for WiFi, when a download pauses and after any failure (it resumes a partial download from where it stopped and asks WiFi to rejoin), a download shows as in progress instead of leaving the "update available" text up, and a failed check while the WiFi link is up is reported as a server problem instead of "waiting for WiFi"
 - AppStore: add selectable uPyStore support with verified staged installs and launcher/cache checks; keep BadgeHub as the default.
 - Nostr Chat 1.1.2: NostrManager speaks NIP-44 to Nostr Wallet Connect wallets whose info event (kind 13194) lists nip44_v2, listens for kind 23197 notifications instead of 23196, and falls back to NIP-04 when the wallet answers UNSUPPORTED_ENCRYPTION or never answers a NIP-44 request; wallets without the tag (LNbits) stay on NIP-04. The first poll of a connection waits up to 3 s for the info event, so it is sent once, and NWC replies from anyone but the wallet are ignored
 

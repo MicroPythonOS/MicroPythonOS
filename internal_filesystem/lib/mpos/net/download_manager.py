@@ -71,7 +71,7 @@ class DownloadManager:
     @classmethod
     def download_url(cls, url, outfile=None, total_size=None,
                     progress_callback=None, chunk_callback=None, headers=None,
-                    speed_callback=None, redact_url=False):
+                    speed_callback=None, redact_url=False, size_callback=None):
         """Download a URL with flexible output modes (sync or async wrapper).
 
         This method automatically detects whether it's being called from an async context
@@ -85,6 +85,8 @@ class DownloadManager:
             chunk_callback (coroutine, optional): async def callback(chunk: bytes)
             headers (dict, optional): HTTP headers (e.g., {'Range': 'bytes=1000-'})
             speed_callback (coroutine, optional): async def callback(bytes_per_second: float)
+            size_callback (coroutine, optional): async def callback(total_bytes: int or None)
+                called once the response's total size is known
             redact_url (bool, optional): Opt in to redacting the URL in log
                 output and the response-headers dump. Set True whenever the
                 URL embeds an auth secret in its path or query string —
@@ -111,12 +113,12 @@ class DownloadManager:
                 # We're in an async context, return the coroutine
                 return cls._download_url_async(url, outfile, total_size,
                                               progress_callback, chunk_callback, headers,
-                                              speed_callback, redact_url)
+                                              speed_callback, redact_url, size_callback)
             except RuntimeError:
                 # No running event loop, run synchronously
                 return asyncio.run(cls._download_url_async(url, outfile, total_size,
                                                           progress_callback, chunk_callback, headers,
-                                                          speed_callback, redact_url))
+                                                          speed_callback, redact_url, size_callback))
         except ImportError:
             # asyncio not available, shouldn't happen but handle gracefully
             raise ImportError("asyncio module not available")
@@ -148,7 +150,7 @@ class DownloadManager:
     @classmethod
     async def _download_url_async(cls, url, outfile=None, total_size=None,
                                  progress_callback=None, chunk_callback=None, headers=None,
-                                 speed_callback=None, redact_url=False):
+                                 speed_callback=None, redact_url=False, size_callback=None):
         """Download a URL with flexible output modes.
         
         Args:
@@ -205,6 +207,13 @@ class DownloadManager:
             chunks = []
             chunk_size = _DEFAULT_CHUNK_SIZE
             partial_size = None   # absolute byte offset reached so far (None = no connection yet)
+            # Absolute size the response promised, when it told us (Content-Length,
+            # Content-Range total, or the caller's total_size). A body that ends
+            # before this is a dropped connection, not a finished download: the
+            # socket can close mid-stream and read() then returns b'' exactly as
+            # it does at a clean EOF. Without this check a truncated OTA image was
+            # reported as a successful download.
+            expected_size = None
             last_progress_pct = -1.0
             speed_bytes_since_last_update = 0
             speed_last_update_time = None
@@ -272,9 +281,14 @@ class DownloadManager:
                                             if __debug__: logger.debug("Using Content-Length: %s", total_size)
                             except (AttributeError, TypeError, ValueError, IndexError) as e:
                                 logger.error("Could not parse Content-Range/Content-Length: %s", e)
+                            expected_size = total_size
                             if total_size is None:
                                 logger.info("Unable to determine total_size, assuming %s bytes", _DEFAULT_TOTAL_SIZE)
                                 total_size = _DEFAULT_TOTAL_SIZE
+                        else:
+                            expected_size = total_size
+                        if size_callback:
+                            await size_callback(expected_size)
 
                         # Setup output
                         if outfile:
@@ -301,6 +315,18 @@ class DownloadManager:
                             break
 
                         if not chunk_data:
+                            if expected_size is not None and partial_size < expected_size:
+                                # The socket closed before the promised body was
+                                # delivered. Treat it like a dropped connection so
+                                # the Range retry above resumes it; otherwise a
+                                # truncated file (or OTA image) is reported as a
+                                # successful download.
+                                logger.error(
+                                    "Download ended at %s of %s bytes, resuming",
+                                    partial_size, expected_size,
+                                )
+                                reconnect_needed = True
+                                break
                             # Chunk is empty, download complete
                             if __debug__: logger.debug("Finished downloading %s", log_url)
                             if fd:

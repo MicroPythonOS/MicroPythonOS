@@ -334,6 +334,23 @@ class TestUpdateDownloader(unittest.TestCase):
         # MicroPython unittest doesn't have assertGreater
         self.assertTrue(len(progress_calls) > 0, "Should have progress callbacks")
 
+    def test_download_short_of_announced_size_fails(self):
+        """A body shorter than the size the server announced must not be
+        reported as a finished download."""
+        test_data = b'A' * 8192
+        self.mock_download_manager.set_download_data(test_data)
+        self.mock_download_manager.chunk_size = 4096
+        self.mock_download_manager.reported_total_size = 16384
+
+        async def run_test():
+            return await self.downloader.download_and_install(
+                "http://example.com/update.bin")
+
+        result = run_async(run_test())
+
+        self.assertFalse(result['success'])
+        self.assertIn("incomplete", str(result['error']).lower())
+
     def test_download_and_install_cancelled(self):
         """Test cancelled download."""
         test_data = b'A' * 8192
@@ -615,7 +632,7 @@ class RangeAwareMockDownloadManager:
 
     async def download_url(self, url, outfile=None, total_size=None,
                           progress_callback=None, chunk_callback=None, headers=None,
-                          speed_callback=None, redact_url=False):
+                          speed_callback=None, redact_url=False, size_callback=None):
         from mpos.net.download_manager import DownloadManager
 
         headers = DownloadManager._merge_headers(headers)
@@ -976,12 +993,125 @@ class TestOSUpdateButtonBehavior(unittest.TestCase):
 
     def test_sync_ui_waiting_wifi(self):
         self.app._sync_ui(UpdateState.WAITING_WIFI)
-        self.assertEqual(self.app.status_label.get_text(), "Waiting for WiFi connection...")
+        self.assertIn("Waiting for WiFi", self.app.status_label.get_text())
+        self.assertFalse(self.app.check_again_button.is_hidden())
+
+    def test_sync_ui_download_paused_shows_retry(self):
+        self.app._sync_ui(UpdateState.DOWNLOAD_PAUSED)
+        self.assertIn("paused", self.app.status_label.get_text().lower())
+        self.assertFalse(self.app.check_again_button.is_hidden())
 
     def test_sync_ui_checking_update(self):
         self.app._sync_ui(UpdateState.CHECKING_UPDATE)
         self.assertEqual(self.app.status_label.get_text(), "Checking for OS updates...")
         self.assertFalse(self.app.check_again_button.is_hidden())
+
+
+class TestOSUpdateRetry(unittest.TestCase):
+    """The Retry button must work in every state that can stall: it resumes a
+    partial download, and otherwise re-checks and asks WiFi to reconnect."""
+
+    class MockDownloader:
+        def __init__(self, partial):
+            self.bytes_written_so_far = partial
+
+        def reset(self):
+            self.bytes_written_so_far = 0
+
+    class MockConnectivity:
+        def __init__(self, link_up=True):
+            self.link_up = link_up
+            self.reconnect_requested = False
+
+        def is_online(self):
+            return self.link_up
+
+        def is_wifi_connected(self):
+            return self.link_up
+
+        def request_reconnect(self):
+            self.reconnect_requested = True
+            return True
+
+    class MockUM:
+        def __init__(self, state, partial=0, link_up=True):
+            self._state = state
+            self._update_info = None
+            self.update_downloader = TestOSUpdateRetry.MockDownloader(partial)
+            self.connectivity_manager = TestOSUpdateRetry.MockConnectivity(link_up)
+            self.check_for_update_now_called = False
+
+        def get_state(self):
+            return self._state
+
+        def set_state(self, state):
+            self._state = state
+
+        def get_update_info(self):
+            return self._update_info
+
+        def check_for_update_now(self):
+            self.check_for_update_now_called = True
+
+    def setUp(self):
+        from osupdate import OSUpdate
+        self.osupdate_module = sys.modules["osupdate"]
+        self.app = OSUpdate()
+        self.app.status_label = MockLVGLLabel()
+        self.app.install_button = MockLVGLButton(initial_disabled=True)
+        self.app.install_button.children = [MockLVGLLabel()]
+        self.app.check_again_button = MockLVGLButton(initial_disabled=False)
+        self.app.check_again_button.children = [MockLVGLLabel()]
+        self.app.changelog_container = MockLVGLButton(initial_disabled=False)
+        self.app._populate_changelog = lambda *a: None
+        self.app.has_foreground = lambda: True
+
+    def _run_click_capturing_tasks(self):
+        created = []
+        original = self.osupdate_module.TaskManager.create_task
+
+        def _fake_create_task(coro):
+            created.append(coro)
+            return None
+
+        self.osupdate_module.TaskManager.create_task = _fake_create_task
+        try:
+            self.app.check_again_click()
+        finally:
+            self.osupdate_module.TaskManager.create_task = original
+        return created
+
+    def test_retry_resumes_partial_download(self):
+        self.app._um = self.MockUM(UpdateState.ERROR, partial=1048576)
+        self.app._last_url = "http://example.com/update.ota"
+
+        created = self._run_click_capturing_tasks()
+
+        self.assertEqual(len(created), 1)
+        self.assertTrue(self.app._downloading)
+        self.assertEqual(self.app._um.get_state(), UpdateState.DOWNLOADING)
+        self.assertEqual(self.app.install_button.get_child(0).get_text(),
+                         "Cancel update")
+        self.assertFalse(self.app._um.check_for_update_now_called)
+        created[0].close()
+
+    def test_retry_without_partial_download_checks_again_and_reconnects(self):
+        self.app._um = self.MockUM(UpdateState.WAITING_WIFI, partial=0,
+                                   link_up=False)
+
+        created = self._run_click_capturing_tasks()
+
+        self.assertEqual(created, [])
+        self.assertTrue(self.app._um.check_for_update_now_called)
+        self.assertTrue(self.app._um.connectivity_manager.reconnect_requested)
+
+    def test_retry_when_wifi_link_up_does_not_reconnect(self):
+        self.app._um = self.MockUM(UpdateState.ERROR, partial=0, link_up=True)
+
+        self._run_click_capturing_tasks()
+
+        self.assertTrue(self.app._um.check_for_update_now_called)
+        self.assertFalse(self.app._um.connectivity_manager.reconnect_requested)
 
 
 class TestFormatSetBootError(unittest.TestCase):
@@ -1163,7 +1293,7 @@ class TestOSUpdateOnResumeConnectivity(unittest.TestCase):
         self.app.onResume(mock_screen)
         self.assertEqual(self.mock_um._state, "waiting_wifi")
         self.assertFalse(self.mock_um.check_for_update_now_called)
-        self.assertEqual(self.app.status_label.get_text(), "Waiting for WiFi connection...")
+        self.assertIn("Waiting for WiFi", self.app.status_label.get_text())
 
     def test_on_resume_idle_wifi_online_calls_check(self):
         self.mock_um._state = "idle"

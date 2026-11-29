@@ -965,6 +965,174 @@ class TestDownloadResumeOnConnectionDrop(unittest.TestCase):
         self.assertEqual(got, payload)
 
 
+class TestTruncatedBodyDetection(unittest.TestCase):
+    """A body that ends before the promised size must not be reported as a
+    finished download.
+
+    A dropped WiFi link can close the TCP stream mid-body; aiohttp's read()
+    then returns b'' exactly as it does at a clean EOF. Treating that as
+    success produced silently truncated OTA images, which the ESP32 only
+    rejected later with ESP_ERR_OTA_VALIDATE_FAILED.
+    """
+
+    def _run(self, *, payload, first_body_len, honor_range, caller_total=None):
+        import asyncio
+        import sys
+
+        ranges = []
+        collected = []
+
+        class _FakeContent:
+            def __init__(self, buf):
+                self._buf = buf
+                self._pos = 0
+
+            async def read(self, n):
+                chunk = self._buf[self._pos:self._pos + n]
+                self._pos += len(chunk)
+                return chunk
+
+        class _FakeResp:
+            def __init__(self, status, headers, content):
+                self.status = status
+                self.headers = headers
+                self.content = content
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+        class _FakeClientSession:
+            def get(self, request_url, headers=None, **kwargs):
+                rng = (headers or {}).get("Range")
+                ranges.append(rng)
+                if rng is None:
+                    return _FakeResp(
+                        200, {"Content-Length": str(len(payload))},
+                        _FakeContent(payload[:first_body_len]))
+                if not honor_range:
+                    return _FakeResp(
+                        200, {"Content-Length": str(len(payload))},
+                        _FakeContent(payload[:first_body_len]))
+                start = int(rng.split("=")[1].split("-")[0])
+                return _FakeResp(
+                    206,
+                    {"Content-Range": "bytes %d-%d/%d" % (
+                        start, len(payload) - 1, len(payload))},
+                    _FakeContent(payload[start:]))
+
+            async def close(self):
+                pass
+
+        class _FakeAiohttp:
+            pass
+
+        fake_aiohttp = _FakeAiohttp()
+        fake_aiohttp.ClientSession = _FakeClientSession
+
+        async def _cb(chunk):
+            collected.append(chunk)
+
+        old_aiohttp = sys.modules.get("aiohttp")
+        sys.modules["aiohttp"] = fake_aiohttp
+        try:
+            async def _go():
+                return await DownloadManager._download_url_async(
+                    "http://fake.invalid/f.bin",
+                    chunk_callback=_cb,
+                    total_size=caller_total)
+            result = asyncio.run(_go())
+        finally:
+            if old_aiohttp is None:
+                try:
+                    del sys.modules["aiohttp"]
+                except KeyError:
+                    pass
+            else:
+                sys.modules["aiohttp"] = old_aiohttp
+
+        return result, b"".join(collected), ranges
+
+    def test_short_body_resumes_and_returns_full_payload(self):
+        payload = bytes((i * 5) % 256 for i in range(12000))
+        result, got, ranges = self._run(
+            payload=payload, first_body_len=5000, honor_range=True)
+
+        self.assertTrue(result)
+        self.assertEqual(got, payload)
+        self.assertEqual(ranges[0], None)
+        self.assertEqual(len(ranges), 2)
+        self.assertTrue(ranges[1].startswith("bytes=5000-"))
+
+    def test_short_body_without_range_support_raises(self):
+        payload = bytes((i * 5) % 256 for i in range(12000))
+        with self.assertRaises(OSError):
+            self._run(payload=payload, first_body_len=5000,
+                      honor_range=False)
+
+    def test_short_body_without_content_length_uses_caller_total(self):
+        payload = bytes((i * 5) % 256 for i in range(12000))
+
+        class _NoLengthContent:
+            def __init__(self):
+                self._done = False
+
+            async def read(self, n):
+                if self._done:
+                    return b""
+                self._done = True
+                return payload[:5000]
+
+        class _FakeResp:
+            status = 200
+            headers = {}
+
+            def __init__(self):
+                self.content = _NoLengthContent()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+        class _FakeClientSession:
+            def get(self, request_url, headers=None, **kwargs):
+                return _FakeResp()
+
+            async def close(self):
+                pass
+
+        class _FakeAiohttp:
+            pass
+
+        import asyncio
+        import sys
+
+        fake = _FakeAiohttp()
+        fake.ClientSession = _FakeClientSession
+        old = sys.modules.get("aiohttp")
+        sys.modules["aiohttp"] = fake
+        try:
+            async def _go():
+                return await DownloadManager._download_url_async(
+                    "http://fake.invalid/f.bin",
+                    chunk_callback=lambda c: asyncio.sleep(0),
+                    total_size=len(payload))
+            with self.assertRaises(OSError):
+                asyncio.run(_go())
+        finally:
+            if old is None:
+                try:
+                    del sys.modules["aiohttp"]
+                except KeyError:
+                    pass
+            else:
+                sys.modules["aiohttp"] = old
+
+
 class TestPostUrl(unittest.TestCase):
     """Test DownloadManager.post_url with MockDownloadManager."""
 

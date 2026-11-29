@@ -739,6 +739,7 @@ class MockDownloadManager:
         self.download_data = b''
         self.should_fail = False
         self.fail_after_bytes = None
+        self.reported_total_size = None
         self.headers_received = None
         self.url_received = None
         self.call_history = []
@@ -747,7 +748,7 @@ class MockDownloadManager:
     
     async def download_url(self, url, outfile=None, total_size=None,
                           progress_callback=None, chunk_callback=None, headers=None,
-                          speed_callback=None, redact_url=False):
+                          speed_callback=None, redact_url=False, size_callback=None):
         """Mock async download with flexible output modes."""
         from mpos.net.download_manager import DownloadManager
 
@@ -779,6 +780,11 @@ class MockDownloadManager:
         chunks = []
         total_data_size = len(self.download_data)
         effective_total_size = total_size if total_size else total_data_size
+        if size_callback:
+            announced = self.reported_total_size
+            if announced is None:
+                announced = effective_total_size
+            await size_callback(announced)
         last_progress_pct = -1.0
         bytes_since_speed_update = 0
         speed_update_threshold = 1000

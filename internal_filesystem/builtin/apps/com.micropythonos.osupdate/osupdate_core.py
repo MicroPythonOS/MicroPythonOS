@@ -85,6 +85,17 @@ class UpdateDownloader:
             )
             if __debug__: logger.debug("writing to partition: %s", self._current_partition)
 
+    def reset(self):
+        """Forget a partial download (used when the target URL changes)."""
+        self.is_paused = False
+        self.bytes_written_so_far = 0
+        self.total_size_expected = 0
+        self._current_partition = None
+        self._block_index = 0
+        self._chunk_buffer = b''
+        self._should_continue = True
+        self._total_bytes_received = 0
+
     async def _process_chunk(self, chunk):
         if not self._should_continue:
             return
@@ -162,6 +173,10 @@ class UpdateDownloader:
                     raise Exception("Download cancelled by user")
                 await self._process_chunk(chunk)
 
+            async def size_handler(total):
+                if total:
+                    self.total_size_expected = total
+
             if self.bytes_written_so_far == 0:
                 self.total_size_expected = 0
 
@@ -171,11 +186,19 @@ class UpdateDownloader:
                 chunk_callback=chunk_handler,
                 progress_callback=progress_callback,
                 speed_callback=speed_callback,
-                headers=headers
+                headers=headers,
+                size_callback=size_handler
             )
 
             if success:
                 await self._flush_buffer()
+
+                if self.total_size_expected and self.bytes_written_so_far < self.total_size_expected:
+                    result['error'] = (
+                        "Download incomplete: %d of %d bytes"
+                        % (self.bytes_written_so_far, self.total_size_expected)
+                    )
+                    return result
 
                 result['success'] = True
                 result['bytes_written'] = self.bytes_written_so_far
@@ -488,8 +511,8 @@ class UpdateManager:
         except Exception as e:
             logger.error("check_for_update got exception: %s", e)
             if DownloadManager.is_network_error(e):
-                if self.connectivity_manager and self.connectivity_manager.is_online():
-                    logger.warning("server unreachable while checking for updates (network is online)")
+                if self._link_is_up():
+                    logger.warning("server unreachable while the WiFi link is up")
                     self.set_state(UpdateState.ERROR)
                 else:
                     logger.warning("network error while checking for updates, waiting for WiFi")
@@ -499,6 +522,21 @@ class UpdateManager:
             self._clear_update_available_notification()
         finally:
             self._check_in_progress = False
+
+    def _link_is_up(self):
+        """True when the WiFi station has a live link, read from the driver.
+
+        is_online() is refreshed by an 8 second timer, so right after a
+        reconnect it can still say False while the link is up. Classifying a
+        failed fetch with it put the app in "Waiting for WiFi" while the
+        status bar showed a connected network.
+        """
+        if self.connectivity_manager is None:
+            return False
+        is_wifi_connected = getattr(self.connectivity_manager, "is_wifi_connected", None)
+        if is_wifi_connected is not None:
+            return bool(is_wifi_connected())
+        return bool(self.connectivity_manager.is_online())
 
     async def start_download(self, url, progress_callback=None, speed_callback=None, should_continue_callback=None):
         while True:
@@ -530,6 +568,9 @@ class UpdateManager:
 
                 ok = await self._wait_for_wifi_retry(should_continue_callback)
                 if not ok:
+                    # Leave a state the UI can offer a Retry for, instead of
+                    # sitting in "waiting for WiFi" forever with no action.
+                    self.set_state(UpdateState.ERROR)
                     return result
                 self.set_state(UpdateState.DOWNLOADING)
                 continue

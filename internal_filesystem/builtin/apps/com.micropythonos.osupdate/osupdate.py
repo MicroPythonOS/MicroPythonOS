@@ -26,6 +26,7 @@ class OSUpdate(Activity):
     def __init__(self):
         super().__init__()
         self._um = None
+        self._last_url = None
 
     def _ensure_update_manager(self):
         if self._um is None:
@@ -65,7 +66,7 @@ class OSUpdate(Activity):
         self.check_again_button.add_event_cb(lambda e: self.check_again_click(), lv.EVENT.CLICKED, None)
         self.check_again_button.add_flag(lv.obj.FLAG.HIDDEN)
         check_again_label = lv.label(self.check_again_button)
-        check_again_label.set_text("Refresh")
+        check_again_label.set_text("Retry")
         check_again_label.center()
 
         self.status_label = lv.label(self.main_screen)
@@ -95,11 +96,20 @@ class OSUpdate(Activity):
             self._um.set_state(UpdateState.IDLE)
             current_state = UpdateState.IDLE
         if current_state == UpdateState.IDLE:
-            if self._um.connectivity_manager and not self._um.connectivity_manager.is_online():
-                self._um.set_state(UpdateState.WAITING_WIFI)
-            else:
+            if self._um.connectivity_manager is None or self._link_is_up():
                 self._um.check_for_update_now()
+            else:
+                self._um.set_state(UpdateState.WAITING_WIFI)
         self._sync_ui(self._um.get_state())
+
+    def _link_is_up(self):
+        cm = self._um.connectivity_manager if self._um else None
+        if cm is None:
+            return False
+        is_wifi_connected = getattr(cm, "is_wifi_connected", None)
+        if is_wifi_connected is not None:
+            return bool(is_wifi_connected())
+        return bool(cm.is_online())
 
     def onPause(self, screen):
         self._um.clear_state_callback()
@@ -120,8 +130,8 @@ class OSUpdate(Activity):
             self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
             self.install_button.add_state(lv.STATE.DISABLED)
         elif state == UpdateState.WAITING_WIFI:
-            self.status_label.set_text("Waiting for WiFi connection...")
-            self.check_again_button.add_flag(lv.obj.FLAG.HIDDEN)
+            self.status_label.set_text("Waiting for WiFi connection...\nTap Retry to try again now.")
+            self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
         elif state == UpdateState.CHECKING_UPDATE:
             self.status_label.set_text("Checking for OS updates...")
             self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
@@ -161,10 +171,10 @@ class OSUpdate(Activity):
             self.status_label.set_text("Update in progress.\nNavigating away will cancel the update.")
             self.check_again_button.add_flag(lv.obj.FLAG.HIDDEN)
         elif state == UpdateState.DOWNLOAD_PAUSED:
-            self.status_label.set_text("Download paused - waiting for WiFi...")
-            self.check_again_button.add_flag(lv.obj.FLAG.HIDDEN)
+            self.status_label.set_text("Download paused - waiting for WiFi...\nTap Retry to resume now.")
+            self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
         elif state == UpdateState.ERROR:
-            self.status_label.set_text("Failed to check for updates. Check your connection and tap 'Check Again' to retry.")
+            self.status_label.set_text("Failed to check for updates. Check your connection and tap 'Retry'.")
             self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
 
     def _populate_changelog(self, changelog_text):
@@ -216,8 +226,16 @@ class OSUpdate(Activity):
         url = info["download_url"]
         if __debug__: logger.debug("install button click for url %s", url)
 
+        if url != self._last_url:
+            downloader = getattr(self._um, "update_downloader", None)
+            if downloader is not None and hasattr(downloader, "reset"):
+                downloader.reset()
+        self._last_url = url
+
         self._downloading = True
         self._cancel_requested = False
+        from osupdate_core import UpdateState
+        self._um.set_state(UpdateState.DOWNLOADING)
 
         install_label = self.install_button.get_child(0)
         install_label.set_text("Cancel update")
@@ -247,8 +265,27 @@ class OSUpdate(Activity):
         TaskManager.create_task(self._run_download(url))
 
     def check_again_click(self):
-        if __debug__: logger.debug("Check Again button clicked")
+        if __debug__: logger.debug("Retry button clicked")
         self.check_again_button.add_flag(lv.obj.FLAG.HIDDEN)
+
+        downloader = getattr(self._um, "update_downloader", None)
+        partial = getattr(downloader, "bytes_written_so_far", 0) if downloader else 0
+        if self._last_url and not self._downloading and partial > 0:
+            if __debug__: logger.debug("resuming partial download from byte %d", partial)
+            self._downloading = True
+            self._cancel_requested = False
+            from osupdate_core import UpdateState
+            self._um.set_state(UpdateState.DOWNLOADING)
+            install_label = self.install_button.get_child(0)
+            install_label.set_text("Cancel update")
+            install_label.center()
+            TaskManager.create_task(self._run_download(self._last_url))
+            return
+
+        cm = getattr(self._um, "connectivity_manager", None)
+        request_reconnect = getattr(cm, "request_reconnect", None)
+        if request_reconnect is not None and not self._link_is_up():
+            request_reconnect()
         self._um.check_for_update_now()
 
     def _get_user_friendly_error(self, error):
@@ -336,23 +373,38 @@ class OSUpdate(Activity):
 
         bytes_written = result.get('bytes_written', 0)
         total_size = result.get('total_size', 0)
+        if total_size:
+            bytes_text = f"{bytes_written}/{total_size} bytes"
+        else:
+            bytes_text = f"{bytes_written} bytes"
+
+        if result.get('paused'):
+            self.status_label.set_text(
+                "Download paused - network unavailable.\n\n"
+                f"{bytes_text} downloaded.\n"
+                "Tap Retry to resume."
+            )
+            self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
+            return
 
         if result.get('timeout'):
             self.status_label.set_text(
                 f"Network timeout during download.\n"
-                f"{bytes_written}/{total_size} bytes written."
+                f"{bytes_text} written."
             )
+            self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
             return
 
         if result.get('cancelled'):
             self.status_label.set_text(
                 f"Update cancelled by user.\n\n"
-                f"{bytes_written}/{total_size} bytes downloaded."
+                f"{bytes_text} downloaded."
             )
             return
 
         error_msg = result.get('error', 'Unknown error')
         self.status_label.set_text(self._get_user_friendly_error(Exception(error_msg)))
+        self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
 
     async def async_progress_callback(self, percent):
         if self.has_foreground() and self.progress_bar:

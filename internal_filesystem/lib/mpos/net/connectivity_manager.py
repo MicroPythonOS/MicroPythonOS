@@ -104,12 +104,38 @@ class ConnectivityManager:
             logger.error("Reconnect failed: %s", e)
             self._reconnect_in_progress = False
 
+    def request_reconnect(self):
+        """Try to rejoin a saved network now, from a background thread.
+
+        Returns True when a reconnect attempt was started (or one is already
+        running), False when the link is already up or there is nothing to
+        drive (desktop).
+        """
+        if not self.can_check_network or self.wlan.isconnected():
+            return False
+        self._offline_checks = 0
+        if not self._reconnect_in_progress:
+            self._attempt_reconnect()
+        return True
+
     # === Public Android-like API ===
     def is_online(self):
         return self._is_online
 
     def is_wifi_connected(self):
-        return self.is_connected
+        """True when the station has a live link (associated with an AP).
+
+        This is the link state, not internet reachability: an AP with no
+        upstream still reports connected. It is read from the driver on every
+        call, so it never lags behind is_online(), which the periodic check
+        only refreshes every 8 seconds.
+        """
+        if not self.can_check_network:
+            return True
+        try:
+            return bool(self.wlan.isconnected())
+        except Exception:
+            return False
 
     def wait_until_online(self, timeout=60):
          if not self.can_check_network:
