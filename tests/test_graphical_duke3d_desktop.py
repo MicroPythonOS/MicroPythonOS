@@ -27,7 +27,10 @@ if APP_DIR not in sys.path:
 
 from mpos.ui.native_assets import absolute, free_asset_buffer  # noqa: E402
 
-import duke3d  # noqa: E402
+try:
+    import duke3d  # noqa: E402
+except ImportError:  # the app is not installed on this checkout/device
+    duke3d = None
 
 try:
     from mpos import zipasset  # noqa: F401
@@ -76,6 +79,8 @@ class _FakeSurface:
 class TestDuke3DDesktop(unittest.TestCase):
 
     def setUp(self):
+        if duke3d is None:
+            self.skipTest("the Duke3D app is not installed")
         self.prefs = absolute("prefs/" + duke3d.APP_NAME)
         self.save = self.prefs + "/duke3d/game0.sav"
         try:

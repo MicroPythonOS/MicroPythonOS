@@ -1313,7 +1313,9 @@ class SerialBackend:
             self.ser.rts = False
             time.sleep(1.5)
         self.repl = AIOREPLClient(_SerialStream(self.ser))
-        self.repl.wait_for_boot(timeout=20)
+        # A cold ESP32-S3 boot is 2-40 s. 20 s was not enough between tests
+        # on the MaTouch, where the panel and the filesystem start together.
+        self.repl.wait_for_boot(timeout=45)
         self._cache_display_resolution()
         return True
 

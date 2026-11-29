@@ -16,8 +16,12 @@ APP_DIR = "apps/com.micropythonos.duke3d"
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
-import duke3d  # noqa: E402
-import duke_controls  # noqa: E402
+try:
+    import duke3d  # noqa: E402
+    import duke_controls  # noqa: E402
+except ImportError:  # the app is not installed on this checkout/device
+    duke3d = None
+    duke_controls = None
 
 
 class _Surface:
@@ -41,6 +45,8 @@ class _Surface:
 class TestDuke3DMenu(unittest.TestCase):
 
     def setUp(self):
+        if duke3d is None:
+            self.skipTest("the Duke3D app is not installed")
         if sys.platform == "esp32":
             self.skipTest("the engine runs as a core on a badge, not a module")
         try:
