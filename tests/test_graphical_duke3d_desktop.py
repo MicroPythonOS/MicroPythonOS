@@ -81,6 +81,8 @@ class TestDuke3DDesktop(unittest.TestCase):
     def setUp(self):
         if duke3d is None:
             self.skipTest("the Duke3D app is not installed")
+        if sys.platform == "darwin":
+            self.skipTest("the desktop engine needs a low mapping macOS lacks")
         self.prefs = absolute("prefs/" + duke3d.APP_NAME)
         self.save = self.prefs + "/duke3d/game0.sav"
         try:

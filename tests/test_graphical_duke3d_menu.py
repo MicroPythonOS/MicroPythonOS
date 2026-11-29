@@ -47,6 +47,8 @@ class TestDuke3DMenu(unittest.TestCase):
     def setUp(self):
         if duke3d is None:
             self.skipTest("the Duke3D app is not installed")
+        if sys.platform == "darwin":
+            self.skipTest("the desktop engine needs a low mapping macOS lacks")
         if sys.platform == "esp32":
             self.skipTest("the engine runs as a core on a badge, not a module")
         try:

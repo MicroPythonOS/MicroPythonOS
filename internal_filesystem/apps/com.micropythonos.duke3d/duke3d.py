@@ -837,6 +837,14 @@ class _NatmodEngine:
         return width, height
 
     def start(self, grp, surface, now_ms=None):
+        if sys.platform == "darwin":
+            # The Build renderer keeps its CON script and heap addresses in
+            # 32-bit words, so the module maps them below 4 GB. macOS offers
+            # no such mapping (the x64 module dies with SIGSYS in start());
+            # a badge runs the flash-resident core instead.
+            raise RuntimeError(
+                "the Duke3D desktop engine needs a low 4 GB mapping, which "
+                "macOS does not provide; run it on a badge")
         buffer, size = grp
         if isinstance(buffer, (list, tuple)):
             # The chunked inflate is for a fragmented badge heap; a desktop has
