@@ -15,6 +15,9 @@ Frameworks:
 - a key released after the screen changed is swallowed instead of clicking the new screen's focused widget: a game quitting from its own menu used to start whichever app the launcher had focused
 - desktop keyboard: presses and releases are queued and the navigation hook fires on the press edge, so one arrow press moves the focus once (it could move none, or two rows, depending on timing), a key pressed while another is held still gets its own press, and Home opens the drawer like the badge's MENU button
 
+Testing:
+- test runner: desktop tests run headless by default (SDL's dummy video driver), so the test binaries no longer take the keyboard focus; `--show-window` or `MPOS_TEST_SHOW_WINDOW=1` brings the window back. `tests/cpython_mpos_controller.py` and `tests/cpython_aiorepl_probe.py` start their desktop binary the same way
+
 0.23.0
 ======
 
