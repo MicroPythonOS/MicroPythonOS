@@ -171,7 +171,7 @@ class OSUpdate(Activity):
             self.status_label.set_text("Update in progress.\nNavigating away will cancel the update.")
             self.check_again_button.add_flag(lv.obj.FLAG.HIDDEN)
         elif state == UpdateState.DOWNLOAD_PAUSED:
-            self.status_label.set_text("Download paused - waiting for WiFi...\nTap Retry to resume now.")
+            self.status_label.set_text("Download paused - the connection dropped.\nTap Retry to resume now.")
             self.check_again_button.remove_flag(lv.obj.FLAG.HIDDEN)
         elif state == UpdateState.ERROR:
             self.status_label.set_text("Failed to check for updates. Check your connection and tap 'Retry'.")

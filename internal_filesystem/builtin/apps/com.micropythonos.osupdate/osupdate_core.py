@@ -344,6 +344,11 @@ class UpdateManager:
     LOOP_POLL_INTERVAL = 60 # granularity for the _run_loop wait loop
     WIFI_WAIT_TIMEOUT = 300
     WIFI_CHECK_INTERVAL = 5
+    # A paused download resumes automatically while the link is up, so a
+    # server that keeps dropping the body would otherwise retry forever with
+    # no way out. After this many consecutive pauses, hand control back to
+    # the user with an error and the Retry button.
+    MAX_DOWNLOAD_RETRIES = 3
 
     @classmethod
     def get_instance(cls):
@@ -539,6 +544,7 @@ class UpdateManager:
         return bool(self.connectivity_manager.is_online())
 
     async def start_download(self, url, progress_callback=None, speed_callback=None, should_continue_callback=None):
+        pauses = 0
         while True:
             if should_continue_callback and not should_continue_callback():
                 return {
@@ -560,10 +566,17 @@ class UpdateManager:
                 return result
 
             if result.get('paused'):
+                pauses += 1
                 bytes_written = result.get('bytes_written', 0)
                 total_size = result.get('total_size', 0)
                 percent = (bytes_written / total_size * 100) if total_size > 0 else 0
                 if __debug__: logger.debug("download paused at %.1f%% (%d/%d bytes)", percent, bytes_written, total_size)
+
+                if pauses > self.MAX_DOWNLOAD_RETRIES:
+                    logger.warning("download paused %d times in a row, giving up", pauses - 1)
+                    self.set_state(UpdateState.ERROR)
+                    return result
+
                 self.set_state(UpdateState.DOWNLOAD_PAUSED)
 
                 ok = await self._wait_for_wifi_retry(should_continue_callback)

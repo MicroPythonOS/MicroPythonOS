@@ -1241,6 +1241,52 @@ class TestOSUpdateCheckForUpdateErrorHandling(unittest.TestCase):
         self.assertEqual(self.um.current_state, "waiting_wifi")
 
 
+class TestStartDownloadRetries(unittest.TestCase):
+    """A server that keeps dropping the body must not retry forever."""
+
+    class AlwaysPausedDownloader:
+        def __init__(self):
+            self.calls = 0
+            self.bytes_written_so_far = 65536
+            self.total_size_expected = 1048576
+
+        async def download_and_install(self, url, progress_callback=None,
+                                       speed_callback=None,
+                                       should_continue_callback=None):
+            self.calls += 1
+            return {
+                'success': False,
+                'paused': True,
+                'bytes_written': self.bytes_written_so_far,
+                'total_size': self.total_size_expected,
+                'error': None,
+            }
+
+    def setUp(self):
+        from osupdate_core import UpdateManager
+        UpdateManager._instance = None
+        self.um = UpdateManager.get_instance()
+        self.um.connectivity_manager = MockConnectivityManager(online=True)
+        self.um.update_downloader = self.AlwaysPausedDownloader()
+        self.core = sys.modules["osupdate_core"]
+        self._orig_sleep = self.core.TaskManager.sleep
+        self.core.TaskManager.sleep = staticmethod(lambda s: asyncio.sleep(0))
+
+    def tearDown(self):
+        self.core.TaskManager.sleep = self._orig_sleep
+        from osupdate_core import UpdateManager
+        UpdateManager._instance = None
+
+    def test_gives_up_after_max_consecutive_pauses(self):
+        result = run_async(self.um.start_download("http://example.com/update.ota"))
+
+        self.assertTrue(result.get('paused'))
+        self.assertEqual(self.um.current_state, "error")
+        # initial attempt + MAX_DOWNLOAD_RETRIES retries
+        self.assertEqual(self.um.update_downloader.calls,
+                         self.um.MAX_DOWNLOAD_RETRIES + 1)
+
+
 class TestOSUpdateOnResumeConnectivity(unittest.TestCase):
 
     class MockUMWithConnectivity:
