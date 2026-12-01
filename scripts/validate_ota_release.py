@@ -102,11 +102,19 @@ def find_esptool(explicit=None):
     raise ValidationError("esptool not found (pip install esptool or pass --esptool)")
 
 
-def build_flash_command(esptool, chip, port, flash_size, bin_path, erase_all=False):
-    """Build the esptool command used to put a known release on the device."""
+def build_flash_command(esptool, chip, port, flash_size, bin_path, erase_all=False,
+                        baud="460800"):
+    """Build the esptool command used to put a known release on the device.
+
+    The baud rate is explicit: a 16 MB factory image at the default 115200
+    takes far longer than any reasonable flash timeout, so the gate would
+    report a timeout rather than a bad image.
+    """
     command = list(esptool) + [
         "--chip", chip,
     ]
+    if baud:
+        command += ["--baud", str(baud)]
     if port:
         command += ["--port", port]
     command += [
@@ -731,7 +739,7 @@ def relay_power_cycle(port, settle=3.0):
 def flash_base(args):
     command = build_flash_command(
         args.esptool_command, args.chip, args.port, args.flash_size, args.base_bin,
-        erase_all=args.erase_all,
+        erase_all=args.erase_all, baud=args.baud,
     )
     print(" ".join(command))
     last_detail = ""
@@ -900,6 +908,8 @@ def build_parser():
                         help="esptool command prefix (default: python -m esptool, then PATH)")
     parser.add_argument("--chip", default="esp32s3", help="esptool chip (default %(default)s)")
     parser.add_argument("--flash-size", default="16MB", help="esptool flash size (default %(default)s)")
+    parser.add_argument("--baud", default="460800",
+                        help="esptool baud rate for flashing (default %(default)s)")
     parser.add_argument("--skip-flash", action="store_true",
                         help="do not flash; validate the board as it is now")
     parser.add_argument("--erase-all", dest="erase_all", action="store_true", default=False,
@@ -928,7 +938,9 @@ def build_parser():
                         help="seconds to wait for the OTA notification")
     parser.add_argument("--download-timeout", type=float, default=900.0,
                         help="seconds allowed for download + reboot")
-    parser.add_argument("--flash-timeout", type=float, default=300.0, help="seconds allowed for flashing")
+    parser.add_argument("--flash-timeout", type=float, default=900.0,
+                        help="seconds allowed for flashing (default %(default)s; a 16 MB image "
+                             "at 460800 takes a few minutes)")
     return parser
 
 

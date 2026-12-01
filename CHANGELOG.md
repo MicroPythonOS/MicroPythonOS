@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Testing:
+- `validate_ota_release.py`: flashes at an explicit 460800 baud and allows 15 minutes, so a 16 MB factory image no longer dies at the old 300 s timeout before the upgrade is even tried
+
 0.23.0
 ======
 

@@ -70,6 +70,13 @@ class TestBuildFlashCommand(unittest.TestCase):
         self.assertNotIn("--erase-all", command)
         self.assertNotIn("--port", command)
 
+    def test_flashes_at_an_explicit_baud(self):
+        command = ota.build_flash_command(
+            ["esptool"], "esp32s3", "/dev/ttyACM0", "16MB", "base.bin"
+        )
+        self.assertIn("--baud", command)
+        self.assertEqual(command[command.index("--baud") + 1], "460800")
+
 
 class TestUpdateMetadata(unittest.TestCase):
 
