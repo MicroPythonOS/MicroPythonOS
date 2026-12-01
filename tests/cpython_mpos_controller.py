@@ -73,6 +73,29 @@ def find_buttons(tree, results=None):
     return results
 
 
+def test_write_pasted_chunks(mpos=None, is_serial=False, cli_binary=None, serial_port=None):
+    """Paste mode must keep its chunks small enough for a busy device."""
+    section("_write_pasted chunking")
+
+    class RecordingStream:
+        def __init__(self):
+            self.writes = []
+
+        def write(self, data):
+            self.writes.append(bytes(data))
+
+    stream = RecordingStream()
+    client = AIOREPLClient(stream)
+    client._drain = lambda timeout=0: b""
+
+    payload = b"x" * 300
+    client._write_pasted(payload)
+
+    check(all(len(chunk) <= 64 for chunk in stream.writes),
+          "chunks are at most 64 bytes")
+    check(b"".join(stream.writes) == payload, "payload is written intact")
+
+
 def run_tests(mpos, only=None, is_serial=False, cli_binary=None, serial_port=None):
     sections = {
         "basic": test_basic,
@@ -89,6 +112,7 @@ def run_tests(mpos, only=None, is_serial=False, cli_binary=None, serial_port=Non
         "mpremoteport": test_mpremote_port,
         "staging": test_staging_failure,
         "assertguard": test_assert_guard,
+        "writepasted": test_write_pasted_chunks,
     }
     if only:
         names = [s.strip() for s in only.split(",")]

@@ -519,15 +519,21 @@ class AIOREPLClient:
         r, _, _ = select.select([self.stream], [], [], timeout)
         return bool(r)
 
-    def _write_pasted(self, payload, chunk_size=256):
+    def _write_pasted(self, payload, chunk_size=64):
         """Write a paste-mode payload in chunks, draining the echo between
         chunks. aiorepl echoes every pasted byte back; writing a large
         payload in one call can deadlock once the payload plus its echo
         fill the PTY buffers, because nothing reads the echo until the
-        write completes."""
+        write completes.
+
+        The chunks stay small because a device that is also rendering can
+        drop part of a faster paste: on the MaTouch a 256-byte chunk lost
+        bytes on a 600-byte payload, which surfaced as a SyntaxError at the
+        END marker (aiorepl's input buffer fills while it echoes).
+        """
         for i in range(0, len(payload), chunk_size):
             self.stream.write(payload[i:i + chunk_size])
-            self._drain(0.02)
+            self._drain(0.03)
 
     def _drain(self, timeout=0.5):
         data = b""
