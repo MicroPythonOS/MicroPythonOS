@@ -12,6 +12,18 @@ Board Support:
 - Fri3d 2024: the face buttons, START/MENU and both joystick axes are independent inputs, so the keypad reports every key that is down instead of the first one it finds — holding B to fire no longer makes the stick dead, and a native game gets the whole set through `InputManager.held_keys()`.
 - MaTouch: the panel takes 80 MHz after all (the 40 MHz figure was conservative): a 200x320 frame's transfer drops from 29.2 to 24.7 ms, which is 19 -> 21 fps in game.
 
+Build:
+- App bundles: `MANIFEST.JSON` sits right after the top-level entry (the installer streams and needs the native map before the files it names), and stale `__pycache__` stays out of the `.mpk`.
+- ESP32 builds: the MicroPython task stack is 24 KiB, as a patch, because 16 KiB left 32 bytes once an LVGL pass ran from a native activity's frame loop; an engine that needs more now gets a task of its own instead.
+- Frozen bytecode: `.py` files are compiled at -O3, which drops docstrings, `__debug__` blocks and asserts — the classic esp32 image fits its 3.5 MB slot again (3,741,392 -> 3,663,168 B, 72 KB of headroom, was 5.8 KB over) and the S3 and P4 builds get the same saving.
+- Preload: a native core is packed as a littlefs2e extent with the fork's mklittlefs, so a preinstalled engine no longer defragments on its first launch; release images carry no timestamps (so a build is reproducible) and CI needs no Python venv to pack.
+
+Builtin Apps:
+- AppStore: Store Source adds uPyStore next to BadgeHub, which stays the default; a uPyStore install is staged and verified (size and SHA256, a matching top-level app directory, safe archive paths, Python syntax and one intent filter with both main and launcher) before it replaces anything, and the same preference drives the background update service.
+- AppStore: an install that has to defragment says so — "Defragmenting storage... 60%" while room is made, with the UI running between defrag steps, instead of the bar sitting on the download's last percentage for 18 s.
+- OSUpdate: an update check tries the remaining mirror when the first one is unreachable.
+- OSUpdate: Retry is available while waiting for WiFi, after a pause and after any failure, and resumes a partial download from the offset already written and asks WiFi to rejoin; a download shows as in progress instead of leaving the "update available" text up, a failed check while the link is up is reported as a server problem, and a download that keeps failing gives up after three resumes instead of retrying forever.
+
 Frameworks:
 - Activity: `system_gestures_enabled = False` takes the OS edge-swipe strips out of the hit test for the foreground activity, where a drag that began near the edge opened the drawer instead of turning, and `onBackPressed()` lets an app consume back so a stray ESC no longer closes a game mid-level.
 - AppManager: a `native` map in `MANIFEST.JSON` selects the files per platform, so one package serves badges and desktops — a `.xip` installs straight into a littlefs2e extent and `module_<arch>.mpy` is extracted normally, and an archive that ends inside a `.xip` fails the install instead of keeping a partial extent.
@@ -39,24 +51,12 @@ Frameworks:
 - NativeActivity: `touch_fingers` and `key_state` give a game two thumbs through `TouchMonitor`/`ThumbZones` and the physically held keys through `InputManager.held_keys()`, so firing while running works and a held direction no longer stops for 230 ms waiting for the first key repeat; a one-point panel forwards its pointer as finger 0, so an app implements one hook either way.
 - NativeDisplay: presents only the changed bands of an RGB565 surface and leaves LVGL the only writer of the panel, with the next band's blit overlapping the current band's transfer (Breakout: 7.6 -> 56 fps); `flush()` defers to LVGL's refresh timer when the stack is nearly full, because a pass on top of an engine's C frames needs another 5-7 KB of a 16 KB task stack.
 
-Builtin Apps:
-- AppStore: Store Source adds uPyStore next to BadgeHub, which stays the default; a uPyStore install is staged and verified (size and SHA256, a matching top-level app directory, safe archive paths, Python syntax and one intent filter with both main and launcher) before it replaces anything, and the same preference drives the background update service.
-- AppStore: an install that has to defragment says so — "Defragmenting storage... 60%" while room is made, with the UI running between defrag steps, instead of the bar sitting on the download's last percentage for 18 s.
-- OSUpdate: an update check tries the remaining mirror when the first one is unreachable.
-- OSUpdate: Retry is available while waiting for WiFi, after a pause and after any failure, and resumes a partial download from the offset already written and asks WiFi to rejoin; a download shows as in progress instead of leaving the "update available" text up, a failed check while the link is up is reported as a server problem, and a download that keeps failing gives up after three resumes instead of retrying forever.
-
 Testing:
 - native rendering: `NativeDisplay` band geometry, invalidation and the flush contract, and Breakout's dirty-band loop with per-band row offsets (a band-offset bug passes a naive "some pixels changed" check).
 - screen camera: `cell_ncc_min` skips single-colour cells, so a mostly blank screen (the About app the OTA gate checks) no longer fails webcam verification on the correlation of camera noise.
 - test runner: desktop tests run headless by default (SDL's dummy video driver), so a suite run no longer takes the keyboard focus; `--show-window` or `MPOS_TEST_SHOW_WINDOW=1` brings the window back, and a full-suite comparison gave identical results with and without it.
 - test runner: a device run stages `lib/unittest` first, because release firmware freezes bytecode at -O3 and a stripped `assert` passes every test vacuously, and installs its asyncio wrappers once instead of per test (stacking them per file hit the recursion limit).
 - test runner: the MaTouch's 115200 UART works — the UI task handler is frozen for the run and the runner snippet is staged like the test body, leaving a one-line exec to paste.
-
-Build:
-- App bundles: `MANIFEST.JSON` sits right after the top-level entry (the installer streams and needs the native map before the files it names), and stale `__pycache__` stays out of the `.mpk`.
-- ESP32 builds: the MicroPython task stack is 24 KiB, as a patch, because 16 KiB left 32 bytes once an LVGL pass ran from a native activity's frame loop; an engine that needs more now gets a task of its own instead.
-- Frozen bytecode: `.py` files are compiled at -O3, which drops docstrings, `__debug__` blocks and asserts — the classic esp32 image fits its 3.5 MB slot again (3,741,392 -> 3,663,168 B, 72 KB of headroom, was 5.8 KB over) and the S3 and P4 builds get the same saving.
-- Preload: a native core is packed as a littlefs2e extent with the fork's mklittlefs, so a preinstalled engine no longer defragments on its first launch; release images carry no timestamps (so a build is reproducible) and CI needs no Python venv to pack.
 
 0.22.0
 ======
