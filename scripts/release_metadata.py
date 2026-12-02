@@ -69,7 +69,7 @@ def changelog_section(version):
 
 def json_changelog(version):
     section = changelog_section(version)
-    return ('%s\n\n' % version + section).replace('"', "'").replace("\n", "\\n")
+    return section.replace('"', "'").replace("\n", "\\n")
 
 
 def release_assets(version):

@@ -33,6 +33,35 @@ class NeededAssetsTests(unittest.TestCase):
         self.assertEqual(names, ["MicroPythonOS_web_1.2.3.zip"])
 
 
+class JsonChangelogTests(unittest.TestCase):
+    """The OTA changelog must not repeat the version the app already shows."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "CHANGELOG.md"
+        self.path.write_text(
+            "Future release (next version)\n=====\n\n"
+            "1.2.3\n=====\n\n"
+            "Frameworks:\n- A thing changed\n\n"
+            "1.2.2\n=====\n\n"
+            "Frameworks:\n- Older\n"
+        )
+        self._orig = release_metadata.CHANGELOG
+        release_metadata.CHANGELOG = self.path
+        self.addCleanup(setattr, release_metadata, "CHANGELOG", self._orig)
+
+    def test_starts_at_the_first_section(self):
+        value = release_metadata.json_changelog("1.2.3")
+        self.assertTrue(value.startswith("Frameworks:"))
+        self.assertNotIn("1.2.3", value)
+
+    def test_escapes_the_section(self):
+        value = release_metadata.json_changelog("1.2.3")
+        self.assertIn("\\n", value)
+        self.assertNotIn("1.2.2", value)
+
+
 class UpdateWebRepoTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
