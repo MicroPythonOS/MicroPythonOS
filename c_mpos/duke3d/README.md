@@ -121,8 +121,8 @@ Two firmware changes are needed, both in the OS build this was tested with:
   **32 bytes** free. At 24 KiB it leaves 8 KB. Measured, not guessed - see
   `PERFORMANCE.md`.
 
-Measured on the MaTouch (ESP32-S3, 8 MB PSRAM): start-up (inflate the 2.6 MB
-GRP, DEF/CON parse, level load, first-frame tiles) is about 7 s; gameplay runs
+Measured on the MaTouch (ESP32-S3, 8 MB PSRAM): start-up (inflate the GRP,
+DEF/CON parse, level load, first-frame tiles) is about 7 s; gameplay runs
 at **20-22 fps** at 320x200 with the picture transposed to the 200x320 logical
 panel. A frame is ~47 ms of engine (render ~35 ms + palette convert ~12 ms);
 the panel transfer (~22 ms) happens on the other core and overlaps it. The
@@ -131,8 +131,9 @@ the two cores do contend - `PERFORMANCE.md` has the numbers and why.
 
 ## Memory
 
-The loader allocates, in order: the app's GRP buffer (Python, ~2.6 MB), the
-core's arena (`.data` + `.bss`, 1.75 MB), and the engine's heap (2.5 MB).
+The loader allocates, in order: the app's GRP buffer (Python, ~1.7 MB for the
+1.3 MB deflated GRP), the core's arena (`.data` + `.bss`, 1.75 MB), and the
+engine's heap (2.5 MB).
 
 The heap is chosen from a ladder (3 MB, 2.5, 2, 1.5, 1, 768, 640, 512 KB)
 against whatever PSRAM the board can still give, and a start below **768 KB**

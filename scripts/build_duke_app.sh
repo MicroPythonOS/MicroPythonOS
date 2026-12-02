@@ -31,8 +31,8 @@ if [ "${1:-}" = "--desktop" ]; then
     desktop_only=1
 fi
 
-if [ ! -f "$app/E1L1-4_compromise.grp.zip" ]; then
-    echo "ERROR: $app/E1L1-4_compromise.grp.zip is missing" >&2
+if [ ! -f "$app/E1L1_compromise.grp.zip" ]; then
+    echo "ERROR: $app/E1L1_compromise.grp.zip is missing" >&2
     exit 1
 fi
 

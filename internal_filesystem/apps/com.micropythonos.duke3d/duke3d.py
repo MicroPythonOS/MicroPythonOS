@@ -7,7 +7,7 @@ and executed from the app partition through the instruction cache, so a
 Duke-sized engine needs neither executable RAM nor a copy into the Python heap
 (see ``c_mpos/duke3d`` and ``c_mpos/core_abi.h``).
 
-The GRP is the compacted shareware episode (E1L1-4). It ships deflated and is
+The GRP is the shareware episode's first level (E1L1). It ships deflated and is
 inflated into a host buffer at launch - never written to storage - and the
 engine reads it through the core's file callbacks. The buffer is freed when the
 session ends.
@@ -149,7 +149,7 @@ WORKER_TARGET_FPS = 60
 # The name the engine opens. Its GRP loader is patched to ask for exactly this,
 # and the core's read callback answers from the inflated buffer.
 GRP_NAME = "duke3d.grp"
-GRP_ZIP_NAME = "E1L1-4_compromise.grp.zip"
+GRP_ZIP_NAME = "E1L1_compromise.grp.zip"
 
 # A real GRP wins over the bundled compacted episode. A badge can hold a full
 # one on its SD card (the compacted shareware episode is the default), and a
