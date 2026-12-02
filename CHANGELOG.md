@@ -2,6 +2,9 @@ Future release (next version)
 =====
 
 Frameworks:
+- CameraActivity: a picture is saved a chunk at a time with a progress percentage instead of blocking the UI until it is written, and a failed write no longer leaves a partial file.
+- CameraActivity: the screen stays responsive at any preview size — a camera's `capture()` may return `None` when it has no newer frame, and the capture timer slows down when a capture plus redraw takes long, so taps still get through.
+- CameraManager: a `Camera` can give a `default_resolution` for the preview and an `encode_jpeg` function; with one, a picture is saved as `.jpg` instead of `.raw`.
 - `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
 
 0.24.0

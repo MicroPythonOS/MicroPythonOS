@@ -53,6 +53,40 @@ class TestCameraColorFormat(unittest.TestCase):
         defaults = activity._get_camera_defaults(CameraSettingsActivity.NORMAL_DEFAULTS)
         self.assertFalse(defaults["vflip"])
 
+    def test_camera_defaults_use_camera_resolution_for_preview(self):
+        CameraManager._cameras = [
+            CameraManager.Camera(
+                lens_facing=CameraManager.CameraCharacteristics.LENS_FACING_BACK,
+                default_resolution=(480, 480),
+            )
+        ]
+        activity = CameraActivity()
+        defaults = activity._get_camera_defaults(CameraSettingsActivity.NORMAL_DEFAULTS)
+        self.assertEqual(defaults["resolution_width"], 480)
+        self.assertEqual(defaults["resolution_height"], 480)
+
+    def test_camera_resolution_does_not_change_scanqr_defaults(self):
+        CameraManager._cameras = [
+            CameraManager.Camera(
+                lens_facing=CameraManager.CameraCharacteristics.LENS_FACING_BACK,
+                default_resolution=(480, 480),
+            )
+        ]
+        activity = CameraActivity()
+        defaults = activity._get_camera_defaults(CameraSettingsActivity.SCANQR_DEFAULTS, preview=False)
+        self.assertEqual(defaults["resolution_width"], CameraSettingsActivity.SCANQR_DEFAULTS["resolution_width"])
+        self.assertEqual(defaults["resolution_height"], CameraSettingsActivity.SCANQR_DEFAULTS["resolution_height"])
+
+    def test_camera_without_resolution_keeps_normal_defaults(self):
+        CameraManager._cameras = [
+            CameraManager.Camera(
+                lens_facing=CameraManager.CameraCharacteristics.LENS_FACING_BACK,
+            )
+        ]
+        activity = CameraActivity()
+        defaults = activity._get_camera_defaults(CameraSettingsActivity.NORMAL_DEFAULTS)
+        self.assertEqual(defaults["resolution_width"], CameraSettingsActivity.NORMAL_DEFAULTS["resolution_width"])
+
     def test_k10_camera_buttons_start_with_close_focused(self):
         group = lv.group_get_default()
         group.remove_all_objs()
