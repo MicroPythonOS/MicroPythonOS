@@ -1,12 +1,16 @@
 Future release (next version)
 =====
 
+Board Support:
+- Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
+
 Builtin Apps:
 - AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
 - uPyStore (`com.freakstudio.upystore`) is preloaded from BadgeHub as its own app, so a fresh image has both the built-in AppStore and the FreakStudio storefront.
 
 Build:
 - 16 MB ESP32-S3 badge images: the reserved `retro-core` and `duke3d-go` app slots are removed now that native engines live as littlefs2e extents in the app directory, so the filesystem grows from 7 MB to 9 MB (`0x710000` to the end of flash).
+- ESP32-P4: the new `csicam` module and Espressif's esp_video 2.6.0 are built in (+169 KB, 452 KB of headroom left), and `machine.I2C` uses ESP-IDF's `i2c_master` driver (`MICROPY_HW_ESP_NEW_I2C_DRIVER`), because the camera sensor is controlled over the bus that touch and the audio codec use.
 - Preloaded sample data: the Fri3d badge theme (`fri3d_badge_of_honor.wav`), `farts.wav` and a kitten image join the existing samples and video.
 
 Frameworks:
