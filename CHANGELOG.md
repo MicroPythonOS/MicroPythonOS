@@ -11,6 +11,9 @@ Build:
 
 Frameworks:
 - AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.
+- CameraActivity: a picture is saved a chunk at a time with a progress percentage instead of blocking the UI until it is written, and a failed write no longer leaves a partial file.
+- CameraActivity: the screen stays responsive at any preview size — a camera's `capture()` may return `None` when it has no newer frame, and the capture timer slows down when a capture plus redraw takes long, so taps still get through.
+- CameraManager: a `Camera` can give a `default_resolution` for the preview and an `encode_jpeg` function; with one, a picture is saved as `.jpg` instead of `.raw`.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 

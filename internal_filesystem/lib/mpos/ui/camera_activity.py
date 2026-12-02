@@ -32,6 +32,19 @@ class CameraActivity(Activity):
     scanqr_intent = False
     capture_timer = None
 
+    CAPTURE_PERIOD_MS = 100
+    MAX_CAPTURE_PERIOD_MS = 1000
+    _capture_period = CAPTURE_PERIOD_MS
+    _first_frame = True
+
+    SAVE_CHUNK = 4096
+    _save_timer = None
+    _save_file = None
+    _save_data = None
+    _save_from_camera = False
+    _save_pos = 0
+    _save_name = None
+
     prefs = None # regular prefs
     scanqr_prefs = None # qr code scanning prefs
     
@@ -188,13 +201,16 @@ class CameraActivity(Activity):
         lv.group_focus_obj(self.close_button)
 
 # Merge common, mode-specific, and board-specific camera defaults.
-    def _get_camera_defaults(self, mode_defaults):
+    def _get_camera_defaults(self, mode_defaults, preview=True):
         defaults = {}
         defaults.update(CameraSettingsActivity.COMMON_DEFAULTS)
         defaults.update(mode_defaults)
         cameras = CameraManager.get_cameras()
         if cameras:
             defaults["vflip"] = cameras[0].get_default_vflip()
+            resolution = cameras[0].get_default_resolution()
+            if preview and resolution:
+                defaults["resolution_width"], defaults["resolution_height"] = resolution
         return defaults
 
     def start_cam(self):
@@ -214,17 +230,22 @@ class CameraActivity(Activity):
             # Start refreshing:
             if __debug__: logger.debug("Camera app initialized, continuing...")
             self.update_preview_image()
-            self.capture_timer = lv.timer_create(self.try_capture, 100, None)
+            self._capture_period = self.CAPTURE_PERIOD_MS
+            self._first_frame = True
+            self.capture_timer = lv.timer_create(self.try_capture, self._capture_period, None)
             return True
         return False
 
     def stop_cam(self):
+        if self._save_timer and self._save_from_camera:
+            self._end_save("Picture not saved: the camera stopped", keep_file=False)
         if self.capture_timer:
             self.capture_timer.delete()
             self.capture_timer = None
         if self.cam:
             CameraManager.get_cameras()[0].deinit(self.cam)
         self.cam = None
+        self.current_cam_buffer = None
         if self.image_dsc: # it's important to delete the image when stopping the camera, otherwise LVGL might try to display it and crash
             if __debug__: logger.debug("emptying self.current_cam_buffer...")
             self.image_dsc.data = None
@@ -234,7 +255,7 @@ class CameraActivity(Activity):
         if self.scanqr_mode:
             if __debug__: logger.debug("loading scanqr settings...")
             if not self.scanqr_prefs:
-                scanqr_defaults = self._get_camera_defaults(CameraSettingsActivity.SCANQR_DEFAULTS)
+                scanqr_defaults = self._get_camera_defaults(CameraSettingsActivity.SCANQR_DEFAULTS, preview=False)
                 self.scanqr_prefs = SharedPreferences(
                     self.appFullName,
                     filename=self.SCANQR_CONFIG,
@@ -334,29 +355,89 @@ class CameraActivity(Activity):
             os.mkdir(path)
         except OSError:
             pass
-        if self.current_cam_buffer is None:
+        if self.current_cam_buffer is None or len(self.current_cam_buffer) == 0:
             if __debug__: logger.debug("snap_button_click: won't save empty image")
             return
+        if self._save_timer:
+            self._show_status("Still saving the previous picture...")
+            return
+        data = None
+        try:
+            data = CameraManager.get_cameras()[0].encode_jpeg(self.current_cam_buffer, self.width, self.height, self.colormode)
+        except Exception as e:
+            logger.error("JPEG encoding failed: %s", e)
+        from_camera = not data
+        if data:
+            filename = f"{path}/picture_{epoch_seconds()}_{self.width}x{self.height}.jpg"
+        else:
+            colorname = "RGB565" if self.colormode else "GRAY"
+            filename = f"{path}/picture_{epoch_seconds()}_{self.width}x{self.height}_{colorname}.raw"
+            data = self.current_cam_buffer
         # Check enough free space?
-        stat = os.statvfs("data/images")
+        stat = os.statvfs(path)
         free_space = stat[0] * stat[3]
-        size_needed = len(self.current_cam_buffer)
+        size_needed = len(data)
         if __debug__: logger.debug("Free space %s and size needed %s" % (free_space, size_needed))
         if free_space < size_needed:
-            self.status_label.set_text(f"Free storage space is {free_space}, need {size_needed}, not saving...")
-            self.status_label_cont.remove_flag(lv.obj.FLAG.HIDDEN)
+            self._show_status(f"Free storage space is {free_space}, need {size_needed}, not saving...")
             return
-        colorname = "RGB565" if self.colormode else "GRAY"
-        filename=f"{path}/picture_{epoch_seconds()}_{self.width}x{self.height}_{colorname}.raw"
         try:
-            with open(filename, 'wb') as f:
-                f.write(self.current_cam_buffer) # This takes around 17 seconds to store 921600 bytes, so ~50KB/s, so would be nice to show some progress bar
-            report = f"Successfully wrote image to {filename}"
-            if __debug__: logger.debug(report)
-            self.status_label.set_text(report)
-            self.status_label_cont.remove_flag(lv.obj.FLAG.HIDDEN)
+            self._save_file = open(filename, "wb")
         except OSError as e:
             logger.error("Error writing to file: %s" % (e))
+            return
+        self._save_data = memoryview(data)
+        self._save_from_camera = from_camera
+        self._save_pos = 0
+        self._save_name = filename
+        self._show_status("Saving picture...")
+        self._save_timer = lv.timer_create(self._save_step, 10, None)
+
+    def _save_step(self, timer):
+        total = len(self._save_data)
+        end = min(self._save_pos + self.SAVE_CHUNK, total)
+        try:
+            self._save_file.write(self._save_data[self._save_pos:end])
+            if end == total:
+                self._save_file.close()
+                self._save_file = None
+        except OSError as e:
+            logger.error("Error writing to file: %s" % (e))
+            self._end_save(f"Error writing {self._save_name}: {e}", keep_file=False)
+            return
+        self._save_pos = end
+        if end < total:
+            self._show_status("Saving picture... %d%%" % (end * 100 // total))
+            return
+        report = f"Successfully wrote image to {self._save_name}"
+        if __debug__: logger.debug(report)
+        self._end_save(report)
+
+    def _end_save(self, report, keep_file=True):
+        if self._save_file:
+            try:
+                self._save_file.close()
+            except OSError as e:
+                logger.error("Error closing file: %s" % (e))
+        if not keep_file:
+            import os
+            try:
+                os.remove(self._save_name)
+            except OSError as e:
+                logger.error("Error removing file: %s" % (e))
+        self._save_timer.delete()
+        self._save_timer = None
+        self._save_file = None
+        self._save_data = None
+        self._save_from_camera = False
+        self._show_status(report)
+
+    def _show_status(self, text):
+        try:
+            self.status_label.set_text(text)
+            self.status_label_cont.remove_flag(lv.obj.FLAG.HIDDEN)
+        except Exception as e:
+            if __debug__: logger.debug("status %s not shown: %s", text, e)
     
     def _maybe_offer_open_link(self, text):
         """Show the action chip when a decoded QR is an openable app link."""
@@ -429,18 +510,37 @@ class CameraActivity(Activity):
         intent = Intent(activity_class=CameraSettingsActivity, extras={"prefs": self.prefs if not self.scanqr_mode else self.scanqr_prefs, "scanqr_mode": self.scanqr_mode})
         self.startActivity(intent)
 
+    @classmethod
+    def capture_period_for(cls, busy_ms):
+        return max(cls.CAPTURE_PERIOD_MS, min(cls.MAX_CAPTURE_PERIOD_MS, 2 * busy_ms))
+
+    def _adapt_capture_period(self, busy_ms):
+        period = self.capture_period_for(busy_ms)
+        if self.capture_timer and abs(period - self._capture_period) >= 20:
+            self._capture_period = period
+            self.capture_timer.set_period(period)
+
     def try_capture(self, event):
         if not self.cam:
             return
+        if self._save_timer and self._save_from_camera:
+            return
+        start = time.ticks_ms()
         try:
-            self.current_cam_buffer = CameraManager.get_cameras()[0].capture(self.cam, self.colormode)
+            buffer = CameraManager.get_cameras()[0].capture(self.cam, self.colormode)
         except Exception as e:
             logger.error("Camera capture exception: %s" % (e))
+            self._adapt_capture_period(self.MAX_CAPTURE_PERIOD_MS)
             return
+        if buffer is None:
+            return
+        self.current_cam_buffer = buffer
         # Display the image:
         self.image_dsc.data = self.current_cam_buffer
         #self.image.invalidate() # does not work so do this:
         self.image.set_src(self.image_dsc)
+        lv.refr_now(None)
+        busy_ms = time.ticks_diff(time.ticks_ms(), start)
         if self.scanqr_mode:
             try:
                 # qrdecode_one() handles the decoder's exceptions; this keeps the
@@ -452,6 +552,10 @@ class CameraActivity(Activity):
             self.cam.free_buffer()  # After QR decoding, free the old buffer, otherwise the camera doesn't provide a new one
         except Exception as e:
             pass # some camera API's don't have this
+        if self._first_frame:
+            self._first_frame = False
+        else:
+            self._adapt_capture_period(busy_ms)
 
     def print_qr_buffer(self, buffer):
         try:
