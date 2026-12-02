@@ -1,6 +1,12 @@
 Future release (next version)
 =====
 
+Board Support:
+- Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
+
+Build:
+- ESP32-P4: the new `csicam` module and Espressif's esp_video 2.6.0 are built in (+169 KB, 452 KB of headroom left), and `machine.I2C` uses ESP-IDF's `i2c_master` driver (`MICROPY_HW_ESP_NEW_I2C_DRIVER`), because the camera sensor is controlled over the bus that touch and the audio codec use.
+
 Builtin Apps:
 - AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
 
