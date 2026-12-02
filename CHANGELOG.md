@@ -18,6 +18,7 @@ Frameworks:
 - CameraActivity: a picture is saved a chunk at a time with a progress percentage instead of blocking the UI until it is written, and a failed write no longer leaves a partial file.
 - CameraActivity: the screen stays responsive at any preview size — a camera's `capture()` may return `None` when it has no newer frame, and the capture timer slows down when a capture plus redraw takes long, so taps still get through.
 - CameraManager: a `Camera` can give a `default_resolution` for the preview and an `encode_jpeg` function; with one, a picture is saved as `.jpg` instead of `.raw`.
+- CameraSettingsActivity: Erase, Cancel and Save are in a bar below the tabs, so they are on screen on every tab without scrolling.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 
