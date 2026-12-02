@@ -133,7 +133,8 @@ the two cores do contend - `PERFORMANCE.md` has the numbers and why.
 
 The loader allocates, in order: the app's GRP buffer (Python, ~1.7 MB for the
 1.3 MB deflated GRP), the core's arena (`.data` + `.bss`, 1.75 MB), and the
-engine's heap (2.5 MB).
+engine's heap (3 MB on a fresh boot, and the smaller the GRP the more the
+ladder can give it).
 
 The heap is chosen from a ladder (3 MB, 2.5, 2, 1.5, 1, 768, 640, 512 KB)
 against whatever PSRAM the board can still give, and a start below **768 KB**
