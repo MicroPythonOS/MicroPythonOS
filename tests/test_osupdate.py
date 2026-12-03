@@ -1379,3 +1379,40 @@ class TestOSUpdateOnResumeConnectivity(unittest.TestCase):
         self.app.onResume(mock_screen)
         self.assertFalse(self.mock_um.check_for_update_now_called)
         self.assertEqual(self.mock_um._state, "waiting_wifi")
+
+    def _resume_in(self, state, online):
+        self.app.install_button.children = [MockLVGLLabel()]
+        self.mock_um._state = state
+        self.mock_um.connectivity_manager._online = online
+        self.app.onResume(MockLVGLButton())
+
+    def test_on_resume_after_no_update_checks_again(self):
+        self._resume_in("no_update", online=True)
+        self.assertTrue(self.mock_um.check_for_update_now_called)
+
+    def test_on_resume_after_update_available_checks_again(self):
+        self._resume_in("update_available", online=True)
+        self.assertTrue(self.mock_um.check_for_update_now_called)
+
+    def test_on_resume_after_error_checks_again(self):
+        self._resume_in("error", online=True)
+        self.assertTrue(self.mock_um.check_for_update_now_called)
+
+    def test_on_resume_waiting_wifi_with_link_up_checks(self):
+        self._resume_in("waiting_wifi", online=True)
+        self.assertTrue(self.mock_um.check_for_update_now_called)
+
+    def test_on_resume_after_no_update_offline_keeps_result(self):
+        self._resume_in("no_update", online=False)
+        self.assertFalse(self.mock_um.check_for_update_now_called)
+        self.assertEqual(self.mock_um._state, "no_update")
+
+    def test_on_resume_while_downloading_does_not_check(self):
+        self._resume_in("downloading", online=True)
+        self.assertFalse(self.mock_um.check_for_update_now_called)
+        self.assertEqual(self.mock_um._state, "downloading")
+
+    def test_on_resume_while_download_paused_does_not_check(self):
+        self._resume_in("download_paused", online=True)
+        self.assertFalse(self.mock_um.check_for_update_now_called)
+        self.assertEqual(self.mock_um._state, "download_paused")

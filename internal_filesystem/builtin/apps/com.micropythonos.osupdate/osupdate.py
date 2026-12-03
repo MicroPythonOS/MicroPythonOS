@@ -95,11 +95,19 @@ class OSUpdate(Activity):
         if current_state == UpdateState.CHECKING_UPDATE:
             self._um.set_state(UpdateState.IDLE)
             current_state = UpdateState.IDLE
+        link_up = self._um.connectivity_manager is None or self._link_is_up()
         if current_state == UpdateState.IDLE:
-            if self._um.connectivity_manager is None or self._link_is_up():
+            if link_up:
                 self._um.check_for_update_now()
             else:
                 self._um.set_state(UpdateState.WAITING_WIFI)
+        elif link_up and current_state in (
+            UpdateState.NO_UPDATE,
+            UpdateState.UPDATE_AVAILABLE,
+            UpdateState.ERROR,
+            UpdateState.WAITING_WIFI,
+        ):
+            self._um.check_for_update_now()
         self._sync_ui(self._um.get_state())
 
     def _link_is_up(self):
