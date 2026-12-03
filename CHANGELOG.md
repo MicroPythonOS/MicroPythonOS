@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Builtin Apps:
+- AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
+
 0.23.1
 ======
 
