@@ -1,6 +1,12 @@
 Future release (next version)
 =====
 
+0.23.1
+======
+
+Board Support:
+- Waveshare ESP32-S3-Touch-LCD-3.5: the ST7796 init sequence enables display inversion (INVON), so the panel renders positive colours instead of everything in negative.
+
 Builtin Apps:
 - OSUpdate: opening the app checks the server again, instead of showing the result of the last background check (made after boot and then once a day)
 
