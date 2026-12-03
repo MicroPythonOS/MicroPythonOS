@@ -120,15 +120,28 @@ class ConnectivityManager:
 
     # === Public Android-like API ===
     def is_online(self):
-        return self._is_online
+        """True when the device has a live network link.
+
+        Read from the driver on every call instead of returning the last
+        8-second timer sample. Callers use this to decide whether to start an
+        install or a download, and a stale False left over from a brief drop
+        (or from before the interface came up) refused them with an "offline"
+        error while the link was already back. The periodic timer still tracks
+        the transitions and drives the callbacks.
+        """
+        if not self.can_check_network:
+            return self._is_online
+        try:
+            return bool(self.wlan.isconnected())
+        except Exception:
+            return self._is_online
 
     def is_wifi_connected(self):
         """True when the station has a live link (associated with an AP).
 
         This is the link state, not internet reachability: an AP with no
         upstream still reports connected. It is read from the driver on every
-        call, so it never lags behind is_online(), which the periodic check
-        only refreshes every 8 seconds.
+        call, so it never lags behind the periodic check.
         """
         if not self.can_check_network:
             return True

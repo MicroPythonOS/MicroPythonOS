@@ -281,6 +281,25 @@ class TestConnectivityManagerWithNetwork(unittest.TestCase):
         cm.wlan.disconnect()
         self.assertFalse(cm.is_wifi_connected())
 
+    def test_is_online_does_not_lag_the_link_by_a_timer_period(self):
+        """A link change must be visible before the next periodic sample.
+
+        The AppStore install button and the OS update downloader gate on
+        is_online(). If it only returns the last 8-second timer sample, a
+        reconnect leaves it False while the link is already up, and both apps
+        refuse to work with an "offline" error when the device is connected.
+        """
+        self.mock_network.set_connected(True)
+        cm = self.ConnectivityManager()
+        self.assertTrue(cm.is_online())
+
+        # The link drops and comes back between two timer ticks.
+        self.mock_network.set_connected(False)
+        self.assertFalse(cm.is_online(), "a drop must be visible at once")
+
+        self.mock_network.set_connected(True)
+        self.assertTrue(cm.is_online(), "a reconnect must be visible at once")
+
 
 class TestConnectivityManagerWithoutNetwork(unittest.TestCase):
     """Test ConnectivityManager without network module (desktop mode)."""

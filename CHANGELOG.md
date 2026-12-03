@@ -4,6 +4,9 @@ Future release (next version)
 Builtin Apps:
 - OSUpdate: opening the app checks the server again, instead of showing the result of the last background check (made after boot and then once a day)
 
+Frameworks:
+- ConnectivityManager: `is_online()` reads the driver's live link state instead of the last 8-second timer sample, so an AppStore install or an OS update download started right after boot, or after a brief WiFi drop, is no longer refused as "offline" while the status bar shows a connected network.
+
 Testing:
 - `validate_ota_release.py`: flashes at an explicit 460800 baud and allows 15 minutes, so a 16 MB factory image no longer dies at the old 300 s timeout before the upgrade is even tried
 - `mpos_controller`: paste-mode payloads are written in 64-byte chunks, so a device that is also rendering (the MaTouch) no longer drops bytes and turns a multi-line exec into a SyntaxError at the end marker
