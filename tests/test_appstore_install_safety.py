@@ -6,7 +6,10 @@ sys.path.insert(0, "builtin/apps/com.micropythonos.appstore")
 
 import app_detail
 import appstore
+import store_install
+import mpos.net.connectivity_manager as connectivity_manager
 from mpos import AppManager
+from mpos.testing.mocks import MockNetwork, MockTimer, make_machine_timer_module
 
 
 class Widget:
@@ -336,6 +339,83 @@ class TestInstallSafety(unittest.TestCase):
         self.assertIs(second.image_icon_widget, newer)
         self.assertIsNone(store.main_screen)
         self.assertEqual(store._icon_widgets, {})
+
+
+class _PastOfflineGate(Exception):
+    """Reached the fetch that follows the install gate."""
+
+
+class TestInstallGateUsesLiveConnectivity(unittest.TestCase):
+    """The install gate must not use the last 8-second connectivity sample."""
+
+    def setUp(self):
+        asyncio.new_event_loop()
+        self.mock_network = MockNetwork(connected=False)
+        self._saved = {
+            "network": sys.modules.get("network"),
+            "machine": sys.modules.get("machine"),
+            "has_network": connectivity_manager.HAS_NETWORK_MODULE,
+            "has_network_attr": hasattr(connectivity_manager, "network"),
+            "network_attr": getattr(connectivity_manager, "network", None),
+            "instance": connectivity_manager.ConnectivityManager._instance,
+            "store_cm": store_install.ConnectivityManager,
+            "fetch_details": store_install.fetch_details,
+        }
+        sys.modules["network"] = self.mock_network
+        sys.modules["machine"] = make_machine_timer_module(MockTimer)
+        connectivity_manager.network = self.mock_network
+        connectivity_manager.HAS_NETWORK_MODULE = True
+        connectivity_manager.ConnectivityManager._instance = None
+        store_install.ConnectivityManager = connectivity_manager.ConnectivityManager
+        MockTimer.reset_all()
+
+        async def _past_gate(*args, **kwargs):
+            raise _PastOfflineGate()
+
+        store_install.fetch_details = _past_gate
+
+        # Sample the link while it is down, as on a badge that booted before
+        # WiFi associated: the timer now holds False until the next tick.
+        self.manager = connectivity_manager.ConnectivityManager()
+        self.assertFalse(self.manager.is_online())
+
+    def tearDown(self):
+        timer = MockTimer.get_timer(1)
+        if timer is not None:
+            timer.deinit()
+        MockTimer.reset_all()
+        connectivity_manager.ConnectivityManager._instance = self._saved["instance"]
+        store_install.ConnectivityManager = self._saved["store_cm"]
+        store_install.fetch_details = self._saved["fetch_details"]
+        connectivity_manager.HAS_NETWORK_MODULE = self._saved["has_network"]
+        if self._saved["has_network_attr"]:
+            connectivity_manager.network = self._saved["network_attr"]
+        else:
+            del connectivity_manager.network
+        for name in ("network", "machine"):
+            if self._saved[name] is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = self._saved[name]
+
+    def _install(self):
+        app = {
+            "fullname": "com.test.gate",
+            "_store_source": "badgehub",
+            "_store_slug": "com.test.gate",
+        }
+        asyncio.get_event_loop().run_until_complete(
+            store_install._install_package(app, None, None)
+        )
+
+    def test_reconnect_is_visible_without_a_timer_tick(self):
+        self.mock_network.set_connected(True)
+        with self.assertRaises(_PastOfflineGate):
+            self._install()
+
+    def test_a_real_offline_link_still_refuses_the_install(self):
+        with self.assertRaises(RuntimeError):
+            self._install()
 
 
 if __name__ == "__main__":
