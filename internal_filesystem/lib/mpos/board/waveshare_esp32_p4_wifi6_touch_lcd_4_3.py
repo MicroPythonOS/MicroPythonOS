@@ -39,11 +39,16 @@ LCD_ROTATION = 270   # 270 or 90: landscape (which way is up; 90 is upside down 
 LCD_RST = 27
 LCD_BL = 26          # backlight enable, PWM dimmable, ACTIVE LOW (the BSP drives its LEDC channel inverted)
 
+I2C_HOST = 0
 I2C_SDA = 7
 I2C_SCL = 8
 I2C_FREQ = 400000
 
 TOUCH_ADDRS = (0x5D, 0x14)   # GT911; the strap at reset picks one
+
+CAMERA_ADDR = 0x36
+CAMERA_ROTATION = 270
+CAMERA_RESOLUTION = (480, 480)
 
 # === BACKLIGHT ===
 # Kept off (pin high) until the panel shows its first frame, so the boot does
@@ -121,7 +126,7 @@ mpos.ui.main_display.set_backlight(100)
 # Neither its reset nor its interrupt line is wired to the P4 on this board,
 # so the controller is polled at whichever address its strap selected. It
 # reports panel (portrait) coordinates; LVGL maps them to the rotated UI.
-i2c_bus = i2c.I2C.Bus(host=0, scl=I2C_SCL, sda=I2C_SDA, freq=I2C_FREQ, use_locks=False)
+i2c_bus = i2c.I2C.Bus(host=I2C_HOST, scl=I2C_SCL, sda=I2C_SDA, freq=I2C_FREQ, use_locks=False)
 try:
     present = i2c_bus.scan()
     touch_addr = next((a for a in TOUCH_ADDRS if a in present), None)
@@ -206,6 +211,59 @@ if _es8311:
             warm_ms=30000,
         )
     )
+
+# === CAMERA (2-lane MIPI-CSI connector, OV5647) ===
+try:
+    import csicam
+    _cam_present = CAMERA_ADDR in i2c_bus.scan()
+except Exception as e:
+    csicam = None
+    _cam_present = False
+    if __debug__: logger.debug("no csicam: %s" % (e))
+
+if csicam and _cam_present:
+    from mpos import CameraManager
+
+    def _init_cam(width, height, colormode):
+        try:
+            info = csicam.init(I2C_HOST, width, height, not colormode, CAMERA_ROTATION)
+            if __debug__: logger.debug("csicam.init: %s" % (info,))
+            return csicam
+        except Exception as e:
+            logger.error("camera init failed: %s" % (e))
+            return None
+
+    def _deinit_cam(cam):
+        csicam.deinit()
+
+    def _capture_cam(cam, colormode):
+        return csicam.capture()
+
+    def _encode_jpeg(buffer, width, height, colormode):
+        try:
+            return csicam.encode_jpeg(buffer, width, height, not colormode)
+        except Exception as e:
+            logger.error("JPEG encoding failed: %s" % (e))
+            return None
+
+    def _apply_cam_settings(cam, prefs):
+        try:
+            csicam.set_flip(bool(prefs.get_bool("hmirror")), bool(prefs.get_bool("vflip")))
+        except Exception as e:
+            logger.error("camera settings failed: %s" % (e))
+
+    CameraManager.add_camera(CameraManager.Camera(
+        lens_facing=CameraManager.CameraCharacteristics.LENS_FACING_BACK,
+        name="MIPI-CSI camera (OV5647)",
+        vendor="OmniVision",
+        init=_init_cam,
+        deinit=_deinit_cam,
+        capture=_capture_cam,
+        apply_settings=_apply_cam_settings,
+        encode_jpeg=_encode_jpeg,
+        default_resolution=CAMERA_RESOLUTION,
+        default_vflip=False,
+    ))
 
 # === WI-FI (ESP32-C6 co-processor over SDIO) ===
 # The C6 can need up to 30 s to join on channel 6, more than WifiService's
