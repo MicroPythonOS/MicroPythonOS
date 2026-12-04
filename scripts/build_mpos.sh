@@ -911,7 +911,18 @@ elif [ "$target" == "web" ]; then
 	frozenmanifest="FROZEN_MANIFEST=$manifest"
 
 	mkdir -p "$codebasedir"/web
-	shell_file="$codebasedir"/web/shell.html
+
+	# The shell template is shared by every release; stamp the version from
+	# BuildInfo so the sitebar cannot go stale.
+	shell_file="$codebasedir"/tmp/web_shell.html
+	mkdir -p "$codebasedir"/tmp
+	if ! python3 "$mydir"/web_shell.py \
+		"$codebasedir"/internal_filesystem/lib/mpos/build_info.py \
+		"$codebasedir"/web/shell.html \
+		"$shell_file"; then
+		echo "ERROR: could not stamp the web shell with the OS version."
+		exit 1
+	fi
 	staged_fs="$codebasedir"/web/.preload_internal_filesystem
 	rm -rf "$staged_fs"
 	mkdir -p "$staged_fs"

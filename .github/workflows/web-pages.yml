@@ -77,6 +77,9 @@ jobs:
           npm install --no-save --prefer-offline puppeteer@25.4.0
           node tests/web_bridge_smoke.mjs web
 
+      - name: Drop the build-time shell template from the export
+        run: rm -f web/shell.html
+
       - name: Upload built web export as artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
