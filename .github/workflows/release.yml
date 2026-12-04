@@ -146,14 +146,61 @@ jobs:
           fi
           echo "All expected artifacts are present."
 
+      - name: Check out the tagged commit for CHANGELOG.md
+        if: steps.existing_release.outputs.exists != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Write the release body from CHANGELOG.md
+        id: notes
+        if: steps.existing_release.outputs.exists != 'true'
+        run: |
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          # GitHub prepends this body to the notes it generates, so the draft
+          # is created with the CHANGELOG section, "What's Changed" and the
+          # compare link. Pasting the section in by hand used to replace the
+          # generated notes (0.21.1, 0.23.0 and 0.23.1 shipped without them).
+          if python3 scripts/release_notes.py "$GITHUB_REF_NAME" --output "$NOTES"; then
+            echo "body_path=$NOTES" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::CHANGELOG.md has no $GITHUB_REF_NAME section; the draft gets only the generated notes"
+          fi
+
       - name: Create draft release
         if: steps.existing_release.outputs.exists != 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: true
           name: ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.body_path }}
           files: release-artifacts/*
           fail_on_unmatched_files: true
           generate_release_notes: true
           # Final releases become the repo's "latest"; GitHub never does this for prereleases.
           make_latest: true
+
+      - name: Verify the draft release notes
+        if: steps.existing_release.outputs.exists != 'true'
+        run: |
+          BODY=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --json body --jq .body)
+          MISSING=()
+          if ! printf '%s' "$BODY" | grep -qF "**Full Changelog**"; then
+            MISSING+=("the generated notes (What's Changed list and compare link)")
+          fi
+          if [ -n "${{ steps.notes.outputs.body_path }}" ] && \
+             ! printf '%s' "$BODY" | grep -qF "$(head -n 1 "${{ steps.notes.outputs.body_path }}")"; then
+            MISSING+=("the CHANGELOG.md section")
+          fi
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            JOINED=""
+            for item in "${MISSING[@]}"; do
+              JOINED="${JOINED:+$JOINED; }$item"
+            done
+            echo "::error::The draft release for $GITHUB_REF_NAME is missing $JOINED."
+            echo "Set the body again with scripts/release_notes.py (see the release checklist)."
+            exit 1
+          fi
+          echo "The draft release notes carry the CHANGELOG section and the generated notes."
