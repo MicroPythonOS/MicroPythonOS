@@ -258,5 +258,262 @@ class TestAppManagerStreamingInstall(unittest.TestCase):
             AppManager._check_free_space = orig_check
 
 
+class TestAppManagerStagedInstall(unittest.TestCase):
+    """Staged installs: one copy of the app on flash, old version kept until
+    the new one is complete, and recovery after an interrupted install."""
+
+    APP_FULLNAME = "com.micropythonos.ziptest"
+    DEST = "apps/com.micropythonos.ziptest"
+    STAGE_ROOT = "data/appstore_install"
+    STAGE = STAGE_ROOT + "/com.micropythonos.ziptest"
+    BACKUP = STAGE_ROOT + "/.backup-com.micropythonos.ziptest"
+
+    def setUp(self):
+        try:
+            os.mkdir(self.STAGE_ROOT)
+        except OSError:
+            pass
+        self._rm(self.DEST)
+        self._rm(self.STAGE)
+        self._rm(self.BACKUP)
+        self._rm_marker(".ready")
+        self._rm_marker(".direct")
+        self._rm("data/tmp_ziptest_Xr0.mpk")
+        self._orig_free_space = AppManager._free_space
+        self._orig_should_stage = AppManager._should_stage_install
+        self._orig_download = None
+
+    def tearDown(self):
+        AppManager._free_space = self._orig_free_space
+        AppManager._should_stage_install = self._orig_should_stage
+        if self._orig_download is not None:
+            from mpos.net.download_manager import DownloadManager
+            DownloadManager.download_url = self._orig_download
+        self._rm(self.DEST)
+        self._rm(self.STAGE)
+        self._rm(self.BACKUP)
+        self._rm_marker(".ready")
+        self._rm_marker(".direct")
+        self._rm("data/tmp_ziptest_Xr0.mpk")
+
+    def _rm(self, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        if st[0] & 0x4000:
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+
+    def _rm_marker(self, suffix):
+        try:
+            os.remove(self.STAGE_ROOT + "/" + self.APP_FULLNAME + suffix)
+        except OSError:
+            pass
+
+    def _assert_not_exists(self, path):
+        try:
+            os.stat(path)
+            self.assertTrue(False)
+        except OSError:
+            pass
+
+    def _assert_dir(self, path):
+        st = os.stat(path)
+        self.assertTrue(st[0] & 0x4000)
+
+    def _assert_file_size(self, path, expected_size):
+        st = os.stat(path)
+        self.assertTrue(st[0] & 0x8000)
+        self.assertEqual(st[6], expected_size)
+
+    def _assert_flat_tree(self):
+        self._assert_dir(self.DEST)
+        self._assert_dir(self.DEST + "/assets")
+        self._assert_file_size(self.DEST + "/MANIFEST.JSON", 406)
+        self._assert_not_exists(self.DEST + "/META-INF")
+
+    def _assert_no_install_artifacts(self):
+        self._assert_not_exists(self.STAGE)
+        self._assert_not_exists(self.BACKUP)
+        self._assert_not_exists(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".ready")
+        self._assert_not_exists(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".direct")
+
+    def _make_app(self, path, version):
+        self._assert_not_exists(path)
+        os.mkdir(path)
+        with open(path + "/MANIFEST.JSON", "w") as handle:
+            handle.write(
+                '{"fullname": "%s", "name": "Test", "version": "%s"}'
+                % (self.APP_FULLNAME, version))
+
+    def _write_ready(self, version):
+        with open(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".ready", "w") as handle:
+            handle.write(version)
+
+    def _write_direct(self):
+        with open(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".direct", "w") as handle:
+            handle.write("")
+
+    def _install(self, fixture, on_chunk=None, fail_after=None):
+        from mpos.net.download_manager import DownloadManager
+
+        async def fake_download(url, outfile=None, total_size=None,
+                                progress_callback=None, chunk_callback=None,
+                                headers=None, speed_callback=None, redact_url=False):
+            count = 0
+            with open(fixture, "rb") as handle:
+                while True:
+                    data = handle.read(512)
+                    if not data:
+                        break
+                    count += 1
+                    if fail_after is not None and count > fail_after:
+                        raise RuntimeError("network down")
+                    if on_chunk is not None:
+                        on_chunk()
+                    if chunk_callback:
+                        await chunk_callback(data)
+            return True
+
+        if self._orig_download is None:
+            self._orig_download = DownloadManager.download_url
+        DownloadManager.download_url = fake_download
+        asyncio.run(AppManager.download_and_install_package(
+            "http://mock/ziptest.mpk", self.APP_FULLNAME))
+
+    def _install_old(self):
+        self._install("../tests/com.micropythonos.ziptest_flat.mpk")
+        with open(self.DEST + "/sentinel.txt", "w") as handle:
+            handle.write("old")
+
+    # ---- staging behaviour -------------------------------------------
+
+    def test_fresh_install_stages_then_renames(self):
+        seen_stage = []
+
+        def on_chunk():
+            if os.path.isdir(self.STAGE):
+                seen_stage.append(True)
+                self._assert_not_exists(self.DEST)
+
+        self._install("../tests/com.micropythonos.ziptest_flat_new.mpk", on_chunk=on_chunk)
+        self.assertTrue(seen_stage, "install never wrote into the staging folder")
+        self._assert_flat_tree()
+        self._assert_no_install_artifacts()
+
+    def test_update_keeps_old_version_while_staging(self):
+        self._install_old()
+        old_seen = []
+
+        def on_chunk():
+            if os.path.isdir(self.STAGE):
+                old_seen.append(True)
+                self._assert_file_size(self.DEST + "/sentinel.txt", 3)
+
+        self._install("../tests/com.micropythonos.ziptest_flat_new.mpk", on_chunk=on_chunk)
+        self.assertTrue(old_seen, "update never wrote into the staging folder")
+        self._assert_flat_tree()
+        self._assert_not_exists(self.DEST + "/sentinel.txt")
+        self._assert_no_install_artifacts()
+
+    def test_failed_update_keeps_the_old_version(self):
+        self._install_old()
+        with self.assertRaises(RuntimeError):
+            self._install("../tests/com.micropythonos.ziptest_flat_new.mpk", fail_after=6)
+        self._assert_file_size(self.DEST + "/sentinel.txt", 3)
+        self._assert_dir(self.DEST + "/META-INF")
+        self._assert_no_install_artifacts()
+
+    def test_failed_fresh_install_discards_the_stage(self):
+        with self.assertRaises(RuntimeError):
+            self._install("../tests/com.micropythonos.ziptest_flat_new.mpk", fail_after=6)
+        self._assert_not_exists(self.DEST)
+        self._assert_no_install_artifacts()
+
+    def test_low_space_update_installs_in_place(self):
+        self._install_old()
+        AppManager._should_stage_install = staticmethod(lambda dest, size: False)
+        self._install("../tests/com.micropythonos.ziptest_flat_new.mpk")
+        self._assert_flat_tree()
+        self._assert_no_install_artifacts()
+
+    def test_should_stage_only_when_the_new_payload_fits(self):
+        self.assertTrue(AppManager._should_stage_install(self.DEST, 1024))
+        self._install_old()
+        self.assertTrue(AppManager._should_stage_install(self.DEST, None))
+        AppManager._free_space = staticmethod(lambda path: 100 * 1024)
+        self.assertFalse(AppManager._should_stage_install(self.DEST, 1024 * 1024))
+        AppManager._free_space = staticmethod(lambda path: 2 * 1024 * 1024)
+        self.assertTrue(AppManager._should_stage_install(self.DEST, 1024 * 1024))
+
+    # ---- recovery after an interrupted install ------------------------
+
+    def test_recovery_removes_partial_stage(self):
+        self._make_app(self.STAGE, "2.0.0")
+        self.assertFalse(AppManager.recover_interrupted_install())
+        self._assert_not_exists(self.STAGE)
+
+    def test_recovery_promotes_complete_stage(self):
+        self._make_app(self.STAGE, "2.0.0")
+        self._write_ready("2.0.0")
+        self.assertTrue(AppManager.recover_interrupted_install())
+        self._assert_dir(self.DEST)
+        self.assertEqual(AppManager._manifest_version(self.DEST), "2.0.0")
+        self._assert_not_exists(self.STAGE)
+        self._assert_not_exists(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".ready")
+
+    def test_recovery_finishes_interrupted_update(self):
+        self._make_app(self.DEST, "1.0.0")
+        self._make_app(self.STAGE, "2.0.0")
+        self._write_ready("2.0.0")
+        self.assertTrue(AppManager.recover_interrupted_install())
+        self.assertEqual(AppManager._manifest_version(self.DEST), "2.0.0")
+        self._assert_not_exists(self.STAGE)
+        self._assert_not_exists(self.BACKUP)
+
+    def test_recovery_keeps_an_already_swapped_version(self):
+        self._make_app(self.DEST, "2.0.0")
+        self._make_app(self.STAGE, "2.0.0")
+        self._write_ready("2.0.0")
+        self._make_app(self.BACKUP, "1.0.0")
+        AppManager.recover_interrupted_install()
+        self.assertEqual(AppManager._manifest_version(self.DEST), "2.0.0")
+        self._assert_not_exists(self.STAGE)
+        self._assert_not_exists(self.BACKUP)
+
+    def test_recovery_promotes_after_an_interrupted_swap(self):
+        self._make_app(self.STAGE, "2.0.0")
+        self._write_ready("2.0.0")
+        self._make_app(self.BACKUP, "1.0.0")
+        self.assertTrue(AppManager.recover_interrupted_install())
+        self.assertEqual(AppManager._manifest_version(self.DEST), "2.0.0")
+        self._assert_not_exists(self.STAGE)
+        self._assert_not_exists(self.BACKUP)
+
+    def test_recovery_restores_backup_when_app_is_missing(self):
+        self._make_app(self.BACKUP, "1.0.0")
+        self.assertTrue(AppManager.recover_interrupted_install())
+        self.assertEqual(AppManager._manifest_version(self.DEST), "1.0.0")
+        self._assert_not_exists(self.BACKUP)
+
+    def test_recovery_removes_a_partial_in_place_install(self):
+        self._make_app(self.DEST, "2.0.0")
+        self._write_direct()
+        self.assertTrue(AppManager.recover_interrupted_install())
+        self._assert_not_exists(self.DEST)
+        self._assert_not_exists(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".direct")
+
+    def test_recovery_keeps_a_completed_in_place_install(self):
+        self._make_app(self.DEST, "2.0.0")
+        self._write_direct()
+        self._write_ready("2.0.0")
+        AppManager.recover_interrupted_install()
+        self.assertEqual(AppManager._manifest_version(self.DEST), "2.0.0")
+        self._assert_not_exists(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".direct")
+        self._assert_not_exists(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".ready")
+
+
 if __name__ == "__main__":
     unittest.main()

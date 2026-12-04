@@ -158,7 +158,7 @@ Hardware facts that cost time to rediscover:
   - `mpremote fs cp` cannot carry **binary** (raw paste dies on the first control byte: `could not complete raw paste`), so the base64 text form is not optional.
   - One fs cp for the whole file, not one per chunk: a process per 3 KB chunk costs a second of setup and *does* fail mid-copy ("could not enter raw repl").
   - A **paste-mode** payload of 1.5 KB or more is regularly cut short by the device's input buffer - the REPL prints a SyntaxError and the caller waits out its whole exec timeout. 1 KB chunks still lost about one in six, which is why the tool does not send data through `exec` at all.
-  - Freeze the UI for the whole copy (`mpos.ui.task_handler.disable()`; the tool does it above 64 KB): the REPL drops bytes while the frame loop runs. **A soft reset does not restart the LVGL task handler** - a disabled handler stays disabled across `mpremote` calls, so re-enable it or hard-reset before believing `frames=0`.
+  - Freeze the UI for the whole copy (`mpos.TaskManager.disable()`; the tool does it above 64 KB): the REPL drops bytes while the frame loop runs. **A soft reset does not restart the LVGL task handler** - a disabled handler stays disabled across `mpremote` calls, so re-enable it or hard-reset before believing `frames=0`.
 
 ## Development rules
 
