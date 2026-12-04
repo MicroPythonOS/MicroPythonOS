@@ -15,10 +15,12 @@ frames and saves pictures.
 """
 
 import os
+import time
 import unittest
 
 import lvgl as lv
 
+import mpos.ui
 from mpos import CameraManager
 from mpos.ui.camera_activity import CameraActivity
 
@@ -74,6 +76,10 @@ class _FailingFile:
 class TestGraphicalCameraCapture(unittest.TestCase):
 
     def setUp(self):
+        self.task_handler = getattr(mpos.ui, "task_handler", None)
+        if self.task_handler:
+            self.task_handler.disable()
+            time.sleep_ms(1)
         self.cameras = CameraManager._cameras
         self.had_data_dir = _exists("data")
         self.had_images_dir = _exists(IMAGES_DIR)
@@ -91,21 +97,25 @@ class TestGraphicalCameraCapture(unittest.TestCase):
         self.activity._first_frame = False
 
     def tearDown(self):
-        CameraManager._cameras = self.cameras
-        timer = self.activity._save_timer
-        if timer:
-            timer.delete()
-        saving = self.activity._save_file
-        if saving:
-            saving.close()
-        name = self.activity._save_name
-        if name and _exists(name):
-            os.remove(name)
-        if not self.had_images_dir and _exists(IMAGES_DIR) and not os.listdir(IMAGES_DIR):
-            os.rmdir(IMAGES_DIR)
-        if not self.had_data_dir and _exists("data") and not os.listdir("data"):
-            os.rmdir("data")
-        self.activity.main_screen.delete()
+        try:
+            CameraManager._cameras = self.cameras
+            timer = self.activity._save_timer
+            if timer:
+                timer.delete()
+            saving = self.activity._save_file
+            if saving:
+                saving.close()
+            name = self.activity._save_name
+            if name and _exists(name):
+                os.remove(name)
+            if not self.had_images_dir and _exists(IMAGES_DIR) and not os.listdir(IMAGES_DIR):
+                os.rmdir(IMAGES_DIR)
+            if not self.had_data_dir and _exists("data") and not os.listdir("data"):
+                os.rmdir("data")
+            self.activity.main_screen.delete()
+        finally:
+            if self.task_handler:
+                self.task_handler.enable()
 
     def use_camera(self, fake):
         camera = CameraManager.Camera(
