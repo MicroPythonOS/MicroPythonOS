@@ -119,7 +119,7 @@ def repair_release(version, previous_tag=None, dry_run=False):
     gh(["api", "-X", "PATCH",
         "repos/%s/releases/%d" % (slug, release["id"]), "--input", "-"],
        {"body": new_body})
-    log("%s: inserted the generated notes above the hand-written sections." % version)
+    log("%s: inserted the generated notes into the release body." % version)
     log("  https://github.com/%s/releases/tag/%s" % (slug, version))
     return 0
 
