@@ -37,7 +37,7 @@ if HERE not in sys.path:
 import release_metadata  # noqa: E402
 
 REPO_ROOT = release_metadata.REPO_ROOT
-FULL_CHANGELOG_MARKER = "**Full Changelog**"
+GENERATED_NOTES_MARKER = re.compile(r"\*\*Full (?:Changelog|diff)\*\*")
 MANUAL_SECTION = re.compile(r"^## ", re.MULTILINE)
 
 
@@ -60,13 +60,18 @@ def changelog_body(version, changelog=None):
     return section + "\n"
 
 
+def has_generated_notes(body):
+    """Whether the body already carries GitHub's notes (either marker text)."""
+    return GENERATED_NOTES_MARKER.search(body) is not None
+
+
 def with_generated_notes(body, generated):
     """Put the generated notes above the hand-written sections of the body."""
     body = body.strip("\n")
     generated = generated.strip("\n")
     if not generated:
         raise ReleaseNotesError("GitHub generated no release notes")
-    if FULL_CHANGELOG_MARKER in body:
+    if has_generated_notes(body):
         return body + "\n"
     match = MANUAL_SECTION.search(body)
     if match is None:
@@ -93,7 +98,7 @@ def repair_release(version, previous_tag=None, dry_run=False):
     slug = repo_slug()
     release = json.loads(gh(["api", "repos/%s/releases/tags/%s" % (slug, version)]))
     body = release.get("body") or ""
-    if FULL_CHANGELOG_MARKER in body:
+    if has_generated_notes(body):
         log("%s already carries the generated notes; nothing to do." % version)
         return 0
 
