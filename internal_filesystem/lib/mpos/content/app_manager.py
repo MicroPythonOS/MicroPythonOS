@@ -25,6 +25,18 @@ Question: does it make sense to cache the database?
 import logging
 logger = logging.getLogger(__name__)
 
+# A staged install lives outside apps/ so a half-written tree is never listed
+# by the launcher.  The .ready marker is written only after the archive has
+# finished extracting and its manifest has been validated; see
+# AppManager.recover_interrupted_install().
+_INSTALL_ROOT = "data/appstore_install"
+_READY_SUFFIX = ".ready"
+_DIRECT_SUFFIX = ".direct"
+_BACKUP_PREFIX = ".backup-"
+# Room for littlefs metadata on top of the package size, so a staged update is
+# not started when it would just fail on the last block.
+_INSTALL_MARGIN = 16 * 1024
+
 class HandlerInfo:
     """Lightweight descriptor returned by resolve_activity().
 
@@ -523,9 +535,16 @@ class AppManager:
         """Download an .mpk package and install it into apps/<fullname>.
 
         The download is fed directly into a streaming ZIP extractor so no
-        temporary file is written to storage.  Extraction starts immediately
-        once the first chunk arrives, and the archive is validated against the
-        strict MPK spec (single top-level dir matching ``fullname``).
+        temporary .mpk is written to storage, and the install needs only one
+        copy of the installed app on flash.
+
+        A fresh install is extracted into a staging folder outside ``apps/``
+        and renamed into place after the whole archive has validated.  An
+        update does the same when the new payload fits next to the installed
+        version; otherwise the old version is removed first and the package is
+        streamed into its place, reusing its blocks.  Either way the space
+        needed is one copy of the installed app, never a downloaded package
+        plus an extracted copy.
 
         ``space_callback`` is awaited as ``(phase, percent)`` while an extent
         reservation defragments the filesystem, so the caller can keep the UI
@@ -534,35 +553,73 @@ class AppManager:
         Raises an exception on failure so the caller can handle UI feedback.
         Returns True on success.
         """
-        import os
-        import shutil
+        dest_folder = "apps/" + fullname
+
+        AppManager.recover_interrupted_install()
+
+        staged = AppManager._should_stage_install(dest_folder, download_url_size)
+        try:
+            await AppManager._stream_package(
+                download_url, fullname, dest_folder, staged,
+                download_url_size=download_url_size,
+                progress_callback=progress_callback,
+                space_callback=space_callback,
+            )
+        except RuntimeError as error:
+            # The package size was unknown and the staged attempt did not fit
+            # next to the old version.  The old version is still intact, so an
+            # in-place attempt can reuse its blocks.
+            if not (staged and AppManager._path_exists(dest_folder)
+                    and AppManager._is_space_error(error)):
+                raise
+            if __debug__:
+                logger.debug("staged install of %s did not fit; retrying in place", fullname)
+            await AppManager._stream_package(
+                download_url, fullname, dest_folder, False,
+                download_url_size=download_url_size,
+                progress_callback=progress_callback,
+                space_callback=space_callback,
+            )
+
+        if __debug__: logger.debug("installed %s successfully", fullname)
+        AppManager._del_modules_from_dir(dest_folder)
+        return True
+
+    @staticmethod
+    async def _stream_package(download_url, fullname, dest_folder, staged,
+                              download_url_size=None, progress_callback=None,
+                              space_callback=None):
+        """Stream one download into its install target and commit it.
+
+        ``staged`` writes into ``data/appstore_install/<fullname>`` and renames
+        the finished tree into ``apps/``.  The in-place path removes the old
+        version first so its blocks can be reused.
+        """
         from .. import extent as extent_files
         from ..net.download_manager import DownloadManager
         from .streaming_unzip import StreamingUnzip
 
-        dest_folder = f"apps/{fullname}"
+        AppManager._ensure_install_root()
+        stage = _INSTALL_ROOT + "/" + fullname
+        ready_path = AppManager._marker_path(fullname, _READY_SUFFIX)
+        direct_path = AppManager._marker_path(fullname, _DIRECT_SUFFIX)
 
-        # Step 1: Remove any existing (possibly partial) install or symlink
-        try:
-            st = os.stat(dest_folder)
-            if st[0] & 0x4000:
-                shutil.rmtree(dest_folder)
-                if __debug__: logger.debug("Removed existing folder: %s", dest_folder)
-            else:
-                os.remove(dest_folder)
-                if __debug__: logger.debug("Removed existing file: %s", dest_folder)
-        except OSError:
-            pass
-        try:
-            os.remove(dest_folder)
-            if __debug__: logger.debug("Removed symlink: %s", dest_folder)
-        except OSError:
-            pass
+        AppManager._remove_tree(stage)
+        AppManager._remove_file(ready_path)
+        if staged:
+            target = stage
+        else:
+            # The old version's blocks are the room this install needs.  The
+            # marker lets a reset remove a partial tree instead of leaving it
+            # listed by the launcher.
+            AppManager._remove_existing(dest_folder)
+            AppManager._write_file(direct_path, b"")
+            target = dest_folder
 
-        if __debug__: logger.debug("streaming download+install %s -> %s", download_url, dest_folder)
+        if __debug__: logger.debug("streaming download+install %s -> %s", download_url, target)
 
         extractor = StreamingUnzip(
-            dest_folder,
+            target,
             expected_app_name=fullname,
             free_space_limit=lambda req: AppManager._check_free_space(".", req),
         )
@@ -583,48 +640,46 @@ class AppManager:
             )
         except Exception as e:
             logger.error("download exception for %s: %s", fullname, e)
-            try:
-                shutil.rmtree(dest_folder)
-            except Exception:
-                pass
+            AppManager._discard_attempt(staged, stage, dest_folder, fullname)
             raise RuntimeError(f"Download failed for {fullname}: {e}")
 
         if result is not True:
-            try:
-                shutil.rmtree(dest_folder)
-            except Exception:
-                pass
+            AppManager._discard_attempt(staged, stage, dest_folder, fullname)
             raise RuntimeError(f"Download failed for {fullname}")
 
         try:
             extractor.finish()
+            version = AppManager._stage_version(target, fullname)
+            AppManager._write_file(ready_path, (version or "").encode())
+            if staged:
+                AppManager._promote_stage(stage, dest_folder, fullname)
         except Exception as e:
             logger.error("install exception for %s: %s", fullname, e)
-            try:
-                shutil.rmtree(dest_folder)
-            except Exception:
-                pass
+            AppManager._discard_attempt(staged, stage, dest_folder, fullname)
             raise RuntimeError(f"Download failed for {fullname}: {e}")
 
-        if __debug__: logger.debug("installed %s successfully", fullname)
-        AppManager._del_modules_from_dir(dest_folder)
-        return True
+        AppManager._remove_file(ready_path)
+        AppManager._remove_file(direct_path)
 
     @staticmethod
-    def _check_free_space(path, required_bytes):
-        """Raise RuntimeError if there is not enough free space.
+    def _free_space(path):
+        """Return the free bytes on the filesystem holding *path*, or None.
 
-        MicroPython ``os.statvfs`` returns a tuple where:
-            index 0 = f_bsize (block size)
-            index 4 = f_bavail (free blocks available to unprivileged user)
+        MicroPython ``os.statvfs`` returns a tuple where index 0 is the block
+        size and index 4 the free blocks available to an unprivileged user.
         """
         try:
             st = os.statvfs(path)
-            bsize = st[0]
-            bavail = st[4]
-            free = bsize * bavail
+            return st[0] * st[4]
         except (OSError, AttributeError, IndexError):
-            # statvfs not available or wrong shape – cannot check, assume OK
+            # statvfs not available or wrong shape – cannot check.
+            return None
+
+    @staticmethod
+    def _check_free_space(path, required_bytes):
+        """Raise RuntimeError if there is not enough free space."""
+        free = AppManager._free_space(path)
+        if free is None:
             return
         if free < required_bytes:
             pretty = required_bytes // 1024
@@ -632,6 +687,255 @@ class AppManager:
                 "Not enough free space (%d KB available, %d KB needed)"
                 % (free // 1024, pretty)
             )
+
+    @staticmethod
+    def _should_stage_install(dest_folder, download_url_size):
+        """Decide whether an install can keep the old version in place.
+
+        A fresh install always stages.  An update stages only when the free
+        space covers the new payload next to the installed version; otherwise
+        the old version has to be removed first so its blocks can be reused.
+        """
+        if not AppManager._path_exists(dest_folder):
+            return True
+        try:
+            if not download_url_size or download_url_size <= 0:
+                # Unknown size: try the safe path and fall back if it does not
+                # fit (see download_and_install_package).
+                return True
+        except TypeError:
+            return True
+        free = AppManager._free_space(".")
+        if free is None:
+            return True
+        return free >= download_url_size + _INSTALL_MARGIN
+
+    @staticmethod
+    def _is_space_error(error):
+        return "Not enough free space" in str(error)
+
+    @staticmethod
+    def _path_exists(path):
+        try:
+            os.stat(path)
+            return True
+        except OSError:
+            return False
+
+    @staticmethod
+    def _remove_existing(path):
+        """Remove a directory, file or symlink at *path*, if present."""
+        import shutil
+        try:
+            st = os.stat(path)
+        except OSError:
+            st = None
+        if st is not None:
+            try:
+                if st[0] & 0x4000:
+                    shutil.rmtree(path)
+                    if __debug__: logger.debug("Removed existing folder: %s", path)
+                else:
+                    os.remove(path)
+                    if __debug__: logger.debug("Removed existing file: %s", path)
+                return
+            except OSError:
+                pass
+        try:
+            os.remove(path)
+            if __debug__: logger.debug("Removed symlink: %s", path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _remove_tree(path):
+        import shutil
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _remove_file(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _write_file(path, data):
+        with open(path, "wb") as handle:
+            handle.write(data)
+
+    @staticmethod
+    def _marker_path(fullname, suffix):
+        return _INSTALL_ROOT + "/" + fullname + suffix
+
+    @staticmethod
+    def _ensure_install_root():
+        for path in ("data", _INSTALL_ROOT):
+            try:
+                os.mkdir(path)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _read_manifest(path):
+        """Return ``(fullname, version)`` from an app directory, or (None, None).
+
+        An empty string means the manifest was readable but did not declare
+        that field; real packages declare both.
+        """
+        try:
+            import json
+            manifest_path = path + "/MANIFEST.JSON"
+            try:
+                with open(manifest_path, "r") as handle:
+                    data = json.load(handle)
+            except OSError:
+                with open(path + "/META-INF/MANIFEST.JSON", "r") as handle:
+                    data = json.load(handle)
+            return data.get("fullname") or "", data.get("version") or ""
+        except Exception:
+            return None, None
+
+    @staticmethod
+    def _stage_version(path, fullname):
+        got_fullname, version = AppManager._read_manifest(path)
+        if got_fullname is None:
+            raise RuntimeError("staged install has no readable manifest for %s" % fullname)
+        if got_fullname and got_fullname != fullname:
+            raise RuntimeError(
+                "staged install is for %s, expected %s" % (got_fullname, fullname))
+        return version
+
+    @staticmethod
+    def _manifest_version(path):
+        return AppManager._read_manifest(path)[1]
+
+    @staticmethod
+    def _promote_stage(stage, dest_folder, fullname):
+        """Move a complete stage into place, keeping the old tree until then."""
+        backup = _INSTALL_ROOT + "/" + _BACKUP_PREFIX + fullname
+        had_old = AppManager._path_exists(dest_folder)
+        if had_old:
+            # A leftover backup cannot be the current version; the
+            # destination is.
+            AppManager._remove_tree(backup)
+            os.rename(dest_folder, backup)
+        try:
+            os.rename(stage, dest_folder)
+        except Exception:
+            if had_old and not AppManager._path_exists(dest_folder):
+                try:
+                    os.rename(backup, dest_folder)
+                except OSError:
+                    pass
+            raise
+        AppManager._remove_tree(backup)
+
+    @staticmethod
+    def _discard_attempt(staged, stage, dest_folder, fullname):
+        """Remove the artifacts of a failed install, keeping the old version."""
+        if staged:
+            AppManager._remove_tree(stage)
+        else:
+            AppManager._remove_tree(dest_folder)
+        AppManager._remove_file(AppManager._marker_path(fullname, _READY_SUFFIX))
+        AppManager._remove_file(AppManager._marker_path(fullname, _DIRECT_SUFFIX))
+        backup = _INSTALL_ROOT + "/" + _BACKUP_PREFIX + fullname
+        if not AppManager._path_exists(backup):
+            return
+        if AppManager._path_exists(dest_folder):
+            AppManager._remove_tree(backup)
+            return
+        try:
+            os.rename(backup, dest_folder)
+        except OSError as e:
+            logger.error("could not restore %s after a failed install: %s", fullname, e)
+
+    @staticmethod
+    def recover_interrupted_install():
+        """Finish or discard an install interrupted by a reset or power loss.
+
+        A ``.ready`` marker means the archive finished extracting and its
+        manifest validated, so the staged tree can be promoted.  Without it
+        the stage is partial and is deleted.  The in-place fallback writes a
+        ``.direct`` marker so a half-written ``apps/`` tree is removed instead
+        of being listed by the launcher.
+
+        Returns True when an installed app changed, so the caller can refresh
+        the app list.
+        """
+        root = _INSTALL_ROOT
+        try:
+            names = os.listdir(root)
+        except OSError:
+            return False
+
+        apps = set()
+        for name in names:
+            if name.endswith(_READY_SUFFIX):
+                apps.add(name[:-len(_READY_SUFFIX)])
+            elif name.endswith(_DIRECT_SUFFIX):
+                apps.add(name[:-len(_DIRECT_SUFFIX)])
+            elif name.startswith(_BACKUP_PREFIX):
+                apps.add(name[len(_BACKUP_PREFIX):])
+            else:
+                apps.add(name)
+
+        changed = False
+        for fullname in apps:
+            stage = root + "/" + fullname
+            backup = root + "/" + _BACKUP_PREFIX + fullname
+            dest = "apps/" + fullname
+            ready_path = AppManager._marker_path(fullname, _READY_SUFFIX)
+            direct_path = AppManager._marker_path(fullname, _DIRECT_SUFFIX)
+            ready = AppManager._path_exists(ready_path)
+            direct = AppManager._path_exists(direct_path)
+
+            if ready:
+                if not AppManager._path_exists(stage):
+                    # The in-place path, or a swap that already completed,
+                    # wrote .ready; there is nothing to promote.
+                    pass
+                else:
+                    try:
+                        version = AppManager._stage_version(stage, fullname)
+                    except Exception as e:
+                        logger.warning("discarding unreadable staged install %s: %s", fullname, e)
+                        version = None
+                    if version is None:
+                        AppManager._remove_existing(stage)
+                    elif version and AppManager._manifest_version(dest) == version:
+                        # The swap completed before the marker was removed.
+                        AppManager._remove_existing(stage)
+                    else:
+                        logger.warning("finishing interrupted install of %s", fullname)
+                        AppManager._promote_stage(stage, dest, fullname)
+                        changed = True
+            elif direct:
+                if AppManager._path_exists(dest):
+                    logger.warning("removing partial in-place install of %s", fullname)
+                    AppManager._remove_tree(dest)
+                    changed = True
+            else:
+                AppManager._remove_existing(stage)
+
+            if AppManager._path_exists(backup):
+                if AppManager._path_exists(dest):
+                    AppManager._remove_tree(backup)
+                else:
+                    try:
+                        os.rename(backup, dest)
+                        changed = True
+                    except OSError as e:
+                        logger.error("could not restore %s from backup: %s", fullname, e)
+
+            AppManager._remove_file(ready_path)
+            AppManager._remove_file(direct_path)
+
+        return changed
 
     @staticmethod
     def uninstall_app(app_fullname):
@@ -650,6 +954,10 @@ class AppManager:
         except Exception as e:
             if __debug__:
                 logger.debug("Removing cache/%s got error: %s", app_fullname, e)
+        AppManager._remove_tree(_INSTALL_ROOT + "/" + app_fullname)
+        AppManager._remove_tree(_INSTALL_ROOT + "/" + _BACKUP_PREFIX + app_fullname)
+        AppManager._remove_file(AppManager._marker_path(app_fullname, _READY_SUFFIX))
+        AppManager._remove_file(AppManager._marker_path(app_fullname, _DIRECT_SUFFIX))
         AppManager._del_modules_from_dir(f"apps/{app_fullname}")
         AppManager.refresh_apps()
 
@@ -662,22 +970,7 @@ class AppManager:
 
         try:
             # Step 1: Remove any existing (possibly partial) install or symlink
-            try:
-                st = os.stat(dest_folder)
-                if st[0] & 0x4000:  # It's a real directory
-                    shutil.rmtree(dest_folder)
-                    if __debug__: logger.debug("Removed existing folder: %s", dest_folder)
-                else:
-                    os.remove(dest_folder)
-                    if __debug__: logger.debug("Removed existing file: %s", dest_folder)
-            except OSError:
-                pass  # Doesn't exist, that's fine
-            # Also remove if it's a symlink (broken or otherwise)
-            try:
-                os.remove(dest_folder)
-                if __debug__: logger.debug("Removed symlink: %s", dest_folder)
-            except OSError:
-                pass  # Not a symlink or already removed
+            AppManager._remove_existing(dest_folder)
 
             # Step 2: Stream-extract the file in chunks
             if __debug__: logger.debug("Unzipping to: %s", dest_folder)

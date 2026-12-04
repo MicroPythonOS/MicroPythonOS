@@ -1,6 +1,6 @@
 import logging
 
-from mpos import Service
+from mpos import AppManager, Service
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,11 @@ except ImportError as e:
 class AppStoreService(Service):
 
     def onStart(self, intent):
+        try:
+            if AppManager.recover_interrupted_install():
+                AppManager.refresh_apps()
+        except Exception as e:
+            logger.warning("recovering an interrupted install failed: %s", e)
         if AppUpdateManager is None:
             return
         AppUpdateManager.get_instance().start()

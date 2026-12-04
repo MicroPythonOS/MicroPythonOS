@@ -4,6 +4,9 @@ Future release (next version)
 Builtin Apps:
 - AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
 
+Frameworks:
+- AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.
+
 0.23.1
 ======
 
