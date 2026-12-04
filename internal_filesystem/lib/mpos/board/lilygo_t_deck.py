@@ -3,6 +3,10 @@
 # LilyGO T-Deck: ESP32-S3 (16 MB flash, 8 MB PSRAM), ST7789 320x240 (landscape,
 # 240x320 panel), GT911 touch, trackball (5 GPIOs), I2C keyboard controller at
 # 0x55, SX1262 LoRa, microSD on the same SPI bus, battery on ADC1 GPIO4.
+#
+# Also covers the T-Deck Plus, which adds an L76K GPS on UART (TX 43, RX 44).
+# Everything else -- panel pins, GT911, keyboard, trackball, battery -- is the
+# same, so this is one port with the GPS left for the app layer to bring up.
 
 import logging
 
@@ -20,7 +24,7 @@ import i2c
 import drivers.display.st7789 as st7789
 import drivers.indev.gt911 as gt911
 import mpos.ui
-from mpos import BatteryManager, InputManager, LoRaManager
+from mpos import BatteryManager, InputManager
 
 # The panel is 240x320 portrait; the OS is used in landscape, so the display gets
 # the native size and a 90 degree rotation (same trick as the Waveshare boards).
@@ -42,23 +46,33 @@ display = st7789.ST7789(
     backlight_pin=42,
     backlight_on_state=st7789.STATE_PWM,
     color_space=lv.COLOR_FORMAT.RGB565,
-    color_byte_order=st7789.BYTE_ORDER_BGR,
+    color_byte_order=st7789.BYTE_ORDER_RGB,
     rgb565_byte_swap=True,
 )
 mpos.ui.main_display = display
-display.init(st7789.PROFILE_ST7789V)
+display.init(st7789.PROFILE_GENERIC)
 display.set_power(True)
 display.set_backlight(100)
 
-# Touch: GT911 on I2C0 (SDA 18, SCL 8), interrupt 16, address 0x5D.
+# Touch: GT911 on I2C0 (SDA 18, SCL 8), address 0x5D. The interrupt line is
+# deliberately not used: it is unstable on some units, and polling is enough.
+#
+# The controller reports 240x320 portrait while the OS runs in landscape. LVGL
+# itself already rotates the pointer point by the display rotation
+# (lv_indev.c: indev_pointer_proc), so startup_rotation must be the *inverse*
+# compensation, not the display rotation itself. With the display at _90 the
+# driver has to apply (239 - x, 319 - y), which is what the _180 branch of
+# PointerDriver._calc_coords does -- the same value the other MPOS boards with
+# a rotated panel use (waveshare touch_lcd_2 / 1_54, freenove, t_watch_s3_plus).
+# Using _90 or _270 here rotates the point a second time and every widget
+# becomes unpushable (the point lands ~80 px to the right of the finger).
 touch_bus = i2c.I2C.Bus(host=0, sda=18, scl=8, freq=400000, use_locks=False, timeout=20000)
 touch_device = i2c.I2C.Device(bus=touch_bus, dev_id=0x5D, reg_bits=16)
 touch = None
 try:
     touch = gt911.GT911(
         device=touch_device,
-        interrupt_pin=16,
-        startup_rotation=lv.DISPLAY_ROTATION._90,
+        startup_rotation=lv.DISPLAY_ROTATION._180,
         debug=False,
     )
     InputManager.register_indev(touch)
@@ -118,24 +132,7 @@ trackball.set_group(lv.group_get_default())
 trackball.set_display(lv.display_get_default())
 InputManager.register_indev(trackball)
 
-# LoRa: SX1262 shares SPI2 with the display (SCK 40, MOSI 41, MISO 38).
-try:
-    from drivers.lora.micropySX126X.sx1262 import SX1262
 
-    sx = SX1262(
-        spi_bus=2,
-        clk=40,
-        mosi=41,
-        miso=38,
-        cs=9,
-        irq=45,
-        rst=17,
-        gpio=13,
-    )
-    LoRaManager.radioChip = sx
-except Exception as error:
-    logger.warning("T-Deck LoRa unavailable: %s", error)
-
-logger.info("T-Deck display, touch, trackball, battery and LoRa initialized")
+logger.info("T-Deck display, touch, trackball and battery initialized")
 
 if __debug__: logger.debug("lilygo_t_deck.py finished")
