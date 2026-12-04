@@ -177,6 +177,13 @@ Hardware facts that cost time to rediscover:
 - **Never put an app on autostart just so it is playing when someone looks at the screen.** `auto_start_app_early` turns the badge into a demo and a hostile test target: the app's start-up (a Doom-class engine allocates its zone) holds the loop for seconds at a time, so a copy, a flash or `machine.reset()` attempted then reports "could not enter raw repl" and costs a relay cycle first. Start the app from the REPL (`AppManager.start_app(...)`) and leave it running if the screen should show something, or tell the user to start it themselves.
 - **If the hardware looks broken or misconfigured, stop and ask.** When a measurement or a fix points at a fault in the physical setup — a microphone that records nothing, a capture device that is silent or saturated, a board that does not enumerate, a sensor that returns constant or impossible values — say so and ask the user to fix it instead of building on it or working around it. A workaround built on a broken rig produces confident, wrong numbers, which is worse than no measurement. Continue past a suspected hardware fault only when the user explicitly overrides it, and say in the report that the override is what the result rests on.
 
+### Pull requests
+
+- **Read the whole thread, never a preview.** Fetch every comment in full: `gh pr view <number> --comments`, or `python3 scripts/pr_review.py <number>`. Never use `body[0:N]`, `head -c`, or any other truncation for PR comments: the maintainer's decision is often after the opening paragraph, and a 200-character preview turns "this should live in a separate app" into praise.
+- **A maintainer's question or design proposal is a blocker.** If a maintainer asks where a change belongs, proposes a different home, or says "before the code review", do not merge until the thread has an answer. Green CI and passing tests do not resolve a design question.
+- **"Merge what you can unless it has issues" includes design, ownership and scope.** For an external PR to a builtin app or a core subsystem, check the linked issues and the maintainer's comments before the code review. When in doubt, comment and leave it open.
+- **Say what you merged.** When merging a PR locally, post a short comment with the decision and the commit hash, so the thread does not end on an unanswered question.
+
 ### Debugging shared-object / identity bugs
 
 The AppStore and AppManager share App objects by reference — `self.apps`, `_by_fullname`, and `_app_list` may all point to the same instance. Mutating any attribute on one path silently changes it everywhere. When tracing a bug where a value is "wrong" despite looking correct in isolation:
