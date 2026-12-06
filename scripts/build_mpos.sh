@@ -281,6 +281,11 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 echo "Applying natmod low-32-bit BSS patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_natmod_bss_low32.patch
 
+# Xtensa natmod linker: section-symbol GOT entries must be per object, and
+# R_XTENSA_32 addends must be honoured (e.g. newlib _ctype_+1).
+echo "Applying Xtensa mpy_ld GOT fixes..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_xtensa_got.patch
+
 echo "Applying lvgl_micropython/lib/lvgl bmp scaling fix patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropython/lib_lvgl_lv_bmp.c.patch
 

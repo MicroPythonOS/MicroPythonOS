@@ -1,0 +1,29 @@
+diff --git a/tools/mpy_ld.py b/tools/mpy_ld.py
+index af8450a8..b7b5fdfd 100755
+--- a/tools/mpy_ld.py
++++ b/tools/mpy_ld.py
+@@ -458,7 +458,11 @@ def build_got_xtensa(env):
+             existing = struct.unpack_from("<I", sec.data, r["r_offset"])[0]
+             if s_type == "STT_SECTION":
+                 assert r["r_addend"] == 0
+-                name = "{}+0x{:x}".format(s.section.name, existing)
++                # Section names are only unique within one object file.  Two
++                # objects can both have .data.rel.ro.local+0x0, and sharing
++                # that GOT entry points the second object's literals at the
++                # first object's section.
++                name = "{}:{}+0x{:x}".format(s.filename, s.section.name, existing)
+             else:
+                 assert existing == 0
+                 name = s.name
+@@ -469,7 +473,10 @@ def build_got_xtensa(env):
+             if name in env.got_entries:
+                 # Deduplicate GOT entries
+                 continue
+-            env.got_entries[name] = GOTEntry(name, s, existing)
++            # R_XTENSA_32 carries its addend in r_addend, not in the
++            # literal word.  Dropping it makes e.g. _ctype_+1 point one
++            # byte too low, which silently breaks every ctype macro.
++            env.got_entries[name] = GOTEntry(name, s, existing + r["r_addend"])
+ 
+         # Go through all literal entries finding those that aren't global pointers so must be actual literals
+         for i in range(0, len(sec.data), env.arch.word_size):
