@@ -1549,25 +1549,26 @@ class TestDoomActivity(unittest.TestCase):
     def test_a_menu_drag_scrolls_by_travel_and_does_not_tap(self):
         self._menu_open()
         self._touch_game(lv.EVENT.PRESSED, 80, 100)
-        self._touch_game(lv.EVENT.PRESSING, 80, 70)
-        self._touch_game(lv.EVENT.PRESSING, 80, 54)
-        self._touch_game(lv.EVENT.RELEASED, 80, 54)
+        self._touch_game(lv.EVENT.PRESSING, 80, 60)
+        self._touch_game(lv.EVENT.PRESSING, 80, 20)
+        self._touch_game(lv.EVENT.RELEASED, 80, 20)
         self.assertEqual(self.engine.menu_scrolls, [-1, -1])
         self.assertEqual(self.engine.menu_taps, [])
 
     def test_a_quick_menu_swipe_still_moves_one_row(self):
         # The frame loop may see only PRESSED and RELEASED: the release point
-        # is where the finger went, so it still scrolls.
+        # is where the finger went, so it still scrolls. The default step is
+        # 32 logical px, so the quick swipe has to travel that far.
         self._menu_open()
         self._touch_game(lv.EVENT.PRESSED, 80, 100)
-        self._touch_game(lv.EVENT.RELEASED, 80, 84)
+        self._touch_game(lv.EVENT.RELEASED, 80, 68)
         self.assertEqual(self.engine.menu_scrolls, [-1])
         self.assertEqual(self.engine.menu_taps, [])
 
     def test_a_menu_drag_can_reverse_and_stop(self):
         self._menu_open()
         self._touch_game(lv.EVENT.PRESSED, 80, 100)
-        self._touch_game(lv.EVENT.PRESSING, 80, 84)
+        self._touch_game(lv.EVENT.PRESSING, 80, 68)
         self._touch_game(lv.EVENT.PRESSING, 80, 100)
         # Holding still adds nothing, and lifting stops the list.
         self._touch_game(lv.EVENT.PRESSING, 80, 100)

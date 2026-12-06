@@ -34,10 +34,12 @@ MIN_HOLD_MS = 60
 # dragged anywhere; a caller can use that as a tap.
 TAP_MS = 450
 # How far a finger travels to move a menu one row, in logical pixels. A Doom
-# menu row is 16 px apart; the threshold is a little more so a thumb that is
-# only settling does not scroll. Deliberately not the drawn row height: the
-# touch target and the text row are different distances.
-MENU_SWIPE_STEP = 16
+# menu row is 16 px apart, but one row per 16 px of travel crossed the list
+# twice as fast as a thumb expected on a loaded badge, so the default is two
+# drawn rows per step. Deliberately not the drawn row height: the touch target
+# and the text row are different distances, and the playtest tuning is about
+# how much finger travel feels like one row.
+MENU_SWIPE_STEP = 32
 
 
 class KeyHolds:

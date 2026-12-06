@@ -12,7 +12,7 @@ import lvgl as lv
 
 from mpos.ui.input_manager import InputManager
 from mpos.ui.native_input import (
-    KeyHolds, MenuSwipe, ThumbZones, TouchFingers, TouchMonitor)
+    MENU_SWIPE_STEP, KeyHolds, MenuSwipe, ThumbZones, TouchFingers, TouchMonitor)
 
 KEYS = {
     "left": 1, "right": 2, "up": 3, "down": 4,
@@ -553,6 +553,15 @@ class MenuSwipeTest(unittest.TestCase):
         for y in ys:
             steps += self.swipe.moving(0, y)
         return steps
+
+    def test_the_default_step_is_two_drawn_rows(self):
+        # The MaTouch playtest: 16 px per row crossed the list twice as fast
+        # as the finger expected under load, so the default is 32 logical px.
+        self.assertEqual(MENU_SWIPE_STEP, 32)
+        swipe = MenuSwipe()
+        swipe.pressed(0, 100)
+        self.assertEqual(swipe.moving(0, 69), 0)
+        self.assertEqual(swipe.moving(0, 68), -1)
 
     def test_a_short_swipe_crosses_one_row(self):
         self.swipe.pressed(0, 100)
