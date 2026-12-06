@@ -1,0 +1,214 @@
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+index 12835f31..e4ecdc18 100644
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -42,6 +42,10 @@
+ #include "esp_log.h"
+ #include "esp_memory_utils.h"
+ #include "esp_psram.h"
++#include "esp_heap_caps.h"
++#include "esp_mmu_map.h"
++#include "esp_cache.h"
++#include "hal/mmu_types.h"
+ 
+ #include "py/cstack.h"
+ #include "py/nlr.h"
+@@ -76,9 +80,19 @@
+ // MicroPython runs as a task under FreeRTOS
+ #define MP_TASK_PRIORITY        (ESP_TASK_PRIO_MIN + 1)
+ 
++// PSRAM executable native modules need MMU page-list mappings, which ESP32
++// (original) and no-PSRAM builds do not support.
++#if SOC_SPIRAM_SUPPORTED && !CONFIG_IDF_TARGET_ESP32 && CONFIG_SPIRAM
++#define MPOS_NATIVE_PSRAM_EXEC 1
++#endif
++
+ typedef struct _native_code_node_t {
+     struct _native_code_node_t *next;
+-    uint32_t data[];
++    void *exec_mapping;    // NULL for internal-exec nodes
++    size_t mapping_size;   // page-aligned, 0 for internal
++    size_t page_count;     // 0 for internal
++    void **data_pages;     // page_count data-window pointers, NULL for internal
++    uint32_t data[];       // internal code
+ } native_code_node_t;
+ 
+ static native_code_node_t *native_code_head = NULL;
+@@ -289,13 +303,136 @@ MP_WEAK void nlr_jump_fail(void *val) {
+ static void esp_native_code_free_all(void) {
+     while (native_code_head != NULL) {
+         native_code_node_t *next = native_code_head->next;
++        if (native_code_head->exec_mapping != NULL) {
++            esp_mmu_unmap(native_code_head->exec_mapping);
++            for (size_t i = 0; i < native_code_head->page_count; i++) {
++                heap_caps_free(native_code_head->data_pages[i]);
++            }
++            heap_caps_free(native_code_head->data_pages);
++        }
+         heap_caps_free(native_code_head);
+         native_code_head = next;
+     }
+ }
+ 
+-void *esp_native_code_commit(void *buf, size_t len, void *reloc) {
+-    len = (len + 3) & ~3;
++// Commit large native code into PSRAM and map it executable. The S3/P4 MMU can
++// map external RAM into the instruction window; the heap's MALLOC_CAP_EXEC
++// simply never describes PSRAM. PSRAM is allocated one MMU page at a time so
++// physical contiguity is not required. Returns NULL on any failure, before
++// relocation has been performed, so the caller can still fall back to internal
++// RAM.
++#ifdef MPOS_NATIVE_PSRAM_EXEC
++static void *esp_native_code_commit_psram(void *buf, size_t len, void *reloc) {
++    const size_t page = CONFIG_MMU_PAGE_SIZE;
++    size_t size = (len + page - 1) & ~(page - 1);
++    size_t page_count = size / page;
++
++    native_code_node_t *node = heap_caps_malloc(sizeof(*node),
++        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
++    if (node == NULL) {
++        return NULL;
++    }
++    void **data_pages = heap_caps_malloc(page_count * sizeof(void *),
++        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
++    if (data_pages == NULL) {
++        heap_caps_free(node);
++        return NULL;
++    }
++    esp_paddr_t *paddrs = heap_caps_malloc(page_count * sizeof(esp_paddr_t),
++        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
++    if (paddrs == NULL) {
++        heap_caps_free(data_pages);
++        heap_caps_free(node);
++        return NULL;
++    }
++
++    size_t pages = 0;
++    for (; pages < page_count; pages++) {
++        void *data = heap_caps_aligned_alloc(page, page,
++            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++        if (data == NULL) {
++            break;
++        }
++        esp_paddr_t paddr = 0;
++        mmu_target_t target = MMU_TARGET_FLASH0;
++        if (esp_mmu_vaddr_to_paddr(data, &paddr, &target) != ESP_OK
++            || target != MMU_TARGET_PSRAM0 || (paddr % page) != 0) {
++            heap_caps_free(data);
++            break;
++        }
++        data_pages[pages] = data;
++        paddrs[pages] = paddr;
++    }
++    if (pages < page_count) {
++        for (size_t i = 0; i < pages; i++) {
++            heap_caps_free(data_pages[i]);
++        }
++        heap_caps_free(paddrs);
++        heap_caps_free(data_pages);
++        heap_caps_free(node);
++        return NULL;
++    }
++
++    void *exec = NULL;
++    esp_err_t err = esp_mmu_map_pages(paddrs, page_count, MMU_TARGET_PSRAM0,
++                                      MMU_MEM_CAP_EXEC, 0, &exec);
++    if (err != ESP_OK) {
++        for (size_t i = 0; i < page_count; i++) {
++            heap_caps_free(data_pages[i]);
++        }
++        heap_caps_free(paddrs);
++        heap_caps_free(data_pages);
++        heap_caps_free(node);
++        return NULL;
++    }
++
++    node->exec_mapping = exec;
++    node->mapping_size = size;
++    node->page_count = page_count;
++    node->data_pages = data_pages;
++
++    // Every fallible step is done; from here on there is no fallback.
++    if (reloc) {
++        mp_native_relocate(reloc, buf, (uintptr_t)exec);
++    }
++
++    for (size_t i = 0; i < page_count; i++) {
++        size_t offset = i * page;
++        size_t chunk = (len - offset < page) ? (len - offset) : page;
++        memcpy(data_pages[i], (uint8_t *)buf + offset, chunk);
++        if (chunk < page) {
++            memset((uint8_t *)data_pages[i] + chunk, 0, page - chunk);
++        }
++        esp_cache_msync(data_pages[i], page,
++            ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
++    }
++    esp_cache_msync(exec, size,
++        ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
++
++    unsigned runs = 1;
++    for (size_t i = 1; i < page_count; i++) {
++        if (paddrs[i] != paddrs[i - 1] + page) {
++            runs++;
++        }
++    }
++    heap_caps_free(paddrs);
++
++    node->next = native_code_head;
++    native_code_head = node;
++    printf("native code: %u bytes in PSRAM at %p (%u pages, %u runs)\n",
++        (unsigned)len, exec, (unsigned)page_count, runs);
++    return exec;
++}
++#else
++static void *esp_native_code_commit_psram(void *buf, size_t len, void *reloc) {
++    (void)buf;
++    (void)len;
++    (void)reloc;
++    return NULL;
++}
++#endif // MPOS_NATIVE_PSRAM_EXEC
++
++static void *esp_native_code_commit_internal(void *buf, size_t len, void *reloc) {
+     size_t len_node = sizeof(native_code_node_t) + len;
+     native_code_node_t *node = heap_caps_malloc(len_node, MALLOC_CAP_EXEC);
+     #if CONFIG_IDF_TARGET_ESP32S2
+@@ -306,8 +443,13 @@ void *esp_native_code_commit(void *buf, size_t len, void *reloc) {
+     }
+     #endif // CONFIG_IDF_TARGET_ESP32S2
+     if (node == NULL) {
+-        m_malloc_fail(len_node);
++        return NULL;
+     }
++    node->exec_mapping = NULL;
++    node->mapping_size = 0;
++    node->page_count = 0;
++    node->data_pages = NULL;
++    printf("native code: %u bytes in internal exec\n", (unsigned)len);
+     node->next = native_code_head;
+     native_code_head = node;
+     void *p = node->data;
+@@ -317,3 +459,23 @@ void *esp_native_code_commit(void *buf, size_t len, void *reloc) {
+     memcpy(p, buf, len);
+     return p;
+ }
++
++void *esp_native_code_commit(void *buf, size_t len, void *reloc) {
++    len = (len + 3) & ~3;
++    void *p;
++    if (len >= 32 * 1024) {
++        p = esp_native_code_commit_psram(buf, len, reloc);
++        if (p == NULL) {
++            p = esp_native_code_commit_internal(buf, len, reloc);
++        }
++    } else {
++        p = esp_native_code_commit_internal(buf, len, reloc);
++        if (p == NULL) {
++            p = esp_native_code_commit_psram(buf, len, reloc);
++        }
++    }
++    if (p == NULL) {
++        m_malloc_fail(len);
++    }
++    return p;
++}

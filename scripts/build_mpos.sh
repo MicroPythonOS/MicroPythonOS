@@ -440,6 +440,13 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$riscv_native_patch"
 	fi
 
+	# PSRAM executable native modules: scatter-gather MMU mapping + loader.
+	echo "Applying lib/esp-idf MMU page-list mapping patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/esp-idf "$codebasedir"/patches/esp_idf_mmu_map_pages.patch
+
+	echo "Applying MicroPython PSRAM native-exec loader patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_psram_native_exec.patch
+
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
 	otasupport="--ota"
