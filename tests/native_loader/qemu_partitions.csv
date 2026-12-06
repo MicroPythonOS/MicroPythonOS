@@ -1,0 +1,9 @@
+# ESP-IDF Partition Table
+# Name, Type, SubType, Offset, Size, Flags
+otadata,data,ota,0x9000,8K,
+nvs,data,nvs,0xb000,20K,
+ota_0,app,ota_0,0x10000,3584K,
+ota_1,app,ota_1,0x390000,3584K,
+retro-core,app,ota_2,0x710000,960K,
+duke3d-go,app,ota_3,0x800000,1M,
+vfs,data,fat,0x900000,7M,
