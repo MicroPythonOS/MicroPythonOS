@@ -176,6 +176,38 @@ class TestTheRealEnginesMenu(unittest.TestCase):
         self.assertEqual(natmod.menu_item(), 0)
         self.assertTrue(natmod.menu_active())
 
+    def test_load_game_waits_for_a_deliberate_slot_choice(self):
+        # Two occupied slots with different descriptions: opening the list
+        # must not activate slot 0 by itself, and one tap must load exactly
+        # the slot it lands on. This is the regression for the reported
+        # first-slot auto-load and the one-off empty natmod list.
+        self._start_a_game()
+        self._open_menu()
+        self._tap(MAIN_X + 8, self._row_y(MAIN_Y, 3))       # Save Game
+        self._tap(LOAD_X + 8, self._row_y(LOAD_Y, 0))       # slot 0
+        self._key(doom.KEY_ENTER)                           # write it
+        self.assertFalse(natmod.menu_active())
+        source = "%s/.savegame/doomsav0.dsg" % (self.CONFIG)
+        with open(source, "rb") as handle:
+            saved = bytearray(handle.read())
+        description = b"BETA"
+        saved[0:24] = description + b"\x00" * (24 - len(description))
+        with open("%s/.savegame/doomsav1.dsg" % (self.CONFIG), "wb") as handle:
+            handle.write(saved)
+
+        self._open_menu()
+        self._tap(MAIN_X + 8, self._row_y(MAIN_Y, 2))       # Load Game
+        self.assertTrue(natmod.menu_active())
+        self.assertEqual(natmod.menu_item(), 0)
+        self._tick(100)
+        self.assertTrue(natmod.menu_active(), "the first slot auto-loaded")
+        self.assertEqual(natmod.menu_item(), 0)
+
+        # Slot 1 is occupied: one tap loads it and closes the menu.
+        self._tap(LOAD_X + 8, self._row_y(LOAD_Y, 1))
+        self._tick(4)
+        self.assertFalse(natmod.menu_active())
+
     def test_a_save_slot_takes_the_row_and_the_name_prompt_keeps_it(self):
         self._start_a_game()
         self._open_menu()
