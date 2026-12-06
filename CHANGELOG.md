@@ -8,6 +8,13 @@ Frameworks:
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 
+Platform:
+- ESP32-S3/P4: native modules can execute from PSRAM through page-list MMU mappings, with internal-exec fallback. Original ESP32 and no-PSRAM builds keep the internal-only path.
+- Xtensa natmod linker: section-symbol GOT entries are keyed per object and `R_XTENSA_32` addends are honoured, fixing silent corruption in multi-object modules.
+
+Testing:
+- `scripts/native_loader/`: permanent QEMU and MaTouch coverage for the PSRAM loader and the old-vs-new Xtensa linker behavior.
+
 0.23.1
 ======
 
