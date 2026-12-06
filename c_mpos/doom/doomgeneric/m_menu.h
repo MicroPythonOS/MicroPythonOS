@@ -52,6 +52,15 @@ void M_Init (void);
 void M_StartControlPanel (void);
 
 
+// Touch support for the host: a finger is not a keyboard, so the host needs
+// to ask whether a menu is up, which row a point is on, and to move the
+// cursor by the rows a drag crossed. These act only while a menu is up.
+int mpos_menu_active (void);
+int mpos_menu_item (void);
+int mpos_menu_tap (int x, int y);
+int mpos_menu_scroll (int steps);
+
+
 
 extern int detailLevel;
 extern int screenblocks;

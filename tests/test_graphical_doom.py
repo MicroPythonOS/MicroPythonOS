@@ -150,6 +150,9 @@ class _FakeEngine:
         self.pauses = 0
         self.stops = 0
         self.quit = False
+        self.menu = False
+        self.menu_taps = []
+        self.menu_scrolls = []
 
     def surface_size(self, display):
         return self.size
@@ -168,6 +171,17 @@ class _FakeEngine:
 
     def key(self, code, pressed):
         self.keys.append((code, pressed))
+
+    def menu_active(self):
+        return self.menu
+
+    def menu_tap(self, x, y):
+        self.menu_taps.append((x, y))
+        return True
+
+    def menu_scroll(self, steps):
+        self.menu_scrolls.append(steps)
+        return True
 
     def stop(self):
         self.stops += 1
@@ -1517,6 +1531,146 @@ class TestDoomActivity(unittest.TestCase):
         self.assertEqual(self.engine.keys, [
             (doom.KEY_ESCAPE, True), (doom.KEY_ESCAPE, False),
         ])
+
+    # -- menus -------------------------------------------------------------
+
+    def _menu_open(self):
+        self.engine.menu = True
+        self.engine.keys = []
+
+    def test_a_menu_tap_activates_the_row_under_the_finger(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 110, 70)
+        self._touch_game(lv.EVENT.RELEASED, 110, 70)
+        self.assertEqual(self.engine.menu_taps, [(110, 70)])
+        # Nothing was fired, used, or turned: the tap belongs to the menu.
+        self.assertEqual(self.engine.keys, [])
+
+    def test_a_menu_drag_scrolls_by_travel_and_does_not_tap(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.PRESSING, 80, 70)
+        self._touch_game(lv.EVENT.PRESSING, 80, 54)
+        self._touch_game(lv.EVENT.RELEASED, 80, 54)
+        self.assertEqual(self.engine.menu_scrolls, [-1, -1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_quick_menu_swipe_still_moves_one_row(self):
+        # The frame loop may see only PRESSED and RELEASED: the release point
+        # is where the finger went, so it still scrolls.
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.RELEASED, 80, 84)
+        self.assertEqual(self.engine.menu_scrolls, [-1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_menu_drag_can_reverse_and_stop(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.PRESSING, 80, 84)
+        self._touch_game(lv.EVENT.PRESSING, 80, 100)
+        # Holding still adds nothing, and lifting stops the list.
+        self._touch_game(lv.EVENT.PRESSING, 80, 100)
+        self.assertEqual(self.engine.menu_scrolls, [-1, 1])
+        self._touch_game(lv.EVENT.RELEASED, 80, 100)
+        self.assertEqual(self.engine.menu_scrolls, [-1, 1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_button_side_confirms_in_a_menu(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 240, 90)
+        self._touch_game(lv.EVENT.RELEASED, 240, 90)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False)])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_menu_band_still_toggles_an_open_menu(self):
+        # The top of the button side is the menu/back control, not confirm:
+        # otherwise a menu could only be closed from a keyboard.
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 240, 20)
+        self._touch_game(lv.EVENT.RELEASED, 240, 20)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ESCAPE, True), (doom.KEY_ESCAPE, False)])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_save_slot_tap_goes_to_the_engine_with_its_point(self):
+        self._menu_open()
+        # Save/load rows sit under the main menu area, 16 px apart.
+        self._touch_game(lv.EVENT.PRESSED, 100, 62)
+        self._touch_game(lv.EVENT.RELEASED, 100, 62)
+        self._touch_game(lv.EVENT.PRESSED, 100, 142)
+        self._touch_game(lv.EVENT.RELEASED, 100, 142)
+        self.assertEqual(self.engine.menu_taps, [(100, 62), (100, 142)])
+
+    def test_only_one_finger_drives_an_open_menu(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self.activity.on_touch_finger(
+            1, lv.EVENT.PRESSED, *self._panel(80, 120))
+        self.activity.on_touch_finger(
+            1, lv.EVENT.PRESSING, *self._panel(80, 40))
+        self.assertEqual(self.engine.menu_scrolls, [])
+        self._touch_game(lv.EVENT.RELEASED, 80, 100)
+        self.assertEqual(self.engine.menu_taps, [(80, 100)])
+
+    def test_a_thumb_that_was_walking_keeps_its_zone_in_a_menu(self):
+        # The menu can open under a held thumb (Y with the other hand); the
+        # held thumb must not start driving the list.
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSING, 40, 100)
+        self.assertTrue(self.activity.holds.is_held(doom.KEY_LEFT))
+        self.assertEqual(self.engine.menu_scrolls, [])
+        self._touch_game(lv.EVENT.RELEASED, 40, 100)
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_menu_timer_polls_between_frames(self):
+        # A quick swipe can live in the driver's cache for less than one frame.
+        # The menu timer reads the same cache between frames, and the frame
+        # loop then leaves the panel alone so nothing is seen twice.
+        class _Touch:
+            available = True
+
+            def __init__(self):
+                self.polls = 0
+
+            def poll(self):
+                self.polls += 1
+                return []
+
+        touch = _Touch()
+        self.activity.touch = touch
+        self._menu_open()
+        self.activity._menu_input()
+        self.assertEqual(touch.polls, 1)
+        # The frame loop must not read the same report again.
+        self.activity._poll_touch()
+        self.assertEqual(touch.polls, 1)
+
+        # With the menu closed the timer is idle and the frame loop is back.
+        self.engine.menu = False
+        self.activity._menu_input()
+        self.assertEqual(touch.polls, 1)
+        self.activity._poll_touch()
+        self.assertEqual(touch.polls, 2)
+
+    def test_a_menu_timer_poll_routes_its_events_through_the_menu(self):
+        class _Touch:
+            available = True
+
+            def __init__(self, events):
+                self.events = events
+
+            def poll(self):
+                return list(self.events)
+
+        x, y = self._panel(110, 70)
+        self.activity.touch = _Touch([
+            (0, "pressed", x, y), (0, "released", x, y)])
+        self._menu_open()
+        self.activity._menu_input()
+        self.assertEqual(self.engine.menu_taps, [(110, 70)])
 
     def test_a_thumb_at_the_panel_bottom_is_the_button_side(self):
         # The rotation guard: the panel's bottom edge is Doom's *right*, so it

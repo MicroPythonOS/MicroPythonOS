@@ -6,6 +6,7 @@ Builtin Apps:
 
 Frameworks:
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
+- `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 
 0.23.1
 ======

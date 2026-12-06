@@ -1826,6 +1826,49 @@ static mp_obj_t mpos_core_quit_requested(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(mpos_core_quit_requested_obj,
                                  mpos_core_quit_requested);
 
+// ABI 13: the host drives a menu with a finger. A core from before ABI 13
+// leaves these fields zero, so the entry copy's tail must not be read for it.
+static int core_has_menu(void) {
+    return s_entry != NULL && s_entry->abi_version >= 13;
+}
+
+static mp_obj_t mpos_core_menu_active(void) {
+    if (!core_has_menu() || s_entry->menu_active == NULL) {
+        return mp_const_false;
+    }
+    return mp_obj_new_bool(s_entry->menu_active());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpos_core_menu_active_obj,
+                                 mpos_core_menu_active);
+
+static mp_obj_t mpos_core_menu_item(void) {
+    if (!core_has_menu() || s_entry->menu_item == NULL) {
+        return mp_obj_new_int(-1);
+    }
+    return mp_obj_new_int(s_entry->menu_item());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpos_core_menu_item_obj, mpos_core_menu_item);
+
+static mp_obj_t mpos_core_menu_tap(mp_obj_t x_obj, mp_obj_t y_obj) {
+    if (!core_has_menu() || s_entry->menu_tap == NULL) {
+        return mp_const_false;
+    }
+    int x = (int)mp_obj_get_int(x_obj);
+    int y = (int)mp_obj_get_int(y_obj);
+    return mp_obj_new_bool(s_entry->menu_tap(x, y));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpos_core_menu_tap_obj, mpos_core_menu_tap);
+
+static mp_obj_t mpos_core_menu_scroll(mp_obj_t steps_obj) {
+    if (!core_has_menu() || s_entry->menu_scroll == NULL) {
+        return mp_const_false;
+    }
+    int steps = (int)mp_obj_get_int(steps_obj);
+    return mp_obj_new_bool(s_entry->menu_scroll(steps));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpos_core_menu_scroll_obj,
+                                 mpos_core_menu_scroll);
+
 static mp_obj_t mpos_core_abi_version(void) {
     return mp_obj_new_int(MPOS_CORE_ABI_VERSION);
 }
@@ -1907,6 +1950,10 @@ static const mp_rom_map_elem_t mpos_core_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_abi_version), MP_ROM_PTR(&mpos_core_abi_version_obj) },
     { MP_ROM_QSTR(MP_QSTR_audio_mix), MP_ROM_PTR(&mpos_core_audio_mix_obj) },
     { MP_ROM_QSTR(MP_QSTR_quit_requested), MP_ROM_PTR(&mpos_core_quit_requested_obj) },
+    { MP_ROM_QSTR(MP_QSTR_menu_active), MP_ROM_PTR(&mpos_core_menu_active_obj) },
+    { MP_ROM_QSTR(MP_QSTR_menu_item), MP_ROM_PTR(&mpos_core_menu_item_obj) },
+    { MP_ROM_QSTR(MP_QSTR_menu_tap), MP_ROM_PTR(&mpos_core_menu_tap_obj) },
+    { MP_ROM_QSTR(MP_QSTR_menu_scroll), MP_ROM_PTR(&mpos_core_menu_scroll_obj) },
     { MP_ROM_QSTR(MP_QSTR_task_frame), MP_ROM_PTR(&mpos_core_task_frame_obj) },
     { MP_ROM_QSTR(MP_QSTR_task_presented), MP_ROM_PTR(&mpos_core_task_presented_obj) },
     { MP_ROM_QSTR(MP_QSTR_file_poll), MP_ROM_PTR(&mpos_core_file_poll_obj) },

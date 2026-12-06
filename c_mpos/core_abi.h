@@ -59,7 +59,7 @@
 
 #include <stdint.h>
 
-#define MPOS_CORE_ABI_VERSION 12
+#define MPOS_CORE_ABI_VERSION 13
 /* Oldest entry table this loader still runs. Everything added since is
  * appended to both structs, so a core built against an older header keeps
  * working: it never reads the fields it does not know about. A blob is refused
@@ -292,6 +292,16 @@ typedef struct mpos_core_entry {
     void (*stop)(const mpos_core_abi_t *abi);
     void (*audio_mix)(int16_t *dst, int frames);
     int (*quit_requested)(void);
+    /*
+     * ABI 13, for an engine whose menus a finger drives. The host asks whether
+     * a menu is up, which row a point lands on, and moves the cursor by the
+     * rows a drag crossed. A core built before ABI 13 leaves them zero: the
+     * host then keeps its gameplay controls and taps do not select anything.
+     */
+    int (*menu_active)(void);
+    int (*menu_item)(void);
+    int (*menu_tap)(int x, int y);
+    int (*menu_scroll)(int steps);
 } mpos_core_entry_t;
 
 #endif  /* MPOS_CORE_ABI_H */

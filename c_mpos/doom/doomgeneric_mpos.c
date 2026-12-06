@@ -648,6 +648,27 @@ static mp_obj_t quit_requested(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(quit_requested_obj, quit_requested);
 
+static mp_obj_t menu_active(void) {
+    return mp_obj_new_bool(mpos_menu_active());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(menu_active_obj, menu_active);
+
+static mp_obj_t menu_item(void) {
+    return mp_obj_new_int(mpos_menu_item());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(menu_item_obj, menu_item);
+
+static mp_obj_t menu_tap(mp_obj_t x_obj, mp_obj_t y_obj) {
+    return mp_obj_new_bool(mpos_menu_tap((int)mp_obj_get_int(x_obj),
+                                         (int)mp_obj_get_int(y_obj)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(menu_tap_obj, menu_tap);
+
+static mp_obj_t menu_scroll(mp_obj_t steps_obj) {
+    return mp_obj_new_bool(mpos_menu_scroll((int)mp_obj_get_int(steps_obj)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(menu_scroll_obj, menu_scroll);
+
 extern void mpos_globals_init(void);
 
 mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *args) {
@@ -672,6 +693,10 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
     mp_store_global(MP_QSTR_debug_state, MP_OBJ_FROM_PTR(&debug_state_obj));
     mp_store_global(MP_QSTR_height, MP_OBJ_FROM_PTR(&height_obj));
     mp_store_global(MP_QSTR_quit_requested, MP_OBJ_FROM_PTR(&quit_requested_obj));
+    mp_store_global(MP_QSTR_menu_active, MP_OBJ_FROM_PTR(&menu_active_obj));
+    mp_store_global(MP_QSTR_menu_item, MP_OBJ_FROM_PTR(&menu_item_obj));
+    mp_store_global(MP_QSTR_menu_tap, MP_OBJ_FROM_PTR(&menu_tap_obj));
+    mp_store_global(MP_QSTR_menu_scroll, MP_OBJ_FROM_PTR(&menu_scroll_obj));
     mp_store_global(MP_QSTR_audio_mix, MP_OBJ_FROM_PTR(&audio_mix_obj));
 
     mp_store_global(MP_QSTR_KEY_LEFT, MP_OBJ_NEW_SMALL_INT(KEY_LEFTARROW));

@@ -33,6 +33,11 @@ MIN_HOLD_MS = 60
 # A pointer that lands on the joystick and lifts within this window has not
 # dragged anywhere; a caller can use that as a tap.
 TAP_MS = 450
+# How far a finger travels to move a menu one row, in logical pixels. A Doom
+# menu row is 16 px apart; the threshold is a little more so a thumb that is
+# only settling does not scroll. Deliberately not the drawn row height: the
+# touch target and the text row are different distances.
+MENU_SWIPE_STEP = 16
 
 
 class KeyHolds:
@@ -295,13 +300,17 @@ class TouchMonitor:
 class _FingerState:
     """Where one finger is and which direction keys it holds."""
 
-    __slots__ = ("zone", "anchor", "horizontal", "vertical")
+    __slots__ = ("zone", "anchor", "horizontal", "vertical", "direction_sent")
 
     def __init__(self):
         self.zone = None
         self.anchor = None
         self.horizontal = 0
         self.vertical = 0
+        # True once this touch has asked for any direction. A release with no
+        # MOVING sample before it (a quick swipe, sampled once per frame)
+        # would otherwise be lost, because a press alone asks for nothing.
+        self.direction_sent = False
 
 
 class ThumbZones:
@@ -385,28 +394,26 @@ class ThumbZones:
         state = self._fingers.get(finger)
         if state is None or state.zone != "stick" or state.anchor is None:
             return
-        horizontal = 0
-        if sx < state.anchor[0] - self.deadzone:
-            horizontal = self.keys["left"]
-        elif sx > state.anchor[0] + self.deadzone:
-            horizontal = self.keys["right"]
-        vertical = 0
-        if sy < state.anchor[1] - self.deadzone:
-            vertical = self.keys["up"]
-        elif sy > state.anchor[1] + self.deadzone:
-            vertical = self.keys["down"]
+        horizontal, vertical = self._direction(state, sx, sy)
         self._apply(state, horizontal, vertical)
 
     def released(self, sx, sy, finger=0):
-        """A finger lifted; returns the zone it was in, or None."""
-        state = self._fingers.pop(finger, None)
+        """A finger lifted; returns the zone it was in, or None.
+
+        A quick swipe can be sampled as PRESSED and then RELEASED with no
+        MOVING in between, when the frame loop is slower than the gesture. The
+        release point is then the only evidence of where the thumb went, so a
+        touch that never asked for a direction gets one from it.
+        """
+        state = self._fingers.get(finger)
         if state is None:
             return None
+        if state.zone == "stick":
+            self._release_stick(state, sx, sy)
+        del self._fingers[finger]
         if state.zone is not None and self._band_fingers.get(state.zone) == finger:
             del self._band_fingers[state.zone]
-        if state.zone == "stick":
-            self._apply(state, 0, 0)
-        elif state.zone == "use":
+        if state.zone == "use":
             self.hold.release(self.keys["use"])
         elif state.zone == "fire":
             self.hold.release(self.keys["fire"])
@@ -418,6 +425,39 @@ class ThumbZones:
             self.released(None, None, finger)
         self._fingers = {}
         self._band_fingers = {}
+
+    def _direction(self, state, sx, sy):
+        """The direction keys a point asks for, relative to the anchor."""
+        horizontal = 0
+        if sx < state.anchor[0] - self.deadzone:
+            horizontal = self.keys["left"]
+        elif sx > state.anchor[0] + self.deadzone:
+            horizontal = self.keys["right"]
+        vertical = 0
+        if sy < state.anchor[1] - self.deadzone:
+            vertical = self.keys["up"]
+        elif sy > state.anchor[1] + self.deadzone:
+            vertical = self.keys["down"]
+        return horizontal, vertical
+
+    def _release_stick(self, state, sx, sy):
+        """End a stick touch, giving a quick swipe the direction it never sent.
+
+        The one-shot is a dominant axis only: a diagonal quick swipe must move
+        one menu row, not two at once.
+        """
+        if sx is not None and sy is not None and not state.direction_sent:
+            horizontal, vertical = self._direction(state, sx, sy)
+            if horizontal or vertical:
+                dx = sx - state.anchor[0]
+                dy = sy - state.anchor[1]
+                if horizontal and vertical:
+                    code = horizontal if abs(dx) >= abs(dy) else vertical
+                else:
+                    code = horizontal or vertical
+                self.hold.tap_held(code)
+                state.direction_sent = True
+        self._apply(state, 0, 0)
 
     def _claim(self, zone, finger):
         """Give a zone to the first finger that landed in it.
@@ -443,3 +483,81 @@ class ThumbZones:
             hold.press(vertical)
         state.horizontal = horizontal
         state.vertical = vertical
+        if horizontal or vertical:
+            state.direction_sent = True
+
+
+class MenuSwipe:
+    """Finger travel as menu-row steps: no timer, no inertia, no flick.
+
+    A menu that follows the finger needs the *accumulated* movement, not the
+    direction it started in: one long swipe must cross as many rows as it
+    travelled, and lifting the finger must stop it at once. Each call returns
+    the signed number of rows the movement since the last call crossed
+    (positive is down, matching the y axis), and the leftover travel carries
+    over, so splitting the same movement across more frames does not change the
+    count.
+
+    Reversing while the finger is still down drops the old accumulator instead
+    of spending the new direction cancelling it: a finger that moved down 12 px
+    and then up 12 px responds on the first few pixels up, rather than after
+    24 px of travel.
+    """
+
+    def __init__(self, step=MENU_SWIPE_STEP):
+        self.step = step
+        self._track = {}
+
+    def pressed(self, finger, y):
+        """Start following a finger that landed at ``y``."""
+        self._track[finger] = [y, 0, False]
+
+    def moving(self, finger, y):
+        """Feed the finger's new position; returns the rows it crossed."""
+        track = self._track.get(finger)
+        if track is None:
+            return 0
+        steps = self._advance(track, y)
+        if steps:
+            track[2] = True
+        return steps
+
+    def released(self, finger, y):
+        """Feed the release position; returns ``(steps, scrolled)``.
+
+        ``scrolled`` is True when the gesture moved the list at any point
+        (including this final movement), which is what tells a caller that the
+        touch was a swipe and must not also activate the row under it.
+        """
+        track = self._track.pop(finger, None)
+        if track is None:
+            return 0, False
+        steps = self._advance(track, y)
+        if steps:
+            track[2] = True
+        return steps, track[2]
+
+    def scrolled(self, finger=0):
+        """True when the gesture has already moved the list by a row."""
+        track = self._track.get(finger)
+        return bool(track and track[2])
+
+    def reset(self):
+        self._track = {}
+
+    def _advance(self, track, y):
+        last, travel = track[0], track[1]
+        delta = y - last
+        track[0] = y
+        if travel and delta and ((travel > 0) != (delta > 0)):
+            travel = 0
+        travel += delta
+        steps = 0
+        while travel >= self.step:
+            steps += 1
+            travel -= self.step
+        while travel <= -self.step:
+            steps -= 1
+            travel += self.step
+        track[1] = travel
+        return steps

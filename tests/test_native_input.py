@@ -12,7 +12,7 @@ import lvgl as lv
 
 from mpos.ui.input_manager import InputManager
 from mpos.ui.native_input import (
-    KeyHolds, ThumbZones, TouchFingers, TouchMonitor)
+    KeyHolds, MenuSwipe, ThumbZones, TouchFingers, TouchMonitor)
 
 KEYS = {
     "left": 1, "right": 2, "up": 3, "down": 4,
@@ -492,3 +492,115 @@ class ThumbZonesTest(unittest.TestCase):
         self.assertEqual(self.hold.held(), {})
         self.assertIsNone(self.zones.zone(0))
         self.assertIsNone(self.zones.zone(1))
+
+    # -- a swipe the frame loop only saw twice ----------------------------
+
+    def test_a_quick_swipe_still_turns(self):
+        # PRESSED then RELEASED with no MOVING in between: the release point is
+        # the only evidence of where the thumb went.
+        self.zones.pressed(80, 100, 0)
+        self.assertEqual(self.keys, [])
+        self.assertEqual(self.zones.released(40, 100, 0), "stick")
+        self.assertEqual(self.keys, [(KEYS["left"], True)])
+        self.assertTrue(self.hold.is_held(KEYS["left"]))
+        # tap_held keeps it down for one engine tic and then lets go.
+        self.hold.tick(time.ticks_add(time.ticks_ms(), 1000))
+        self.assertEqual(self.keys[-1], (KEYS["left"], False))
+
+    def test_a_quick_vertical_swipe_turns_up_or_down(self):
+        self.zones.pressed(80, 100, 0)
+        self.zones.released(80, 40, 0)
+        self.assertEqual(self.keys, [(KEYS["up"], True)])
+
+        self.keys = []
+        self.zones.pressed(80, 100, 0)
+        self.zones.released(80, 160, 0)
+        self.assertEqual(self.keys, [(KEYS["down"], True)])
+
+    def test_a_quick_diagonal_swipe_moves_one_axis_only(self):
+        # A menu gesture that moves two rows at once because the thumb went
+        # diagonally is worse than one that picks the axis it travelled most.
+        self.zones.pressed(80, 100, 0)
+        self.zones.released(40, 70, 0)
+        self.assertEqual(self.keys, [(KEYS["left"], True)])
+        self.assertFalse(self.hold.is_held(KEYS["up"]))
+
+    def test_a_quick_swipe_inside_the_deadzone_does_nothing(self):
+        self.zones.pressed(80, 100, 0)
+        self.zones.released(80 + self.zones.deadzone, 100, 0)
+        self.assertEqual(self.keys, [])
+        self.assertEqual(self.hold.held(), {})
+
+    def test_a_dragged_stick_does_not_get_a_second_step_on_release(self):
+        self.zones.pressed(80, 100, 0)
+        self.zones.moving(40, 100, 0)
+        self.assertEqual(self.keys, [(KEYS["left"], True)])
+        self.zones.released(40, 100, 0)
+        # The held key is released, and the release does not tap again.
+        self.assertEqual(self.keys, [
+            (KEYS["left"], True), (KEYS["left"], False)])
+        self.assertEqual(self.hold.held(), {})
+
+
+class MenuSwipeTest(unittest.TestCase):
+    """Finger travel in, menu rows out: no timer, no inertia."""
+
+    def setUp(self):
+        self.swipe = MenuSwipe(step=16)
+
+    def _move(self, *ys):
+        steps = 0
+        for y in ys:
+            steps += self.swipe.moving(0, y)
+        return steps
+
+    def test_a_short_swipe_crosses_one_row(self):
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self._move(90), 0)
+        self.assertEqual(self._move(84), -1)
+
+    def test_the_step_count_follows_the_travel_not_the_sample_count(self):
+        # The same 80 px, sampled as two jumps or as eight small moves.
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self._move(60, 20), -5)
+
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self._move(90, 80, 70, 60, 50, 40, 30, 20), -5)
+
+    def test_one_long_swipe_can_traverse_the_whole_list(self):
+        self.swipe.pressed(0, 200)
+        self.assertEqual(self._move(0), -12)
+        self.assertEqual(self.swipe.released(0, 0)[0], 0)
+
+    def test_holding_still_generates_nothing(self):
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self._move(100, 100, 100), 0)
+
+    def test_reversing_moves_back_without_lifting(self):
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self._move(84), -1)
+        self.assertEqual(self._move(100), 1)
+        self.assertEqual(self._move(116), 1)
+
+    def test_a_reversal_does_not_spend_the_new_travel_cancelling_old(self):
+        # 100 -> 95 is below one row. Without the rebaseline, the next 20 px
+        # down would have to cancel those 5 px first and would not step.
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self._move(95), 0)
+        self.assertEqual(self._move(115), 1)
+
+    def test_the_release_position_counts(self):
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self.swipe.released(0, 84), (-1, True))
+        # The finger is forgotten: a later move cannot keep scrolling.
+        self.assertEqual(self.swipe.moving(0, 0), 0)
+
+    def test_a_tap_never_reports_a_scroll(self):
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self.swipe.released(0, 105), (0, False))
+
+    def test_a_swipe_is_flagged_so_a_tap_is_not_also_activated(self):
+        self.swipe.pressed(0, 100)
+        self.assertEqual(self._move(80), -1)
+        self.assertTrue(self.swipe.scrolled(0))
+        self.assertEqual(self.swipe.released(0, 80), (0, True))
