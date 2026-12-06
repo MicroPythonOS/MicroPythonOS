@@ -517,7 +517,10 @@ void M_ReadSaveStrings(void)
             LoadMenu[i].status = 0;
             continue;
         }
-	fread(&savegamestrings[i], 1, SAVESTRINGSIZE, handle);
+        // A short read (or a slot file without a terminator) must not leave
+        // the menu drawing whatever followed the name in the array.
+        memset(savegamestrings[i], 0, SAVESTRINGSIZE);
+	fread(&savegamestrings[i], 1, SAVESTRINGSIZE - 1, handle);
 	fclose(handle);
 	LoadMenu[i].status = 1;
     }

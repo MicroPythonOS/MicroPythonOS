@@ -178,6 +178,14 @@ static void snd_shutdown(void) {
     s_ready = 0;
 }
 
+/* A stopped engine has no zone left, and the voice/cache pointers point into
+ * it: forget them before the host frees the buffer. */
+void mpos_sound_reset(void) {
+    memset(s_voices, 0, sizeof(s_voices));
+    s_cache_count = 0;
+    s_ready = 0;
+}
+
 /* Doom stores sound effects under a "ds" prefix on the sfx name ("ds" +
  * "pistol" = "dspistol"); the engine asks for the number before it can play
  * anything, and a -1 here is silence. */

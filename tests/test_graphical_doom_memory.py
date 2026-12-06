@@ -43,17 +43,20 @@ def _find_wad():
 
 class TestTheEnginesMemory(unittest.TestCase):
 
-    def test_a_collection_does_not_take_the_engines_memory(self):
+    CONFIG = "prefs/com.micropythonos.doom"
+
+    def setUp(self):
         if natmod is None:
             self.skipTest("no native module for this host")
         wad = _find_wad()
         if wad is None:
             self.skipTest("no WAD installed")
+        self.wad = wad
 
-        natmod.create(wad, doom.ZONE_MB, "prefs/com.micropythonos.doom")
+    def test_a_collection_does_not_take_the_engines_memory(self):
+        zone = bytearray(doom.ZONE_BYTES)
+        natmod.create(self.wad, doom.ZONE_MB, self.CONFIG, zone)
         try:
-            roots = getattr(natmod, "_roots", None)
-            self.assertTrue(roots, "the module does not keep its memory rooted")
             for step in range(40):
                 natmod.tick(step * 24)
 
@@ -70,7 +73,61 @@ class TestTheEnginesMemory(unittest.TestCase):
             frame = natmod.frame()
             self.assertTrue(any(frame), "the engine stopped drawing")
         finally:
-            natmod.clear_wad()
+            natmod.destroy()
+
+    def test_the_zip_wad_boots_with_an_external_zone(self):
+        # The zip path hands the module a memory buffer instead of a file, and
+        # still takes the host's zone: the two allocations must not be confused.
+        real_find_wad = doom.find_wad
+        doom.find_wad = lambda intent=None: None
+        try:
+            wad = doom.prepare_wad(None, lambda *args: None)
+        finally:
+            doom.find_wad = real_find_wad
+        if wad is None or wad.buffer is None:
+            self.skipTest("the WAD zip cannot be inflated on this host")
+
+        zone = bytearray(doom.ZONE_BYTES)
+        natmod.create_from_memory(
+            wad.buffer, doom.ZONE_MB, self.CONFIG, zone)
+        try:
+            for step in range(40):
+                natmod.tick(step * 24)
+            self.assertTrue(any(natmod.frame()),
+                            "the in-memory WAD did not boot")
+        finally:
+            natmod.destroy()
+
+    def test_a_stopped_engine_boots_again_cleanly(self):
+        # destroy() is what lets the app hand the zone back: the next create()
+        # must run the whole engine boot again, not the old title-screen
+        # shortcut on top of dead globals.
+        zone = bytearray(doom.ZONE_BYTES)
+        natmod.create(self.wad, doom.ZONE_MB, self.CONFIG, zone)
+        try:
+            for step in range(40):
+                natmod.tick(step * 24)
+            first = bytes(natmod.frame())
+            self.assertTrue(any(first), "the first boot drew nothing")
+        finally:
+            natmod.destroy()
+
+        # A stopped engine has no frame left to read.
+        self.assertIsNone(natmod.frame())
+
+        zone = bytearray(doom.ZONE_BYTES)
+        natmod.create(self.wad, doom.ZONE_MB, self.CONFIG, zone)
+        try:
+            for step in range(1000, 1040):
+                natmod.tick(step * 24)
+            second = bytes(natmod.frame())
+            self.assertTrue(any(second), "the second boot drew nothing")
+        finally:
+            natmod.destroy()
+
+    def test_destroy_without_a_session_is_harmless(self):
+        natmod.destroy()
+        self.assertIsNone(natmod.frame())
 
 
 if __name__ == "__main__":

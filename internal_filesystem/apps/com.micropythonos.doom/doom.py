@@ -47,6 +47,7 @@ import time
 
 import lvgl as lv
 
+from mpos import DisplayMetrics
 from mpos.ui.input_manager import InputManager
 from mpos.ui.native_activity import NativeActivity, surface_for_display
 from mpos.ui.native_assets import (
@@ -82,9 +83,10 @@ CORE_PARTITION = "vfs"
 # to ~30fps on the badge.
 TARGET_FPS = 35
 
-# The native module wants a zone heap; the badge has ~7 MB free after the core
-# is loaded, the desktop plenty.
-ZONE_MB = 4
+# The native module wants a zone heap. Three MB is what the flash core asks for
+# too, and on a badge it has to fit beside LVGL's buffers: a 4 MB block is not
+# available after an engine session, so the module refused to start.
+ZONE_MB = 3
 
 # The core's mixer rate (core_sound.c), which is Doom's own 11025 Hz.
 SAMPLE_RATE = 11025
@@ -103,6 +105,9 @@ HINT_TEXT = "Hold sideways: the outlined areas are touch controls"
 # The zone map is a hint, not chrome: it is shown at start and whenever the
 # menu opens, then hidden so a heavy frame keeps its whole refresh slot.
 TOUCH_HINT_MS = 6000
+# Which execution path is running is the point of a demo image, so it is named
+# on screen for a few seconds before the controls hint takes over.
+ENGINE_HINT_MS = 3000
 # Holding the menu band instead of tapping it opens the licenses screen.
 LICENSE_HOLD_MS = 600
 
@@ -126,18 +131,71 @@ WAD_CANDIDATES = (
     _app_directory() + "/doom1.wad",
 )
 
+# The two engine kinds, in the order the demo chooser offers them.
+ENGINE_KINDS = ("core", "natmod")
+ENGINE_LABELS = {"core": "Flash XIP", "natmod": "PSRAM natmod"}
 
-def find_engine():
-    """(path, file name) of the installed engine, or a RuntimeError saying why."""
+
+def _engine_kind(name):
+    """``core`` for a flash-resident core, ``natmod`` for a native module."""
+    if name.endswith(".xip"):
+        return "core"
+    if name.startswith("module_") and name.endswith(".mpy"):
+        return "natmod"
+    return None
+
+
+def _engine_files():
+    """(kind, path, name) for the engines this host installs and has present."""
+    directory = absolute(_app_directory())
+    files = []
+    for name in mpos_platform.engine_names():
+        kind = _engine_kind(name)
+        if kind is None:
+            continue
+        path = directory + "/" + name
+        try:
+            open(path, "rb").close()
+        except OSError:
+            continue
+        files.append((kind, path, name))
+    return files
+
+
+def available_engines():
+    """The engine kinds installed next to the app, in the platform's order."""
+    if mpos_platform is None:
+        return []
+    return [kind for kind, _path, _name in _engine_files()]
+
+
+def find_engine(preferred=None):
+    """(path, file name) of the installed engine, or a RuntimeError saying why.
+
+    ``preferred`` is ``None`` for the platform default, or ``"core"`` /
+    ``"natmod"`` to demand that kind. A requested kind is never replaced by the
+    other one: a demo that asked for the PSRAM engine must hear that it is
+    missing, not quietly run the flash one.
+    """
     if mpos_platform is None:
         raise RuntimeError(
             "Doom needs a newer MicroPythonOS (mpos.platform is missing)")
-    path, name = mpos_platform.find_engine(absolute(_app_directory()))
-    if path is None:
+    if preferred is not None and preferred not in ENGINE_KINDS:
         raise RuntimeError(
-            "Doom's engine (%s) is not installed; reinstall Doom"
-            % (", ".join(mpos_platform.engine_names()),))
-    return path, name
+            "unknown Doom engine '%s'; use %s"
+            % (preferred, " or ".join(ENGINE_KINDS)))
+    for kind, path, name in _engine_files():
+        if preferred is None or kind == preferred:
+            return path, name
+    if preferred is not None:
+        raise RuntimeError(
+            "Doom's %s engine (%s) is not installed; reinstall Doom"
+            % (ENGINE_LABELS[preferred], ", ".join(
+                name for name in mpos_platform.engine_names()
+                if _engine_kind(name) == preferred) or preferred))
+    raise RuntimeError(
+        "Doom's engine (%s) is not installed; reinstall Doom"
+        % (", ".join(mpos_platform.engine_names()),))
 
 
 def find_wad(intent=None):
@@ -316,9 +374,10 @@ class _CoreEngine:
     # too small for all of it. None means the whole frame is on screen.
     frame_window = None
 
-    def __init__(self):
+    def __init__(self, preferred=None):
         import mpos_core
         self._core = mpos_core
+        self._preferred = preferred
         self._surface = None
         # The activity's progress hook, set before start().
         self.progress = None
@@ -353,7 +412,7 @@ class _CoreEngine:
         # point at which a hopeless zone allocation can be turned into a
         # message instead of the engine's error path resetting the board.
         _require_ram(0)
-        path, name = find_engine()
+        path, name = find_engine(self._preferred)
         if not name.endswith(".xip"):
             raise RuntimeError("Doom has no XIP core for this SoC")
         # MicroPython does not trace C statics, so the callbacks live here for
@@ -361,6 +420,11 @@ class _CoreEngine:
         self._callbacks = (
             self._present_band, self._palette, self._poll_key,
             self._read_file, self._file_size, self._log)
+        # The file operations are appended to start() after config_dir: they
+        # are ABI 12, and an older core simply never calls them.
+        self._file_callbacks = (
+            self._write_file, self._remove_file, self._rename_file,
+            self._make_dir)
         # A sideloaded (or older-installer) engine is a normal file: convert it
         # once. The AppStore writes it as an extent at install time.
         offset, length, crc = extent.ensure(
@@ -375,12 +439,78 @@ class _CoreEngine:
             CORE_PARTITION, offset, length,
             *self._callbacks,
             wad.name, surface.width, surface.height,
-            surface.buffer, surface.rows_per_band, crc, self._config_dir)
+            surface.buffer, surface.rows_per_band, crc, self._config_dir,
+            *self._file_callbacks)
         if __debug__:
             print("doom: core %s extent at 0x%x, %d bytes (crc %08x), "
                   "mapped 0x%x, %d bytes, wad %s" % (
                       path, offset, length, crc,
                       self._core.mapped(), self._core.mapped_size(), wad.name))
+
+    # -- the engine's own files (ABI 12) ------------------------------------
+    #
+    # The core cannot open a file by itself: these callbacks are its file
+    # operations. Only the app's private directory is writable, so a misbuilt
+    # core cannot touch the rest of the filesystem.
+
+    def _writable(self, path):
+        base = self._config_dir
+        if base is None or not isinstance(path, str):
+            return False
+        if path != base and not path.startswith(base + "/"):
+            return False
+        return "/../" not in path + "/" and not path.endswith("/..")
+
+    def _write_file(self, path, offset, data):
+        if not self._writable(path):
+            return -1
+        try:
+            if offset == 0:
+                # A new save starts from an empty file: a shorter save must
+                # not leave the old file's tail behind.
+                handle = open(path, "wb")
+            else:
+                handle = open(path, "r+b")
+            try:
+                handle.seek(offset)
+                return handle.write(data)
+            finally:
+                handle.close()
+        except Exception:
+            # Nothing may unwind out of a C callback and through the engine.
+            return -1
+
+    def _remove_file(self, path):
+        if not self._writable(path):
+            return -1
+        try:
+            os.remove(path)
+            return 0
+        except Exception:
+            return -1
+
+    def _rename_file(self, old, new):
+        if not self._writable(old) or not self._writable(new):
+            return -1
+        try:
+            os.rename(old, new)
+            return 0
+        except Exception:
+            return -1
+
+    def _make_dir(self, path):
+        if not self._writable(path):
+            return -1
+        try:
+            os.mkdir(path)
+            return 0
+        except Exception:
+            # An existing directory is what the engine wanted.
+            try:
+                os.stat(path)
+                return 0
+            except Exception:
+                return -1
 
     def resume(self):
         pass
@@ -472,6 +602,13 @@ class _CoreEngine:
             print("doom: %s" % line)
 
 
+# The native module is kept loaded for the whole boot: the PSRAM loader commits
+# its code once per boot. AppManager re-executes this file and drops the app's
+# modules between launches, so the module is kept under its own sys.modules name
+# instead of a global here, which a re-executed file would start over.
+_NATMOD_CACHE = "_doom_natmod_module"
+
+
 class _NatmodEngine:
     """The engine as a MicroPython native module (desktop).
 
@@ -487,12 +624,30 @@ class _NatmodEngine:
     # too small for all of it. None means the whole frame is on screen.
     frame_window = None
 
-    def __init__(self):
-        _path, name = find_engine()
-        if not name.startswith("module_") or not name.endswith(".mpy"):
-            raise RuntimeError("Doom has no native module for this platform")
-        module = name[:-4]
-        self._doom = __import__(module)
+    def __init__(self, preferred=None):
+        self._doom = sys.modules.get(_NATMOD_CACHE)
+        if self._doom is None:
+            path, name = find_engine(preferred)
+            if not name.startswith("module_") or not name.endswith(".mpy"):
+                raise RuntimeError("Doom has no native module for this platform")
+            module = name[:-4]
+            # AppManager only keeps the app directory on sys.path for the import
+            # of this activity and restores it afterwards, so the module has to
+            # be looked up next to the file find_engine just found.
+            directory = path.rsplit("/", 1)[0]
+            sys.path.insert(0, directory)
+            try:
+                self._doom = __import__(module)
+            finally:
+                try:
+                    sys.path.remove(directory)
+                except ValueError:
+                    pass
+            sys.modules[_NATMOD_CACHE] = self._doom
+        # destroy() is what lets a session hand its zone back, so an older
+        # module copy (one without it) keeps the GC-heap zone it was built for.
+        self._zone_supported = getattr(self._doom, "destroy", None) is not None
+        self._zone = None
         self._surface = None
         # The module holds the callback in C, which the collector does not
         # trace: keep the bound method alive here for as long as it is set.
@@ -510,20 +665,87 @@ class _NatmodEngine:
     def start(self, wad, surface):
         self._surface = surface
         self._config_dir = prefs_dir()
-        if wad.buffer is not None:
-            # The WAD was inflated for this session; the module keeps the
-            # bytes in memory instead of opening a file.
-            self._doom.create_from_memory(wad.buffer, ZONE_MB, self._config_dir)
-        elif wad.path is not None:
-            self._doom.create(wad.path, ZONE_MB, self._config_dir)
-        else:
-            raise RuntimeError(
-                "the native Doom engine needs the WAD in memory or on disk")
+        # A C-heap zone (mpos_core.buffer) stays out of the collector, so a
+        # collection does not scan three megabytes of lump data. The module
+        # takes it as a fourth argument; a desktop has no mpos_core and keeps
+        # the GC-heap path inside the module.
+        self._zone = self._new_zone()
+        try:
+            if wad.buffer is not None:
+                # The WAD was inflated for this session; the module keeps the
+                # bytes in memory instead of opening a file.
+                self._doom.create_from_memory(
+                    wad.buffer, ZONE_MB, self._config_dir, *self._zone_arg())
+            elif wad.path is not None:
+                self._doom.create(
+                    wad.path, ZONE_MB, self._config_dir, *self._zone_arg())
+            else:
+                raise RuntimeError(
+                    "the native Doom engine needs the WAD in memory or on disk")
+        except Exception:
+            # The engine may have taken the zone before the failure: tear the
+            # module down before its buffer goes back to the C heap.
+            self._teardown()
+            raise
         self._present = self._present_band
         self._doom.surface(surface.buffer, surface.width, surface.height,
                            surface.rows_per_band, self._present)
         if __debug__:
-            print("doom: native module, wad %s" % (wad.path,))
+            print("doom: native module, wad %s, zone %s" % (
+                wad.path, "C heap" if self._zone is not None else "GC heap"))
+
+    def _new_zone(self):
+        """RAM for the engine's zone, outside the collector, or None."""
+        if self._zone is not None:
+            # A previous session was started again without a stop; the module
+            # is still using this buffer, so keep it rather than leaking it.
+            return self._zone
+        if not self._zone_supported:
+            return None
+        try:
+            import mpos_core
+        except ImportError:
+            return None
+        alloc = getattr(mpos_core, "buffer", None)
+        if alloc is None:
+            return None
+        _require_ram(0)
+        return alloc(ZONE_BYTES)
+
+    def _zone_arg(self):
+        if self._zone is None:
+            return ()
+        return (self._zone,)
+
+    def _teardown(self):
+        """Stop the module (if it can be stopped) and release the zone."""
+        released = True
+        destroy = getattr(self._doom, "destroy", None)
+        if destroy is not None:
+            try:
+                destroy()
+            except Exception as error:
+                # The engine may still hold the zone: leaking it is safe, a
+                # freed buffer the engine still points at is not.
+                released = False
+                print("doom: engine teardown failed: %s" % (error,))
+        else:
+            try:
+                self._doom.surface(None, 0, 0, 0, None)
+            except Exception:
+                pass
+            try:
+                # Drop the engine's pointer before the app frees the buffer.
+                self._doom.clear_wad()
+            except Exception:
+                pass
+        self._present = None
+        self._surface = None
+        self._config_dir = None
+        zone = self._zone
+        self._zone = None
+        if zone is not None and released:
+            free_asset_buffer(zone)
 
     def resume(self):
         pass
@@ -543,18 +765,7 @@ class _NatmodEngine:
         self._doom.key(code, pressed)
 
     def stop(self):
-        try:
-            self._doom.surface(None, 0, 0, 0, None)
-        except Exception:
-            pass
-        try:
-            # Drop the engine's pointer before the app frees the buffer.
-            self._doom.clear_wad()
-        except Exception:
-            pass
-        self._present = None
-        self._surface = None
-        self._config_dir = None
+        self._teardown()
 
     def _present_band(self, y, rows):
         # y is the row offset of the band the module just drew into the buffer.
@@ -562,11 +773,37 @@ class _NatmodEngine:
         self._surface.flush()
 
 
-def _make_engine():
-    """The engine this host can run, or a RuntimeError saying why not."""
+def _make_engine(preferred=None):
+    """The engine this host can run, or a RuntimeError saying why not.
+
+    ``preferred`` chooses the execution path explicitly (the demo chooser and
+    the ``engine`` launch extra); ``None`` keeps the platform default.
+    """
     if mpos_platform is None:
         raise RuntimeError(
             "Doom needs a newer MicroPythonOS (mpos.platform is missing)")
+    if preferred is not None and preferred not in ENGINE_KINDS:
+        raise RuntimeError(
+            "unknown Doom engine '%s'; use %s"
+            % (preferred, " or ".join(ENGINE_KINDS)))
+    if preferred is None:
+        # A one-engine package has no chooser, so its only engine is the
+        # default even on a host whose usual preference is the other kind.
+        installed = available_engines()
+        if len(installed) == 1:
+            preferred = installed[0]
+    if preferred == "core":
+        try:
+            return _CoreEngine(preferred)
+        except Exception as error:
+            raise RuntimeError(
+                "cannot start Doom's flash engine (%s)" % (error,))
+    if preferred == "natmod":
+        try:
+            return _NatmodEngine(preferred)
+        except Exception as error:
+            raise RuntimeError(
+                "cannot load Doom's native engine (%s)" % (error,))
     if sys.platform == "esp32":
         try:
             return _CoreEngine()
@@ -608,6 +845,104 @@ class Doom(NativeActivity):
     _letter_key = None
     # When the menu band went down, for the licenses long press.
     _menu_since = 0
+    # The demo chooser, empty once nothing is left to offer.
+    _chooser = ()
+    _chooser_visible = False
+    # The execution path a launch asked for (an intent extra or the chooser),
+    # and whether this activity instance has already picked one.
+    _engine_preference = None
+    _engine_chosen = False
+    # The engine's name is shown for a few seconds, then the controls hint.
+    _engine_hint_pending = False
+    _engine_hint_until = 0
+
+    def onCreate(self):
+        # The intent is set before onCreate, so the demo's explicit choice is
+        # known before the first onResume (which setContentView triggers).
+        intent = getattr(self, "intent", None)
+        extras = getattr(intent, "extras", None) if intent is not None else None
+        try:
+            self._engine_preference = extras.get("engine") if extras else None
+        except Exception:
+            self._engine_preference = None
+        super().onCreate()
+
+    def onResume(self, screen):
+        # A package with both engines is a demo image: ask which one to run,
+        # and only start a NativeActivity session once it is chosen.
+        if self._chooser_visible:
+            return
+        if (not self._started and not self._engine_chosen
+                and self._engine_preference is None
+                and self._both_engines_available()):
+            self._show_engine_chooser()
+            return
+        super().onResume(screen)
+
+    @staticmethod
+    def _both_engines_available():
+        kinds = available_engines()
+        return "core" in kinds and "natmod" in kinds
+
+    def _show_engine_chooser(self):
+        self._chooser_visible = True
+        column = lv.obj(self.screen)
+        column.set_size(lv.pct(100), lv.pct(100))
+        column.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
+        column.set_style_border_width(0, lv.PART.MAIN)
+        column.set_style_pad_all(DisplayMetrics.pct_of_width(4), lv.PART.MAIN)
+        column.set_style_pad_row(DisplayMetrics.pct_of_height(3), lv.PART.MAIN)
+        column.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+        column.set_style_flex_main_place(lv.FLEX_ALIGN.CENTER, lv.PART.MAIN)
+        column.set_style_flex_cross_place(lv.FLEX_ALIGN.CENTER, lv.PART.MAIN)
+
+        title = lv.label(column)
+        title.set_text("Choose the Doom engine")
+        title.set_style_text_color(lv.color_hex(0xFFFFFF), lv.PART.MAIN)
+
+        buttons = []
+        for kind in ENGINE_KINDS:
+            button = lv.button(column)
+            button.set_size(DisplayMetrics.pct_of_width(70),
+                            DisplayMetrics.pct_of_height(12))
+            button.add_event_cb(
+                lambda event, chosen=kind: self._choose_engine(chosen),
+                lv.EVENT.CLICKED, None)
+            label = lv.label(button)
+            label.set_text(ENGINE_LABELS[kind])
+            label.center()
+            buttons.append(button)
+        self._chooser = (column, buttons)
+        group = lv.group_get_default()
+        if group is not None:
+            group.add_obj(buttons[0])
+            group.add_obj(buttons[1])
+            lv.group_focus_obj(buttons[0])
+
+    def _clear_chooser(self):
+        column, buttons = self._chooser
+        self._chooser = ()
+        group = lv.group_get_default()
+        if group is not None:
+            for button in buttons:
+                try:
+                    group.remove_obj(button)
+                except Exception:
+                    pass
+        try:
+            column.delete()
+        except Exception:
+            pass
+
+    def _choose_engine(self, kind):
+        if kind not in ENGINE_KINDS:
+            raise RuntimeError("unknown Doom engine '%s'" % (kind,))
+        if self._chooser:
+            self._clear_chooser()
+        self._chooser_visible = False
+        self._engine_preference = kind
+        self._engine_chosen = True
+        super().onResume(self.screen)
 
     def onBackPressed(self, screen):
         """Keep the OS's back from ending a game in progress.
@@ -615,14 +950,18 @@ class Doom(NativeActivity):
         A fri3d 2024 badge sends its X button as ESC and its board driver also
         calls ``back_screen()`` for it, so without this the X button would
         close the game the first time it is pressed; the engine's own menu
-        (X or Y, then Quit) is the way out.
+        (X or Y, then Quit) is the way out. The engine chooser has no game to
+        keep, so back leaves it like any other screen.
         """
-        return True
+        return not self._chooser_visible
 
     # -- engine -----------------------------------------------------------
 
     def make_engine(self):
-        return _make_engine()
+        engine = _make_engine(self._engine_preference)
+        if __debug__:
+            print("doom: engine %s" % (engine.name,))
+        return engine
 
     def _extent_progress(self, phase, percent):
         """Repaint the launch message while an extent is defragmented."""
@@ -659,6 +998,7 @@ class Doom(NativeActivity):
                 pass
             free_asset_buffer(wad.buffer)
             raise
+        self._engine_hint_pending = True
         if self.hint is not None:
             self._clear_hint()
             self.show_hint(self.hint_text)
@@ -694,6 +1034,17 @@ class Doom(NativeActivity):
     def on_resumed(self):
         # Returning from a dialog or the launcher is a good moment for the map.
         self._show_touch_hints()
+        if self._engine_hint_pending:
+            self._engine_hint_pending = False
+            self.show_hint("Engine: %s" % (self._engine_label(),),
+                           ms=ENGINE_HINT_MS)
+            self._engine_hint_until = time.ticks_add(
+                time.ticks_ms(), ENGINE_HINT_MS)
+
+    def _engine_label(self):
+        if self.engine is None:
+            return "unknown"
+        return ENGINE_LABELS.get(self.engine.name, self.engine.name)
 
     def on_paused(self):
         # No frame loop runs while paused, so no finger is down when the game
@@ -704,6 +1055,9 @@ class Doom(NativeActivity):
         # The engine drops its own WAD reference first, then the buffer goes
         # back to the heap the core's zone has to come from.
         super().onStop(screen)
+        # The chooser's widgets belong to this screen, which is about to go.
+        self._chooser = ()
+        self._chooser_visible = False
         if self._wad is not None:
             free_asset_buffer(self._wad.buffer)
             self._wad = None
@@ -712,6 +1066,10 @@ class Doom(NativeActivity):
         # A letter and the NEXT/PREV it rides on arrive in one input read, so
         # the flag only has to survive until the frame that read belongs to.
         self._letter_key = None
+        if (self._engine_hint_until
+                and time.ticks_diff(now, self._engine_hint_until) >= 0):
+            self._engine_hint_until = 0
+            self.show_hint(self.hint_text)
         if (self.overlay is not None and self._overlay_until
                 and time.ticks_diff(now, self._overlay_until) >= 0):
             self.overlay.set_visible(False)

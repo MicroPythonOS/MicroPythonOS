@@ -25,6 +25,11 @@
 
 #include "doomtype.h"
 
+// Longest configuration/save path the engine builds for itself. The host's
+// application directories are absolute and much shorter than this; a path
+// that does not fit is truncated and then fails like any other bad path.
+#define SAVEGAME_PATH_MAX 512
+
 boolean M_WriteFile(char *name, void *source, int length);
 int M_ReadFile(char *name, byte **buffer);
 void M_MakeDirectory(char *dir);

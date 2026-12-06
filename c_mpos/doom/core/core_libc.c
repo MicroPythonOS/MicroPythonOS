@@ -426,26 +426,55 @@ int sscanf(const char *s, const char *fmt, ...) {
 
 // -- stdio -------------------------------------------------------------------
 
-// Read-only stdio over the host's file reader. The engine opens the IWAD, reads
-// its directory and lumps, and never writes (savegames are out of scope).
+// Stdio over the host's file services. Reads serve the WAD; writes serve the
+// engine's savegames, which saveg_write8() emits one byte at a time - so the
+// bytes are collected in a buffer here and handed over in the host's own size
+// class (one Python call per 2 KiB instead of one per byte).
 #define CORE_FILE_SLOTS 4
 #define CORE_FILE_PATH 128
+#define CORE_WRITE_BUFFER 2048
 
 typedef struct {
     int used;
-    long offset;
-    long size;
+    int writable;
+    int failed;
+    long offset;   // logical position (read), or the end of the buffered data
+    long size;     // bytes readable, for a read stream
+    long flushed;  // bytes of this write stream already at the host
+    int buffered;  // bytes waiting in `buffer`
     char path[CORE_FILE_PATH];
+    uint8_t buffer[CORE_WRITE_BUFFER];
 } core_file_t;
 
 static core_file_t s_files[CORE_FILE_SLOTS];
+
+static int core_flush(core_file_t *file) {
+    if (!file->writable || file->buffered == 0) {
+        return 0;
+    }
+    const int got = s_abi->write_file(s_abi->host, file->path,
+                                      (uint32_t)file->flushed,
+                                      file->buffer, (uint32_t)file->buffered);
+    if (got != file->buffered) {
+        file->failed = 1;
+        file->buffered = 0;
+        return -1;
+    }
+    file->flushed += got;
+    file->buffered = 0;
+    return 0;
+}
 
 void *fopen(const char *path, const char *mode) {
     if (s_abi == NULL || path == NULL) {
         return NULL;
     }
-    if (mode != NULL && mode[0] != 'r') {
-        return NULL;  // the flash-resident core has no writable files
+    // The engine opens files "r", "rb", "w" and "wb" only. An append stream
+    // would need the existing length and a seek; refuse it rather than write
+    // over the start of the file.
+    const int writable = mode != NULL && mode[0] == 'w';
+    if (!writable && mode != NULL && mode[0] != 'r') {
+        return NULL;
     }
     if (strlen(path) >= CORE_FILE_PATH) {
         return NULL;
@@ -455,13 +484,37 @@ void *fopen(const char *path, const char *mode) {
         if (file->used) {
             continue;
         }
-        const int size = s_abi->file_size(s_abi->host, path);
-        if (size < 0) {
-            return NULL;
+        long size = 0;
+        if (writable) {
+            if (s_abi->write_file == NULL) {
+                return NULL;  // a host without ABI 12 file writes
+            }
+            // "w" starts a new file: drop what was there, so a failed save
+            // cannot leave a stale tail behind. Creating it now also reports
+            // an unwritable directory here, where the engine knows to fall
+            // back to its recovery file, instead of at the first flush.
+            if (mode[0] == 'w') {
+                if (s_abi->remove_file != NULL) {
+                    s_abi->remove_file(s_abi->host, path);
+                }
+                if (s_abi->write_file(s_abi->host, path, 0, "", 0) < 0) {
+                    return NULL;
+                }
+            }
+        } else {
+            const int existing = s_abi->file_size(s_abi->host, path);
+            if (existing < 0) {
+                return NULL;
+            }
+            size = existing;
         }
         file->used = 1;
+        file->writable = writable;
+        file->failed = 0;
         file->offset = 0;
         file->size = size;
+        file->flushed = 0;
+        file->buffered = 0;
         strcpy(file->path, path);
         return file;
     }
@@ -473,13 +526,27 @@ int fclose(void *stream) {
     if (file == NULL) {
         return -1;
     }
+    const int result = file->writable ? core_flush(file) : 0;
+    const int failed = file->failed;
     file->used = 0;
-    return 0;
+    file->writable = 0;
+    file->buffered = 0;
+    return (result != 0 || failed) ? -1 : 0;
+}
+
+// The printf implementation owns fflush() (the console has nothing to flush);
+// it forwards to this for a stream that buffers writes. See mpos_printf.c.
+int mpos_core_fflush(void *stream) {
+    core_file_t *file = (core_file_t *)stream;
+    if (file == NULL || !file->used) {
+        return -1;
+    }
+    return core_flush(file);
 }
 
 size_t fread(void *ptr, size_t size, size_t nmemb, void *stream) {
     core_file_t *file = (core_file_t *)stream;
-    if (file == NULL || !file->used || size == 0 || nmemb == 0) {
+    if (file == NULL || !file->used || file->writable || size == 0 || nmemb == 0) {
         return 0;
     }
     size_t bytes = size * nmemb;
@@ -500,16 +567,36 @@ size_t fread(void *ptr, size_t size, size_t nmemb, void *stream) {
 }
 
 size_t fwrite(const void *ptr, size_t size, size_t nmemb, void *stream) {
-    (void)ptr;
-    (void)size;
-    (void)nmemb;
-    (void)stream;
-    return 0;
+    core_file_t *file = (core_file_t *)stream;
+    if (file == NULL || !file->used || !file->writable || size == 0 || nmemb == 0) {
+        return 0;
+    }
+    const uint8_t *src = (const uint8_t *)ptr;
+    size_t total = size * nmemb;
+    size_t done = 0;
+    while (done < total) {
+        const int room = CORE_WRITE_BUFFER - file->buffered;
+        size_t take = total - done;
+        if (take > (size_t)room) {
+            take = (size_t)room;
+        }
+        memcpy(file->buffer + file->buffered, src + done, take);
+        file->buffered += (int)take;
+        done += take;
+        if (file->buffered == CORE_WRITE_BUFFER && core_flush(file) != 0) {
+            return size == 0 ? 0 : done / size;
+        }
+    }
+    file->offset = file->flushed + file->buffered;
+    return (size_t)done / size;
 }
 
 int fseek(void *stream, long offset, int whence) {
     core_file_t *file = (core_file_t *)stream;
     if (file == NULL || !file->used) {
+        return -1;
+    }
+    if (file->writable && core_flush(file) != 0) {
         return -1;
     }
     long target = offset;
@@ -522,6 +609,9 @@ int fseek(void *stream, long offset, int whence) {
         return -1;
     }
     file->offset = target;
+    if (file->writable) {
+        file->flushed = target;
+    }
     return 0;
 }
 
@@ -530,24 +620,33 @@ long ftell(void *stream) {
     if (file == NULL || !file->used) {
         return -1;
     }
+    if (file->writable) {
+        return file->flushed + file->buffered;
+    }
     return file->offset;
 }
 
 int remove(const char *path) {
-    (void)path;
-    return -1;
+    if (s_abi == NULL || s_abi->remove_file == NULL || path == NULL) {
+        return -1;
+    }
+    return s_abi->remove_file(s_abi->host, path);
 }
 
 int rename(const char *from, const char *to) {
-    (void)from;
-    (void)to;
-    return -1;
+    if (s_abi == NULL || s_abi->rename_file == NULL
+            || from == NULL || to == NULL) {
+        return -1;
+    }
+    return s_abi->rename_file(s_abi->host, from, to);
 }
 
 int mkdir(const char *path, int mode) {
-    (void)path;
     (void)mode;
-    return -1;
+    if (s_abi == NULL || s_abi->make_dir == NULL || path == NULL) {
+        return -1;
+    }
+    return s_abi->make_dir(s_abi->host, path);
 }
 
 int system(const char *command) {

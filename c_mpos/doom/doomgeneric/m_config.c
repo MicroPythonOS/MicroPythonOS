@@ -44,6 +44,12 @@
 
 char *configdir;
 
+// The engine keeps these paths for the whole session in C globals the host's
+// collector does not scan, so they live in the engine, not in host memory.
+char config_dir_path[SAVEGAME_PATH_MAX];
+char config_file_path[SAVEGAME_PATH_MAX];
+char extra_config_file_path[SAVEGAME_PATH_MAX];
+
 // Default filenames for configuration files.
 
 static char *default_main_config;
@@ -1901,8 +1907,10 @@ void M_LoadDefaults (void)
     }
     else
     {
-        doom_defaults.filename
-            = M_StringJoin(configdir, default_main_config, NULL);
+        M_snprintf(config_file_path, sizeof(config_file_path), "%s%s%s",
+                   configdir, configdir[0] != '\0' ? DIR_SEPARATOR_S : "",
+                   default_main_config);
+        doom_defaults.filename = config_file_path;
     }
 
     printf("saving config in %s\n", doom_defaults.filename);
@@ -1924,8 +1932,11 @@ void M_LoadDefaults (void)
     }
     else
     {
-        extra_defaults.filename
-            = M_StringJoin(configdir, default_extra_config, NULL);
+        M_snprintf(extra_config_file_path, sizeof(extra_config_file_path),
+                   "%s%s%s", configdir,
+                   configdir[0] != '\0' ? DIR_SEPARATOR_S : "",
+                   default_extra_config);
+        extra_defaults.filename = extra_config_file_path;
     }
 
     LoadDefaultCollection(&doom_defaults);
@@ -2062,7 +2073,22 @@ void M_SetConfigDir(char *dir)
 
     if (dir != NULL)
     {
-        configdir = dir;
+        // Every path the engine builds itself appends its own separator, so
+        // store the directory without a trailing one: "prefs/dir" +
+        // "/default.cfg", not "prefs/dir//default.cfg".
+        size_t length = strlen(dir);
+        while (length > 0
+               && (dir[length - 1] == '/' || dir[length - 1] == '\\'))
+        {
+            length--;
+        }
+        if (length >= sizeof(config_dir_path))
+        {
+            length = sizeof(config_dir_path) - 1;
+        }
+        memcpy(config_dir_path, dir, length);
+        config_dir_path[length] = '\0';
+        configdir = config_dir_path;
     }
     else
     {
@@ -2084,10 +2110,14 @@ void M_SetConfigDir(char *dir)
 // Creates the directory as necessary.
 //
 
+// The engine keeps this path in a C global for the whole session, and the
+// host's collector does not scan C globals, so it cannot be a host allocation.
+char savegame_dir_path[SAVEGAME_PATH_MAX];
+
 char *M_GetSaveGameDir(char *iwadname)
 {
-    char *savegamedir;
 #if ORIGCODE
+    char *savegamedir;
     char *topdir;
 #endif
 
@@ -2096,7 +2126,7 @@ char *M_GetSaveGameDir(char *iwadname)
 
     if (!strcmp(configdir, ""))
     {
-    	savegamedir = strdup("");
+        savegame_dir_path[0] = '\0';
     }
     else
     {
@@ -2115,14 +2145,19 @@ char *M_GetSaveGameDir(char *iwadname)
 
         free(topdir);
 #else
-        savegamedir = M_StringJoin(configdir, DIR_SEPARATOR_S, ".savegame/", NULL);
+        M_snprintf(savegame_dir_path, sizeof(savegame_dir_path),
+                   "%s%s.savegame/", configdir, DIR_SEPARATOR_S);
 
-        M_MakeDirectory(savegamedir);
+        M_MakeDirectory(savegame_dir_path);
 
-        printf ("Using %s for savegames\n", savegamedir);
+        printf ("Using %s for savegames\n", savegame_dir_path);
 #endif
     }
 
-    return savegamedir;
+#if ORIGCODE
+    M_snprintf(savegame_dir_path, sizeof(savegame_dir_path), "%s", savegamedir);
+    free(savegamedir);
+#endif
+    return savegame_dir_path;
 }
 
