@@ -14,8 +14,9 @@ mpremote="python3 $scratch/lvgl_micropython/lib/micropython/tools/mpremote/mprem
 
 for f in micropython_test.bin micropython_bare.bin micropython_production.bin \
          bench_small.mpy bench_duke.mpy bench_double.mpy bench_triple.mpy \
-         module_xtensawin.mpy doom1.wad psram_loader_test.py \
-         device_doom_test.py device_fragment_test.py device_fallback_test.py; do
+         module_xtensawin.mpy doom1.wad module_x64.mpy doom1.wad.zip \
+         psram_loader_test.py device_doom_test.py device_fragment_test.py \
+         device_fallback_test.py; do
     [ -f "$scratch/$f" ] || { echo "missing $scratch/$f" >&2; exit 1; }
 done
 
@@ -39,12 +40,27 @@ cleanup_payloads() {
         _mpos_decode.py _mpos_push.b64 _mpos_push.gz duke3d.log mpos_mem.log
 }
 
+# The WAD's verified push needs temporary space for base64 and gzip copies.
+# The desktop module and the bundled WAD zip are not used by these tests, so
+# move them aside and put them back afterwards.
+remove_app_payloads() {
+    remove_remote /apps/com.micropythonos.doom/module_x64.mpy \
+        /apps/com.micropythonos.doom/doom1.wad.zip
+}
+
+restore_app_payloads() {
+    # Restore the larger file first, while the most space is free.
+    echo "restoring app payloads"
+    push "$scratch/doom1.wad.zip" /apps/com.micropythonos.doom/doom1.wad.zip
+    push "$scratch/module_x64.mpy" /apps/com.micropythonos.doom/module_x64.mpy
+}
+
 restore_production() {
-    flash "$scratch/micropython_production.bin" || true
+    flash "$scratch/micropython_production.bin" || return 1
     sleep 15
     cleanup_payloads
+    restore_app_payloads
 }
-trap restore_production EXIT
 
 remote_size() {
     timeout 30 $mpremote connect "$port" exec "import os; print(os.stat('$1')[6])" \
@@ -55,7 +71,7 @@ push() {
     local local_path="$1" remote_path="$2" expected actual attempt
     expected=$(stat -c%s "$local_path")
     for attempt in 1 2; do
-        if timeout 600 python3 "$scratch/scripts/mpos_controller.py" push \
+        if timeout 1200 python3 "$scratch/scripts/mpos_controller.py" push \
                 "$local_path" "$remote_path" --serial-port "$port" --no-reset; then
             return 0
         fi
@@ -70,6 +86,7 @@ push() {
     echo "push failed: $remote_path" >&2
     return 1
 }
+trap restore_production EXIT
 
 reset_device() {
     timeout 20 $mpremote connect "$port" exec "import machine; machine.reset()" \
@@ -78,7 +95,8 @@ reset_device() {
 }
 
 run_loader_test() {
-    timeout 900 /usr/bin/python3 "$scratch/psram_loader_test.py" --transport serial \
+    MPOS_NATIVE_LOADER_TMP="$scratch" timeout 900 \
+        /usr/bin/python3 "$scratch/psram_loader_test.py" --transport serial \
         --port "$port" "$@"
 }
 
@@ -86,6 +104,7 @@ run_loader_test() {
 flash "$scratch/micropython_test.bin"
 sleep 15
 cleanup_payloads
+remove_app_payloads
 
 push "$scratch/bench_small.mpy" /bench_small.mpy
 push "$scratch/bench_duke.mpy" /bench_duke.mpy
@@ -131,6 +150,7 @@ run_loader_test --boot bare --reset soft --reset-first --cycles 1 --only bench_t
 
 # --- restore and clean -----------------------------------------------------
 if [ "$keep_test" = "1" ]; then
+    restore_app_payloads
     trap - EXIT
     echo "LEFT FOR TESTING: bare image, bench_triple.mpy and test payloads"
     echo "MATTOUCH CHECKS PASSED (test state preserved)"

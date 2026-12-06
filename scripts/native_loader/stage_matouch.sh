@@ -18,6 +18,8 @@ scp "$WORK/micropython_test.bin" \
     "$WORK/bench/bench_triple.mpy" \
     "$ROOT/c_mpos/doom/module_xtensawin.mpy" \
     "$WORK/doom1.wad" \
+    "$ROOT/internal_filesystem/apps/com.micropythonos.doom/module_x64.mpy" \
+    "$ROOT/internal_filesystem/apps/com.micropythonos.doom/doom1.wad.zip" \
     "$ROOT/tests/native_loader/psram_loader_test.py" \
     "$ROOT/tests/native_loader/device/device_doom_test.py" \
     "$ROOT/tests/native_loader/device/device_fragment_test.py" \
