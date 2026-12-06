@@ -116,6 +116,9 @@ LICENSE_HOLD_MS = 600
 # same cache faster than the frame loop (about 55 ms in game) means a swipe
 # that is in the cache for only one driver read is still seen.
 MENU_POLL_MS = 20
+# The demo's tuned scroll step. The badge firmware's frozen framework may
+# still have the older default, so the app does not rely on it.
+MENU_SWIPE_STEP = 32
 
 WAD_ZIP_NAME = "doom1.wad.zip"
 APP_NAME = "com.micropythonos.doom"
@@ -1069,7 +1072,7 @@ class Doom(NativeActivity):
             "up": KEY_UP, "down": KEY_DOWN,
             "menu": KEY_ESCAPE, "use": KEY_USE, "fire": KEY_FIRE,
         }, self.holds)
-        self._menu_swipe = MenuSwipe()
+        self._menu_swipe = MenuSwipe(step=MENU_SWIPE_STEP)
         self._menu_finger = None
         self._menu_action = None
         # The driver cache only changes when LVGL reads the controller (every

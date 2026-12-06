@@ -1538,6 +1538,11 @@ class TestDoomActivity(unittest.TestCase):
         self.engine.menu = True
         self.engine.keys = []
 
+    def test_the_menu_uses_the_tuned_scroll_step(self):
+        self.assertEqual(doom.MENU_SWIPE_STEP, 32)
+        self.assertEqual(self.activity._menu_swipe.step,
+                         doom.MENU_SWIPE_STEP)
+
     def test_a_menu_tap_activates_the_row_under_the_finger(self):
         self._menu_open()
         self._touch_game(lv.EVENT.PRESSED, 110, 70)
