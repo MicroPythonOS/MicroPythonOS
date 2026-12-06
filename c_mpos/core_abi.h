@@ -59,7 +59,7 @@
 
 #include <stdint.h>
 
-#define MPOS_CORE_ABI_VERSION 11
+#define MPOS_CORE_ABI_VERSION 12
 /* Oldest entry table this loader still runs. Everything added since is
  * appended to both structs, so a core built against an older header keeps
  * working: it never reads the fields it does not know about. A blob is refused
@@ -199,6 +199,30 @@ typedef struct mpos_core_abi {
      *     display.
      */
     void (*progress)(void *host, int permille, const char *text);
+
+    /*
+     * ABI 12, for an engine that writes files of its own (Doom's savegames
+     * and configuration). Direct callbacks, not file_request(): a core that
+     * runs on the MicroPython task is already inside the frame loop, so
+     * waiting for that same loop to answer would deadlock. A worker core must
+     * keep using file_request(); these are NULL for it.
+     *
+     * write_file(host, path, offset, src, len): write at an absolute offset,
+     *     creating the file if it does not exist. Returns bytes written or -1.
+     *     The host truncates a file that is opened for writing, so a caller
+     *     that starts at offset 0 replaces its contents.
+     * remove_file(host, path): returns 0 or -1.
+     * rename_file(host, from, to): returns 0 or -1.
+     * make_dir(host, path): returns 0 or -1; an existing directory is success.
+     *
+     * The host decides which paths are writable; the app's callback rejects
+     * anything outside its private directory.
+     */
+    int (*write_file)(void *host, const char *path, uint32_t offset,
+                      const void *src, uint32_t len);
+    int (*remove_file)(void *host, const char *path);
+    int (*rename_file)(void *host, const char *from, const char *to);
+    int (*make_dir)(void *host, const char *path);
 } mpos_core_abi_t;
 
 #define MPOS_CORE_FILE_READ 0

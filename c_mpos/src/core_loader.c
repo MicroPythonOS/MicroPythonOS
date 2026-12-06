@@ -16,8 +16,9 @@
 // Python API:
 //
 //     mpos_core.start(label, offset, size, present_band, palette, poll_key,
-//                     read_file, alloc, log, wad_path, width, height, frame,
-//                     band_rows[, expected_crc[, config_dir]])
+//                     read_file, file_size, log, wad_path, width, height,
+//                     frame, band_rows[, expected_crc[, config_dir[,
+//                     write_file, remove_file, rename_file, make_dir]]])
 //     mpos_core.start_task(label, offset, size, width, height,
 //                          band_rows=..., stack_bytes=..., asset=...,
 //                          asset_name=..., wad_path=..., config_dir=...,
@@ -134,6 +135,10 @@ static mp_obj_t s_poll_fun;
 static mp_obj_t s_read_fun;
 static mp_obj_t s_size_fun;
 static mp_obj_t s_log_fun;
+static mp_obj_t s_write_fun;
+static mp_obj_t s_remove_fun;
+static mp_obj_t s_rename_fun;
+static mp_obj_t s_mkdir_fun;
 
 // Memory handed to the core is allocated here, not in Python: the core holds
 // raw pointers for as long as it runs, so the host owns them and releases them
@@ -363,6 +368,66 @@ static int abi_file_size(void *host, const char *path) {
         return -1;
     }
     mp_obj_t result = mp_call_function_1(s_size_fun, mp_obj_new_str(path, strlen(path)));
+    if (result == mp_const_none) {
+        return -1;
+    }
+    return (int)mp_obj_get_int(result);
+}
+
+// ABI 12: the engine's own files. The data goes over by reference, as the read
+// path does, so a 4 KiB flush is not copied into the Python heap first.
+static int abi_write_file(void *host, const char *path, uint32_t offset,
+                          const void *src, uint32_t len) {
+    (void)host;
+    if (s_write_fun == MP_OBJ_NULL) {
+        return -1;
+    }
+    mp_obj_t args[3];
+    args[0] = mp_obj_new_str(path, strlen(path));
+    args[1] = mp_obj_new_int_from_uint(offset);
+    args[2] = mp_obj_new_bytearray_by_ref(len, (void *)src);
+    mp_obj_t result = mp_call_function_n_kw(s_write_fun, 3, 0, args);
+    if (result == mp_const_none) {
+        return -1;
+    }
+    return (int)mp_obj_get_int(result);
+}
+
+static int abi_remove_file(void *host, const char *path) {
+    (void)host;
+    if (s_remove_fun == MP_OBJ_NULL) {
+        return -1;
+    }
+    mp_obj_t result = mp_call_function_1(
+        s_remove_fun, mp_obj_new_str(path, strlen(path)));
+    if (result == mp_const_none) {
+        return -1;
+    }
+    return (int)mp_obj_get_int(result);
+}
+
+static int abi_rename_file(void *host, const char *from, const char *to) {
+    (void)host;
+    if (s_rename_fun == MP_OBJ_NULL) {
+        return -1;
+    }
+    mp_obj_t args[2];
+    args[0] = mp_obj_new_str(from, strlen(from));
+    args[1] = mp_obj_new_str(to, strlen(to));
+    mp_obj_t result = mp_call_function_n_kw(s_rename_fun, 2, 0, args);
+    if (result == mp_const_none) {
+        return -1;
+    }
+    return (int)mp_obj_get_int(result);
+}
+
+static int abi_make_dir(void *host, const char *path) {
+    (void)host;
+    if (s_mkdir_fun == MP_OBJ_NULL) {
+        return -1;
+    }
+    mp_obj_t result = mp_call_function_1(
+        s_mkdir_fun, mp_obj_new_str(path, strlen(path)));
     if (result == mp_const_none) {
         return -1;
     }
@@ -1008,9 +1073,10 @@ static void abi_init_common(void) {
 static mp_obj_t mpos_core_start(size_t n_args, const mp_obj_t *args) {
     // start(label, offset, size, present_band, palette, poll_key, read_file,
     //       file_size, log, wad_path, width, height, frame, band_rows,
-    //       expected_crc=0, config_dir=None)
-    if (n_args < 14 || n_args > 16) {
-        mp_raise_TypeError(MP_ERROR_TEXT("start() takes 14 to 16 arguments"));
+    //       expected_crc=0, config_dir=None, write_file=None,
+    //       remove_file=None, rename_file=None, make_dir=None)
+    if (n_args < 14 || n_args > 20) {
+        mp_raise_TypeError(MP_ERROR_TEXT("start() takes 14 to 20 arguments"));
     }
     if (s_active) {
         mp_raise_ValueError(MP_ERROR_TEXT("a core is already running"));
@@ -1055,14 +1121,29 @@ static mp_obj_t mpos_core_start(size_t n_args, const mp_obj_t *args) {
     s_read_fun = args[6];
     s_size_fun = args[7];
     s_log_fun = args[8];
-    // Root every callback (and the surface buffer) in one tuple: the statics
-    // above are not roots, so the collector would free them mid-run.
-    mp_obj_t roots[7];
+    s_write_fun = n_args > 16 && args[16] != mp_const_none
+                      ? args[16] : MP_OBJ_NULL;
+    s_remove_fun = n_args > 17 && args[17] != mp_const_none
+                       ? args[17] : MP_OBJ_NULL;
+    s_rename_fun = n_args > 18 && args[18] != mp_const_none
+                       ? args[18] : MP_OBJ_NULL;
+    s_mkdir_fun = n_args > 19 && args[19] != mp_const_none
+                      ? args[19] : MP_OBJ_NULL;
+    // Root every callback (and the surface buffer, the config path) in one
+    // tuple: the statics above are not roots, so the collector would free them
+    // mid-run.
+    mp_obj_t roots[12];
     for (int i = 0; i < 6; i++) {
         roots[i] = args[3 + i];
     }
     roots[6] = args[12];
-    MP_STATE_VM(mpos_core_refs) = mp_obj_new_tuple(7, roots);
+    roots[7] = s_write_fun == MP_OBJ_NULL ? mp_const_none : s_write_fun;
+    roots[8] = s_remove_fun == MP_OBJ_NULL ? mp_const_none : s_remove_fun;
+    roots[9] = s_rename_fun == MP_OBJ_NULL ? mp_const_none : s_rename_fun;
+    roots[10] = s_mkdir_fun == MP_OBJ_NULL ? mp_const_none : s_mkdir_fun;
+    roots[11] = n_args > 15 && args[15] != mp_const_none
+                    ? args[15] : mp_const_none;
+    MP_STATE_VM(mpos_core_refs) = mp_obj_new_tuple(12, roots);
     s_now_ms = abi_now_ms(NULL);
 
     abi_init_common();
@@ -1072,6 +1153,10 @@ static mp_obj_t mpos_core_start(size_t n_args, const mp_obj_t *args) {
     s_abi.read_file = abi_read_file;
     s_abi.file_size = abi_file_size;
     s_abi.log = abi_log;
+    s_abi.write_file = abi_write_file;
+    s_abi.remove_file = abi_remove_file;
+    s_abi.rename_file = abi_rename_file;
+    s_abi.make_dir = abi_make_dir;
     s_abi.frame = s_frame;
     // No frame_ready/yield: this mode presents every band as it is finished and
     // has no task of its own to yield from.
@@ -1088,7 +1173,7 @@ static mp_obj_t mpos_core_start(size_t n_args, const mp_obj_t *args) {
     }
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpos_core_start_obj, 14, 16, mpos_core_start);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpos_core_start_obj, 14, 20, mpos_core_start);
 
 static mp_obj_t mpos_core_tick(mp_obj_t now_obj) {
     if (!s_active || s_entry == NULL) {
@@ -1452,6 +1537,12 @@ static mp_obj_t mpos_core_start_task(size_t n_args, const mp_obj_t *pos_args,
     s_abi.frame_ready = worker_frame_ready;
     s_abi.yield = abi_yield;
     s_abi.progress = host_progress;
+    // A worker core never enters the runtime: its files go through the
+    // blocking file_request() service above, not these direct callbacks.
+    s_abi.write_file = NULL;
+    s_abi.remove_file = NULL;
+    s_abi.rename_file = NULL;
+    s_abi.make_dir = NULL;
 
     // Internal RAM first: it is what a task stack has always been, and it is
     // several times faster than PSRAM. A board whose DRAM is fragmented into
@@ -1552,6 +1643,10 @@ static mp_obj_t mpos_core_stop(void) {
     s_read_fun = MP_OBJ_NULL;
     s_size_fun = MP_OBJ_NULL;
     s_log_fun = MP_OBJ_NULL;
+    s_write_fun = MP_OBJ_NULL;
+    s_remove_fun = MP_OBJ_NULL;
+    s_rename_fun = MP_OBJ_NULL;
+    s_mkdir_fun = MP_OBJ_NULL;
     MP_STATE_VM(mpos_core_refs) = MP_OBJ_NULL;
     return mp_const_none;
 }

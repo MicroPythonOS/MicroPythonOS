@@ -4,6 +4,9 @@ Future release (next version)
 Builtin Apps:
 - AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
 
+Frameworks:
+- `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
+
 0.23.1
 ======
 
