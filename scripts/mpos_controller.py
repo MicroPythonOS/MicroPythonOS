@@ -1600,7 +1600,7 @@ class SerialBackend:
         freeze = len(raw) > 65536
         if freeze:
             try:
-                self.exec("import mpos.ui; mpos.ui.task_handler.disable()")
+                self.exec("from mpos import TaskManager; TaskManager.disable()")
             except Exception:
                 freeze = False
         try:
@@ -1639,7 +1639,7 @@ class SerialBackend:
         finally:
             if freeze:
                 try:
-                    self.exec("import mpos.ui; mpos.ui.task_handler.enable()")
+                    self.exec("from mpos import TaskManager; TaskManager.enable()")
                 except Exception:
                     pass
 

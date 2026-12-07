@@ -5,6 +5,7 @@ Builtin Apps:
 - AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
 
 Frameworks:
+- AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 

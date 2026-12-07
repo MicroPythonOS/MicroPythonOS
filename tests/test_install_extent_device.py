@@ -167,8 +167,9 @@ class InstallExtentTest(unittest.TestCase):
             handle.write(data)
         return data
 
-    def _check_installed(self, payload):
-        path = "/" + _APP_DIR + "/core.xip"
+    def _check_installed(self, payload, root=None):
+        root = root or _APP_DIR
+        path = "/" + root + "/core.xip"
         found = extent.info(path)
         self.assertTrue(found is not None, "core.xip is not an extent")
         offset, length, crc = found
@@ -179,7 +180,7 @@ class InstallExtentTest(unittest.TestCase):
             self.assertEqual(handle.read(), payload)
         # The size is the extent's, and the tree still walks.
         self.assertEqual(os.stat(path)[6], len(payload))
-        self.assertTrue("MANIFEST.JSON" in os.listdir(_APP_DIR))
+        self.assertTrue("MANIFEST.JSON" in os.listdir(root))
 
     def test_install_mpk_defrags_for_the_xip(self):
         payload = _pattern(_PAYLOAD, 3)
@@ -202,6 +203,21 @@ class InstallExtentTest(unittest.TestCase):
         payload = _pattern(_PAYLOAD, 4)
         self._write_mpk(payload)
         AppManager.install_mpk(_MPK, _APP_DIR)
+        self._check_installed(payload)
+
+    def test_staged_install_survives_the_directory_rename(self):
+        # The App Store streams into data/appstore_install/<fullname> and
+        # renames the finished tree into apps/.  An extent must keep working
+        # across that rename.
+        payload = _pattern(_PAYLOAD, 6)
+        self._write_mpk(payload)
+        stage_root = "/stage_install_extent"
+        stage = stage_root + "/" + _APP
+        _rmtree(stage_root)
+        AppManager.install_mpk(_MPK, stage)
+        self._check_installed(payload, stage)
+        os.rename(stage, _APP_DIR)
+        _rmtree(stage_root)
         self._check_installed(payload)
 
 

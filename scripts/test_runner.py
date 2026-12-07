@@ -304,13 +304,13 @@ def _freeze_ui(backend, log_f=None):
     """Stop the background frame loop before an on-device test run.
 
     The tests drive LVGL themselves (wait_for_render), and on a slow panel
-    link the frame loop is what truncates a pasted payload. A firmware whose
-    mpos.ui has no task_handler (or a test that already disabled it) is fine.
+    link the frame loop is what truncates a pasted payload. A test that
+    already disabled the manager is fine.
     """
     try:
         backend.exec(
-            "import mpos.ui as _mpos_ui\n"
-            "_mpos_ui.task_handler.disable()\n",
+            "from mpos import TaskManager\n"
+            "TaskManager.disable()\n",
             timeout=20,
         )
     except Exception as error:
