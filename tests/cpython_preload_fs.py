@@ -186,8 +186,8 @@ class PackTest(unittest.TestCase):
 
     def test_vfs_row(self):
         row = preload_fs._partition_row(REPO_ROOT / "partitions" / "esp32s3_16mb_badge.csv", "vfs")
-        self.assertEqual(row["offset"], 0x900000)
-        self.assertEqual(row["size"], 0x700000)
+        self.assertEqual(row["offset"], 0x710000)
+        self.assertEqual(row["size"], 0x8F0000)
 
     def test_image_round_trip_and_padding(self):
         try:

@@ -131,13 +131,8 @@ GAME_HEIGHT = 200
 
 # Where the engine comes from. An installed app carries ``esp32s3.xip`` and the
 # loader turns it into a contiguous littlefs2e extent inside the filesystem
-# partition. A development badge can instead have the same blob flashed into
-# the reserved retro-core partition (the layout has one for a retro engine),
-# which costs no filesystem space - the app uses the file when it is there and
-# falls back to the partition when it is not.
+# partition; there is no separate core slot.
 CORE_PARTITION = "vfs"
-RETRO_CORE_PARTITION = "retro-core"
-RETRO_CORE_SIZE = 0xF0000
 
 # Duke's logic runs at 30 tics and a 320x200 frame is what limits the picture;
 # the engine is ticked once per display frame. On its own task it renders as
@@ -462,21 +457,20 @@ class _CoreEngine:
             raise RuntimeError(
                 "Duke Nukem 3D needs a newer MicroPythonOS (no littlefs2e extent support)")
         path, name = find_engine()
+        if path is None:
+            raise RuntimeError(
+                "Duke Nukem 3D's engine (%s) is not installed; reinstall Duke3D"
+                % ", ".join(mpos_platform.engine_names()))
+        if not name.endswith(".xip"):
+            raise RuntimeError("Duke3D has no XIP core for this SoC")
         # The collector does not trace the C-side callback pointers.
         self._callbacks = (
             self._present_band, self._palette, self._poll_key,
             self._read_file, self._file_size, self._log)
-        if path is not None:
-            if not name.endswith(".xip"):
-                raise RuntimeError("Duke3D has no XIP core for this SoC")
-            partition = CORE_PARTITION
-            offset, length, crc = extent.ensure(
-                path, align=extent.XIP_ALIGN_BLOCKS, defrag_first=True,
-                progress=getattr(self, "progress", None))
-        else:
-            # A development badge with the blob flashed into its partition.
-            partition = RETRO_CORE_PARTITION
-            offset, length, crc = 0, RETRO_CORE_SIZE, 0
+        partition = CORE_PARTITION
+        offset, length, crc = extent.ensure(
+            path, align=extent.XIP_ALIGN_BLOCKS, defrag_first=True,
+            progress=getattr(self, "progress", None))
         config_dir = _make_config_dir()
         self._config_dir = config_dir
         if self._worker:

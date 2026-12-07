@@ -291,11 +291,6 @@ C buffer and cannot call back into Python for a file during start-up.
 ```
 
 A release ships the blob in the app as `esp32s3.xip` and the loader converts it
-to a littlefs2e extent at install time. A development badge can instead have it
-flashed into the reserved `retro-core` partition (0x710000):
-
-```
-esptool.py --port /dev/ttyUSB1 write_flash 0x710000 c_mpos/duke3d/build_core/esp32s3.xip
-```
-
-The app uses the file when it is present and the partition when it is not.
+to a littlefs2e extent at install time. There is no separate core partition:
+0x710000 is the start of the filesystem now, so flashing an engine there would
+overwrite it.

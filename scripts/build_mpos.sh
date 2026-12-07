@@ -535,7 +535,7 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 
 	# Partition table used for the final flash image (the builder's generated
 	# table pads the preamble and puts ota_0 at 0x20000; partitions/ keeps the
-	# badge's compact layout and the 7 MB filesystem). The app and OTA images
+	# badge's compact layout and the ~9 MB filesystem). The app and OTA images
 	# are partition-offset independent, so building with the generated table
 	# and merging with ours is safe.
 	partition_csv=""

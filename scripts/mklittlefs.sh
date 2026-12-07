@@ -15,7 +15,7 @@ if [ ! -x "$tool" ]; then
     "$mydir"/build_mklittlefs.sh
 fi
 
-size=0x700000 # 7 MB filesystem
+size=0x8f0000 # ~9 MB filesystem (the 16 MB badge layout)
 
 extents=""
 for xip in "$root"/internal_filesystem/apps/*/*.xip; do

@@ -3,6 +3,11 @@ Future release (next version)
 
 Builtin Apps:
 - AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
+- uPyStore (`com.freakstudio.upystore`) is preloaded from BadgeHub as its own app, so a fresh image has both the built-in AppStore and the FreakStudio storefront.
+
+Build:
+- 16 MB ESP32-S3 badge images: the reserved `retro-core` and `duke3d-go` app slots are removed now that native engines live as littlefs2e extents in the app directory, so the filesystem grows from 7 MB to 9 MB (`0x710000` to the end of flash).
+- Preloaded sample data: the Fri3d badge theme (`fri3d_badge_of_honor.wav`), `farts.wav` and a kitten image join the existing samples and video.
 
 Frameworks:
 - AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.

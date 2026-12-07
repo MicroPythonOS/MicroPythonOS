@@ -5,9 +5,7 @@
 #
 # The blob is linked for fixed addresses (see doom_core.ld). In a release it is
 # shipped in the app package as esp32s3.xip and installed as a littlefs2e
-# extent; for a stand-in partition it can still be flashed instead:
-#
-#   esptool.py write_flash 0x710000 build_core/esp32s3.xip
+# extent inside the filesystem; there is no separate core partition to flash.
 #
 # The engine sources are the same generated tree the native module uses
 # (tools/dataless.py rewrites doomgeneric so it has no initialised data), so
