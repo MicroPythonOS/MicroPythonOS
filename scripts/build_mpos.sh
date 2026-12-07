@@ -489,7 +489,7 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		# builds a v3-only image and overrides MicroPython's own
 		# CONFIG_ESP32P4_REV_MIN_0=y (sdkconfig.p4). ESP-IDF 5.5.1 does not
 		# have the option yet, so it is ignored there.
-		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
+		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y CONFIG_SPIRAM_XIP_FROM_PSRAM=y"
 	else # esp32s3 or unphone
         if [ "$target" == "unphone" ]; then
             flash_size="8"

@@ -15,6 +15,7 @@ Frameworks:
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 
 Platform:
+- ESP32-P4: the firmware runs from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), so the MIPI-DSI display no longer blinks while the flash is written. This uses about 3.5 MiB of the 32 MiB PSRAM.
 - ESP32-S3/P4: native modules can execute from PSRAM through page-list MMU mappings, with internal-exec fallback. Original ESP32 and no-PSRAM builds keep the internal-only path.
 - Xtensa natmod linker: section-symbol GOT entries are keyed per object and `R_XTENSA_32` addends are honoured, fixing silent corruption in multi-object modules.
 
