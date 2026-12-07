@@ -16,6 +16,7 @@ Frameworks:
 
 Platform:
 - ESP32-S3/P4: native modules can execute from PSRAM through page-list MMU mappings, with internal-exec fallback. Original ESP32 and no-PSRAM builds keep the internal-only path.
+- LVGL: `lv.image.cache_drop(src)` drops a decoded image and its cached header from LVGL's image cache, so an app can free that memory right away; `None` drops every image. `lv.image.header_cache_drop(src)` drops only the header.
 - Xtensa natmod linker: section-symbol GOT entries are keyed per object and `R_XTENSA_32` addends are honoured, fixing silent corruption in multi-object modules.
 
 Testing:
