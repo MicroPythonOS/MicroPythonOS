@@ -41,7 +41,7 @@ class DoomCoreOnDevice(unittest.TestCase):
             except OSError:
                 self.skipTest("the Doom app is not installed")
 
-    def _start(self, expected_crc, state):
+    def _start(self, expected_crc, state, files=None):
         import mpos_core
         offset, length, crc = extent.info(XIP)
         if expected_crc is None:
@@ -57,7 +57,8 @@ class DoomCoreOnDevice(unittest.TestCase):
             return bytes(entries * 2)
 
         def poll():
-            return -1
+            keys = state["keys"]
+            return keys.pop(0) if keys else -1
 
         def read_file(path, at, into):
             if path != WAD_NAME:
@@ -76,17 +77,34 @@ class DoomCoreOnDevice(unittest.TestCase):
         def log(line):
             state["log"].append(line)
 
+        if files is None:
+            def write_file(path, offset, data):
+                return -1
+
+            def remove_file(path):
+                return -1
+
+            def rename_file(old, new):
+                return -1
+
+            def make_dir(path):
+                return -1
+
+            files = (write_file, remove_file, rename_file, make_dir)
+
         surface = bytearray(WIDTH * HEIGHT * 2)
         state["surface"] = surface
         mpos_core.start(
             "vfs", offset, length,
             present, palette, poll, read_file, file_size, log,
             WAD_NAME, WIDTH, HEIGHT, surface, BAND_ROWS,
-            expected_crc, "/prefs/com.micropythonos.doom")
+            expected_crc, "/prefs/com.micropythonos.doom-save-test",
+            *files)
         return mpos_core
 
     def _state(self):
-        return {"bands": [], "log": [], "wad": None, "size": 0, "surface": None}
+        return {"bands": [], "log": [], "wad": None, "size": 0,
+                "surface": None, "keys": []}
 
     def tearDown(self):
         try:
@@ -124,6 +142,46 @@ class DoomCoreOnDevice(unittest.TestCase):
         # host has no sink open.
         samples = bytearray(2048)
         core.audio_mix(samples)
+
+    def test_a_save_that_cannot_be_written_keeps_the_game_running(self):
+        # A failed save used to return early with gameaction still set, so
+        # every tic tried the whole save again and the REPL went dead behind
+        # a frozen frame. The host here refuses every write, which is the
+        # path a badge with no writable save directory takes.
+        state = self._state()
+        writes = []
+        core = self._start(
+            None, state,
+            files=(lambda path, offset, data: writes.append(path) or -1,
+                   lambda path: -1, lambda old, new: -1, lambda path: -1))
+        for step in range(8):
+            core.tick(1000 + step * 35)
+
+        # Doom's own menu keys: ESC, New Game, episode, skill, F2, slot,
+        # confirm. A key needs a few tics to take effect (F2 only opens the
+        # save menu once the level is running), so tick between them.
+        frame = [0]
+
+        def tick():
+            core.tick(2000 + frame[0] * 35)
+            frame[0] += 1
+
+        for code in (27, 13, 13, 13, 0xBC, 13, 13):
+            state["keys"].append(code | 0x100)
+            state["keys"].append(code)
+            for _ in range(4):
+                tick()
+        for _ in range(60):
+            tick()
+
+        self.assertTrue([path for path in writes if ".savegame/" in path],
+                        "the save never reached the host: %s" % (writes,))
+        # The frame loop must still be alive after the message about the
+        # failed save, and still drawing new bands.
+        state["bands"].clear()
+        for step in range(8):
+            core.tick(5000 + step * 35)
+        self.assertTrue(state["bands"], "the game stopped after a failed save")
 
     def test_a_wrong_crc_is_refused_before_mapping(self):
         offset, length, crc = extent.info(XIP)

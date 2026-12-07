@@ -1,0 +1,341 @@
+diff --git a/components/esp_mm/esp_mmu_map.c b/components/esp_mm/esp_mmu_map.c
+index 6bdd8420ef..011d5677cb 100644
+--- a/components/esp_mm/esp_mmu_map.c
++++ b/components/esp_mm/esp_mmu_map.c
+@@ -78,6 +78,8 @@ typedef struct mem_block_ {
+     int caps;              //caps of this block, `mmu_mem_caps_t`
+     uint32_t paddr_start;  //physical address start of this block
+     uint32_t paddr_end;    //physical address end of this block
++    esp_paddr_t *paddr_pages; //physical page list for a scatter block; NULL for a contiguous mapping
++    size_t page_count;        //number of entries in `paddr_pages`; 0 for a contiguous mapping
+     mmu_target_t target;   //physical target that this block is mapped to
+     TAILQ_ENTRY(mem_block_) entries;  //link entry
+ } mem_block_t;
+@@ -121,6 +123,24 @@ static bool s_is_enclosed(uint32_t block_start, uint32_t block_end, uint32_t new
+ static bool s_is_overlapped(uint32_t block_start, uint32_t block_end, uint32_t new_block_start, uint32_t new_block_size);
+ #endif  //#if ENABLE_PADDR_CHECK
+ 
++/**
++ * @brief Whether `paddr` belongs to `block`, accounting for scatter blocks
++ *        whose pages need not be physically contiguous.
++ */
++static bool IRAM_ATTR s_mem_block_has_paddr(const mem_block_t *block, esp_paddr_t paddr)
++{
++    if (block->paddr_pages != NULL) {
++        esp_paddr_t page_paddr = paddr - (paddr % CONFIG_MMU_PAGE_SIZE);
++        for (size_t i = 0; i < block->page_count; i++) {
++            if (block->paddr_pages[i] == page_paddr) {
++                return true;
++            }
++        }
++        return false;
++    }
++    return paddr >= block->paddr_start && paddr < block->paddr_end;
++}
++
+ #if CONFIG_APP_BUILD_USE_FLASH_SECTIONS
+ 
+ static cache_bus_mask_t s_get_bus_mask(uint32_t vaddr_start, uint32_t len)
+@@ -358,7 +378,7 @@ IRAM_ATTR esp_err_t esp_mmu_paddr_find_caps(const esp_paddr_t paddr, mmu_mem_cap
+             }
+ 
+             //now we are only traversing the actual dynamically allocated blocks, dummy_head and dummy_tail are excluded already
+-            if (paddr >= mem_block->paddr_start && paddr < mem_block->paddr_end) {
++            if (s_mem_block_has_paddr(mem_block, paddr)) {
+                 found = true;
+                 found_block = mem_block;
+                 break;
+@@ -457,26 +477,26 @@ static void IRAM_ATTR NOINLINE_ATTR s_do_mapping(mmu_target_t target, uint32_t v
+     ESP_EARLY_LOGV(TAG, "actual_mapped_len is 0x%"PRIx32, actual_mapped_len);
+ }
+ 
+-esp_err_t esp_mmu_map(esp_paddr_t paddr_start, size_t size, mmu_target_t target, mmu_mem_caps_t caps, int flags, void **out_ptr)
++static esp_err_t s_do_mapping_pages(mmu_target_t target, uint32_t vaddr_start,
++                                    const esp_paddr_t *paddr_pages, size_t page_count);
++
++static esp_err_t s_mmu_map_common(esp_paddr_t paddr_start, const esp_paddr_t *paddr_pages,
++                                  size_t page_count, mmu_target_t target, mmu_mem_caps_t caps,
++                                  int flags, void **out_ptr)
+ {
+     esp_err_t ret = ESP_FAIL;
+-    ESP_RETURN_ON_FALSE(out_ptr, ESP_ERR_INVALID_ARG, TAG, "null pointer");
+-#if !SOC_SPIRAM_SUPPORTED || CONFIG_IDF_TARGET_ESP32
+-    ESP_RETURN_ON_FALSE(!(target & MMU_TARGET_PSRAM0), ESP_ERR_NOT_SUPPORTED, TAG, "PSRAM is not supported");
+-#endif
+-    ESP_RETURN_ON_FALSE((paddr_start % CONFIG_MMU_PAGE_SIZE == 0), ESP_ERR_INVALID_ARG, TAG, "paddr must be rounded up to the nearest multiple of CONFIG_MMU_PAGE_SIZE");
+-    ESP_RETURN_ON_ERROR(s_mem_caps_check(caps), TAG, "invalid caps");
+-
+-    _lock_acquire(&s_mmu_ctx.mutex);
+     mem_block_t *dummy_head = NULL;
+     mem_block_t *dummy_tail = NULL;
+-    size_t aligned_size = ALIGN_UP_BY(size, CONFIG_MMU_PAGE_SIZE);
++    mem_block_t *new_block = NULL;
++    mem_region_t *found_region = NULL;
++    size_t aligned_size = page_count * CONFIG_MMU_PAGE_SIZE;
++
++    _lock_acquire(&s_mmu_ctx.mutex);
+     int32_t found_region_id = s_find_available_region(s_mmu_ctx.mem_regions, s_mmu_ctx.num_regions, aligned_size, caps, target);
+     ESP_GOTO_ON_FALSE(found_region_id != -1, ESP_ERR_NOT_FOUND, err, TAG, "no such vaddr range");
+ 
+     //Now we're sure we can find an available block inside a certain region
+-    mem_region_t *found_region = &s_mmu_ctx.mem_regions[found_region_id];
+-    mem_block_t *new_block = NULL;
++    found_region = &s_mmu_ctx.mem_regions[found_region_id];
+ 
+     if (TAILQ_EMPTY(&found_region->mem_block_head)) {
+         dummy_head = (mem_block_t *)heap_caps_calloc(1, sizeof(mem_block_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+@@ -509,7 +529,37 @@ esp_err_t esp_mmu_map(esp_paddr_t paddr_start, size_t size, mmu_target_t target,
+     bool allow_overlap = flags & ESP_MMU_MMAP_FLAG_PADDR_SHARED;
+ 
+     TAILQ_FOREACH(mem_block, &found_region->mem_block_head, entries) {
+-        if (target == mem_block->target) {
++        if (target != mem_block->target) {
++            continue;
++        }
++
++        if (paddr_pages != NULL) {
++            //A scatter mapping overlaps when any of its pages is already mapped.
++            for (size_t i = 0; i < page_count; i++) {
++                if (s_mem_block_has_paddr(mem_block, paddr_pages[i])) {
++                    if (!allow_overlap) {
++                        is_overlapped = true;
++                    }
++                    break;
++                }
++            }
++            if (is_overlapped) {
++                break;
++            }
++        } else if (mem_block->paddr_pages != NULL) {
++            //A contiguous mapping against an existing scatter block: check every page of the new range.
++            for (size_t off = 0; off < aligned_size; off += CONFIG_MMU_PAGE_SIZE) {
++                if (s_mem_block_has_paddr(mem_block, paddr_start + off)) {
++                    if (!allow_overlap) {
++                        is_overlapped = true;
++                    }
++                    break;
++                }
++            }
++            if (is_overlapped) {
++                break;
++            }
++        } else {
+             if ((s_is_enclosed(mem_block->paddr_start, mem_block->paddr_end, paddr_start, aligned_size))) {
+                 //the to-be-mapped paddr block is mapped already
+                 is_enclosed = true;
+@@ -546,7 +596,14 @@ esp_err_t esp_mmu_map(esp_paddr_t paddr_start, size_t size, mmu_target_t target,
+     new_block = (mem_block_t *)heap_caps_calloc(1, sizeof(mem_block_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+     ESP_GOTO_ON_FALSE(new_block, ESP_ERR_NO_MEM, err, TAG, "no mem");
+ 
+-    //Reserve this block as it'll be mapped
++    if (paddr_pages != NULL) {
++        new_block->paddr_pages = (esp_paddr_t *)heap_caps_calloc(page_count, sizeof(esp_paddr_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
++        ESP_GOTO_ON_FALSE(new_block->paddr_pages, ESP_ERR_NO_MEM, err, TAG, "no mem");
++        memcpy(new_block->paddr_pages, paddr_pages, page_count * sizeof(esp_paddr_t));
++        new_block->page_count = page_count;
++    }
++
++    //Find a free slot, but do not reserve it in the list until the mapping succeeded
+     bool found = false;
+     // Get the end address of the dummy_head block, which is always first block on the list
+     uint32_t last_end = TAILQ_FIRST(&found_region->mem_block_head)->laddr_end;
+@@ -572,17 +629,19 @@ esp_err_t esp_mmu_map(esp_paddr_t paddr_start, size_t size, mmu_target_t target,
+     }
+ 
+     assert(found);
+-    //insert the to-be-mapped new block to the list
+-    TAILQ_INSERT_BEFORE(found_block, new_block, entries);
+-    //Finally, we update the max_slot_size
+-    found_region->max_slot_size = max_slot_len;
+ 
+     //Now we fill others according to the found `new_block->laddr_start`
+     new_block->laddr_end = new_block->laddr_start + aligned_size;
+     new_block->size = aligned_size;
+     new_block->caps = caps;
+-    new_block->paddr_start = paddr_start;
+-    new_block->paddr_end = paddr_start + aligned_size;
++    if (paddr_pages != NULL) {
++        //For diagnostics only: the pages need not be physically contiguous.
++        new_block->paddr_start = paddr_pages[0];
++        new_block->paddr_end = paddr_pages[0] + aligned_size;
++    } else {
++        new_block->paddr_start = paddr_start;
++        new_block->paddr_end = paddr_start + aligned_size;
++    }
+     new_block->target = target;
+     if (caps & MMU_MEM_CAP_EXEC) {
+         new_block->vaddr_start = mmu_ll_laddr_to_vaddr(new_block->laddr_start, MMU_VADDR_INSTRUCTION, target);
+@@ -593,24 +652,77 @@ esp_err_t esp_mmu_map(esp_paddr_t paddr_start, size_t size, mmu_target_t target,
+     }
+ 
+     //do mapping
+-    s_do_mapping(target, new_block->vaddr_start, paddr_start, aligned_size);
++    if (paddr_pages != NULL) {
++        ret = s_do_mapping_pages(target, new_block->vaddr_start, new_block->paddr_pages, page_count);
++        if (ret != ESP_OK) {
++            goto err;
++        }
++    } else {
++        s_do_mapping(target, new_block->vaddr_start, paddr_start, aligned_size);
++    }
++
++    //Only now reserve the block in the list
++    TAILQ_INSERT_BEFORE(found_block, new_block, entries);
++    //Finally, we update the max_slot_size
++    found_region->max_slot_size = max_slot_len;
+     *out_ptr = (void *)new_block->vaddr_start;
+     _lock_release(&s_mmu_ctx.mutex);
+ 
+     return ESP_OK;
+ 
+ err:
+-    if (dummy_tail) {
+-        free(dummy_tail);
++    if (new_block) {
++        if (new_block->paddr_pages) {
++            heap_caps_free(new_block->paddr_pages);
++        }
++        heap_caps_free(new_block);
+     }
+-    if (dummy_head) {
+-        free(dummy_head);
++    if (found_region) {
++        //Unlink the dummy blocks this call inserted before freeing them.
++        if (dummy_head) {
++            TAILQ_REMOVE(&found_region->mem_block_head, dummy_head, entries);
++            heap_caps_free(dummy_head);
++        }
++        if (dummy_tail) {
++            TAILQ_REMOVE(&found_region->mem_block_head, dummy_tail, entries);
++            heap_caps_free(dummy_tail);
++        }
+     }
+     _lock_release(&s_mmu_ctx.mutex);
+ 
+     return ret;
+ }
+ 
++esp_err_t esp_mmu_map(esp_paddr_t paddr_start, size_t size, mmu_target_t target, mmu_mem_caps_t caps, int flags, void **out_ptr)
++{
++    ESP_RETURN_ON_FALSE(out_ptr, ESP_ERR_INVALID_ARG, TAG, "null pointer");
++#if !SOC_SPIRAM_SUPPORTED || CONFIG_IDF_TARGET_ESP32
++    ESP_RETURN_ON_FALSE(!(target & MMU_TARGET_PSRAM0), ESP_ERR_NOT_SUPPORTED, TAG, "PSRAM is not supported");
++#endif
++    ESP_RETURN_ON_FALSE((paddr_start % CONFIG_MMU_PAGE_SIZE == 0), ESP_ERR_INVALID_ARG, TAG, "paddr must be rounded up to the nearest multiple of CONFIG_MMU_PAGE_SIZE");
++    ESP_RETURN_ON_ERROR(s_mem_caps_check(caps), TAG, "invalid caps");
++
++    size_t page_count = ALIGN_UP_BY(size, CONFIG_MMU_PAGE_SIZE) / CONFIG_MMU_PAGE_SIZE;
++    return s_mmu_map_common(paddr_start, NULL, page_count, target, caps, flags, out_ptr);
++}
++
++esp_err_t esp_mmu_map_pages(const esp_paddr_t *paddr_pages, size_t page_count, mmu_target_t target, mmu_mem_caps_t caps, int flags, void **out_ptr)
++{
++    ESP_RETURN_ON_FALSE(out_ptr, ESP_ERR_INVALID_ARG, TAG, "null pointer");
++    ESP_RETURN_ON_FALSE(paddr_pages, ESP_ERR_INVALID_ARG, TAG, "null paddr_pages");
++    ESP_RETURN_ON_FALSE(page_count > 0, ESP_ERR_INVALID_ARG, TAG, "page_count must be > 0");
++    ESP_RETURN_ON_FALSE(page_count <= SIZE_MAX / CONFIG_MMU_PAGE_SIZE, ESP_ERR_INVALID_ARG, TAG, "page_count too large");
++#if !SOC_SPIRAM_SUPPORTED || CONFIG_IDF_TARGET_ESP32
++    ESP_RETURN_ON_FALSE(!(target & MMU_TARGET_PSRAM0), ESP_ERR_NOT_SUPPORTED, TAG, "PSRAM is not supported");
++#endif
++    for (size_t i = 0; i < page_count; i++) {
++        ESP_RETURN_ON_FALSE(paddr_pages[i] % CONFIG_MMU_PAGE_SIZE == 0, ESP_ERR_INVALID_ARG, TAG, "paddr must be page aligned");
++    }
++    ESP_RETURN_ON_ERROR(s_mem_caps_check(caps), TAG, "invalid caps");
++
++    return s_mmu_map_common(0, paddr_pages, page_count, target, caps, flags, out_ptr);
++}
++
+ #if SOC_MMU_PER_EXT_MEM_TARGET
+ FORCE_INLINE_ATTR void s_unmapping_operation(uint32_t vaddr_start, uint32_t size)
+ {
+@@ -643,6 +755,41 @@ static void IRAM_ATTR NOINLINE_ATTR s_do_unmapping(uint32_t vaddr_start, uint32_
+     s_start_cache();
+ }
+ 
++static esp_err_t IRAM_ATTR NOINLINE_ATTR s_do_mapping_pages(mmu_target_t target, uint32_t vaddr_start,
++                                                            const esp_paddr_t *paddr_pages, size_t page_count)
++{
++    esp_err_t ret = ESP_OK;
++    s_stop_cache();
++    size_t mapped_pages = 0;
++    for (size_t i = 0; i < page_count; i++) {
++        uint32_t actual = s_mapping_operation(
++            target, vaddr_start + i * CONFIG_MMU_PAGE_SIZE,
++            paddr_pages[i], CONFIG_MMU_PAGE_SIZE);
++        if (actual < CONFIG_MMU_PAGE_SIZE) {
++            ret = ESP_ERR_INVALID_SIZE;
++            break;
++        }
++        mapped_pages++;
++    }
++    if (ret == ESP_OK) {
++        size_t size = page_count * CONFIG_MMU_PAGE_SIZE;
++        cache_bus_mask_t bus_mask = cache_ll_l1_get_bus(0, vaddr_start, size);
++        cache_ll_l1_enable_bus(0, bus_mask);
++        #if !CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE
++        bus_mask = cache_ll_l1_get_bus(0, vaddr_start, size);
++        cache_ll_l1_enable_bus(1, bus_mask);
++        #endif
++        s_do_cache_invalidate(vaddr_start, size);
++    } else {
++        for (size_t i = 0; i < mapped_pages; i++) {
++            s_unmapping_operation(vaddr_start + i * CONFIG_MMU_PAGE_SIZE,
++                                  CONFIG_MMU_PAGE_SIZE);
++        }
++    }
++    s_start_cache();
++    return ret;
++}
++
+ esp_err_t esp_mmu_unmap(void *ptr)
+ {
+     ESP_RETURN_ON_FALSE(ptr, ESP_ERR_INVALID_ARG, TAG, "null pointer");
+@@ -688,7 +835,10 @@ esp_err_t esp_mmu_unmap(void *ptr)
+     ESP_GOTO_ON_FALSE(found, ESP_ERR_NOT_FOUND, err, TAG, "munmap target pointer isn't mapped yet");
+ 
+     //do unmap
+-    s_do_unmapping(mem_block->vaddr_start, mem_block->size);
++    s_do_unmapping(found_block->vaddr_start, found_block->size);
++    if (found_block->paddr_pages) {
++        heap_caps_free(found_block->paddr_pages);
++    }
+     free(found_block);
+ 
+     _lock_release(&s_mmu_ctx.mutex);
+diff --git a/components/esp_mm/include/esp_mmu_map.h b/components/esp_mm/include/esp_mmu_map.h
+index e9efbb96b2..7f50859a52 100644
+--- a/components/esp_mm/include/esp_mmu_map.h
++++ b/components/esp_mm/include/esp_mmu_map.h
+@@ -83,6 +83,32 @@ typedef uint32_t esp_paddr_t;
+  */
+ esp_err_t esp_mmu_map(esp_paddr_t paddr_start, size_t size, mmu_target_t target, mmu_mem_caps_t caps, int flags, void **out_ptr);
+ 
++/**
++ * @brief Map a list of physical pages into one consecutive external virtual
++ *        address block.
++ *
++ * `paddr_pages[i]` is the physical address of one CONFIG_MMU_PAGE_SIZE page.
++ * Pages are mapped in array order into a consecutive virtual range of
++ * `page_count * CONFIG_MMU_PAGE_SIZE` bytes.
++ *
++ * Scatter mappings do not support the "enclosed mapping" behaviour of
++ * esp_mmu_map().  If any page is already mapped and
++ * ESP_MMU_MMAP_FLAG_PADDR_SHARED is not set, ESP_ERR_INVALID_ARG is returned.
++ *
++ * @param[in]  paddr_pages  Page-aligned physical addresses, one per page
++ * @param[in]  page_count   Number of entries in paddr_pages; must be > 0
++ * @param[in]  target       Physical memory target, see mmu_target_t
++ * @param[in]  caps         Memory capabilities, see mmu_mem_caps_t
++ * @param[in]  flags        Mmap flags, same as esp_mmu_map()
++ * @param[out] out_ptr      Start of the mapped virtual range
++ *
++ * @return ESP_OK, ESP_ERR_INVALID_ARG, ESP_ERR_NOT_SUPPORTED,
++ *         ESP_ERR_NOT_FOUND, or ESP_ERR_NO_MEM
++ */
++esp_err_t esp_mmu_map_pages(const esp_paddr_t *paddr_pages, size_t page_count,
++                            mmu_target_t target, mmu_mem_caps_t caps,
++                            int flags, void **out_ptr);
++
+ /**
+  * @brief Unmap a previously mapped virtual memory block
+  *

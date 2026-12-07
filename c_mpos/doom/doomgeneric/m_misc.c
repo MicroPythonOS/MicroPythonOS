@@ -43,6 +43,7 @@
 #include "i_swap.h"
 #include "i_system.h"
 #include "i_video.h"
+#include "m_config.h"
 #include "m_misc.h"
 #include "v_video.h"
 #include "w_wad.h"
@@ -166,22 +167,38 @@ int M_ReadFile(char *name, byte **buffer)
 
 char *M_TempFile(char *s)
 {
-    char *tempdir;
+    char tempdir[SAVEGAME_PATH_MAX];
 
+    // A badge has no /tmp. With a configuration directory (which MPOS always
+    // sets) the temporary file goes next to the configuration and saves, so
+    // the same directory policy applies to both and an uninstall takes the
+    // leftover recovery file with it.
+
+    if (configdir != NULL && configdir[0] != '\0')
+    {
+        M_snprintf(tempdir, sizeof(tempdir), "%s%stmp",
+                   configdir, DIR_SEPARATOR_S);
+        M_MakeDirectory(tempdir);
+    }
 #if defined(_WIN32) || defined(__DJGPP__)
 
     // Check the TEMP environment variable to find the location.
 
-    tempdir = getenv("TEMP");
-
-    if (tempdir == NULL)
+    else if (getenv("TEMP") != NULL)
     {
-        tempdir = ".";
+        M_snprintf(tempdir, sizeof(tempdir), "%s", getenv("TEMP"));
+    }
+    else
+    {
+        M_snprintf(tempdir, sizeof(tempdir), ".");
     }
 #else
     // In Unix, just use /tmp.
 
-    tempdir = "/tmp";
+    else
+    {
+        M_snprintf(tempdir, sizeof(tempdir), "/tmp");
+    }
 #endif
 
     return M_StringJoin(tempdir, DIR_SEPARATOR_S, s, NULL);

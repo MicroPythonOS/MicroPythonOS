@@ -150,6 +150,9 @@ class _FakeEngine:
         self.pauses = 0
         self.stops = 0
         self.quit = False
+        self.menu = False
+        self.menu_taps = []
+        self.menu_scrolls = []
 
     def surface_size(self, display):
         return self.size
@@ -168,6 +171,17 @@ class _FakeEngine:
 
     def key(self, code, pressed):
         self.keys.append((code, pressed))
+
+    def menu_active(self):
+        return self.menu
+
+    def menu_tap(self, x, y):
+        self.menu_taps.append((x, y))
+        return True
+
+    def menu_scroll(self, steps):
+        self.menu_scrolls.append(steps)
+        return True
 
     def stop(self):
         self.stops += 1
@@ -266,8 +280,8 @@ class TestCoreEngine(unittest.TestCase):
             "extent": doom.extent,
             "prefs_dir": doom.prefs_dir,
         }
-        doom.find_engine = lambda: ("/apps/com.micropythonos.doom/esp32s3.xip",
-                                    "esp32s3.xip")
+        doom.find_engine = lambda preferred=None: (
+            "/apps/com.micropythonos.doom/esp32s3.xip", "esp32s3.xip")
         doom.extent = _FakeExtent()
         doom.prefs_dir = lambda: "/prefs/com.micropythonos.doom"
         self.engine = doom._CoreEngine()
@@ -300,6 +314,102 @@ class TestCoreEngine(unittest.TestCase):
         # the engine writes its config next to the app, not in the cwd.
         self.assertEqual(args[14], 0xDEADBEEF)
         self.assertEqual(args[15], "/prefs/com.micropythonos.doom")
+        # ABI 12: the engine's own file operations follow, directly. They are
+        # direct callbacks (not file_request) because a core that runs on the
+        # MicroPython task would wait for the loop it is blocking.
+        self.assertEqual(len(args), 20)
+        names = [callback.__name__ for callback in args[16:20]]
+        self.assertEqual(names, ["_write_file", "_remove_file",
+                                 "_rename_file", "_make_dir"])
+
+    # -- the engine's own files (ABI 12) -----------------------------------
+
+    def _file_test_dir(self, name="doom_save_test"):
+        import os
+        try:
+            os.mkdir(name)
+        except OSError:
+            pass
+        self.engine._config_dir = name
+        return name
+
+    def _remove_file_tree(self, name):
+        import os
+        try:
+            for entry in os.listdir(name):
+                os.remove(name + "/" + entry)
+        except OSError:
+            pass
+        try:
+            os.rmdir(name)
+        except OSError:
+            pass
+
+    def _read(self, path):
+        handle = open(path, "rb")
+        try:
+            return handle.read()
+        finally:
+            handle.close()
+
+    def test_the_engine_can_write_replace_and_remove_its_files(self):
+        base = self._file_test_dir()
+        path = base + "/save.dsg"
+        try:
+            self.assertEqual(self.engine._write_file(path, 0, b"abcde"), 5)
+            self.assertEqual(self._read(path), b"abcde")
+            # A shorter save replaces the file; the old tail must not survive.
+            self.assertEqual(self.engine._write_file(path, 0, b"xy"), 2)
+            self.assertEqual(self._read(path), b"xy")
+            # Later chunks seek into the file the first one created.
+            self.assertEqual(self.engine._write_file(path, 2, b"Z"), 1)
+            self.assertEqual(self._read(path), b"xyZ")
+            self.assertEqual(self.engine._write_file(path, 1, b"!"), 1)
+            self.assertEqual(self._read(path), b"x!Z")
+
+            self.assertEqual(self.engine._rename_file(path, base + "/other.dsg"),
+                             0)
+            self.assertFalse(self._exists(path))
+            self.assertEqual(self.engine._remove_file(base + "/other.dsg"), 0)
+            self.assertFalse(self._exists(base + "/other.dsg"))
+            self.assertEqual(self.engine._remove_file(base + "/other.dsg"), -1)
+
+            self.assertEqual(self.engine._make_dir(base + "/sub"), 0)
+            self.assertEqual(self.engine._make_dir(base + "/sub"), 0)
+            import os
+            os.rmdir(base + "/sub")
+        finally:
+            self._remove_file_tree(base)
+
+    def test_writes_outside_the_apps_directory_are_refused(self):
+        base = self._file_test_dir()
+        escaped = base + "/../doom_save_test_escape"
+        try:
+            for path in ("/etc/doom_save_test", "/prefs/other/x",
+                         escaped, base + "_other/x"):
+                self.assertEqual(self.engine._write_file(path, 0, b"x"), -1)
+                self.assertEqual(self.engine._remove_file(path), -1)
+                self.assertEqual(self.engine._make_dir(path), -1)
+            self.assertEqual(
+                self.engine._rename_file(base + "/x",
+                                         "/tmp/doom_save_test_rename"), -1)
+            self.assertEqual(
+                self.engine._rename_file("/tmp/doom_save_test_rename",
+                                         base + "/x"), -1)
+            # Nothing was created anywhere.
+            self.assertFalse(self._exists("/prefs/other"))
+            self.assertFalse(self._exists(escaped))
+            self.assertFalse(self._exists("/etc/doom_save_test"))
+        finally:
+            self._remove_file_tree(base)
+
+    def _exists(self, path):
+        import os
+        try:
+            os.stat(path)
+            return True
+        except OSError:
+            return False
 
     def test_a_portrait_panel_gets_the_frame_rotated(self):
         width, height = self.engine.surface_size(_FakeDisplay(240, 320))
@@ -428,13 +538,61 @@ class TestNatmodEngine(unittest.TestCase):
     """The desktop path: the real module's frame, and the band loop."""
 
     def setUp(self):
-        self._real_prefs_dir = doom.prefs_dir
-        doom.prefs_dir = lambda: "/prefs/com.micropythonos.doom"
         if natmod is None:
             self.skipTest("no native module for this host")
+        self._real_prefs_dir = doom.prefs_dir
+        self._real_require_ram = doom._require_ram
+        doom.prefs_dir = lambda: "/prefs/com.micropythonos.doom"
+        # The zone check reads the device's real PSRAM; a fake mpos_core must
+        # not depend on how much the host running the test has free.
+        doom._require_ram = lambda size: None
 
     def tearDown(self):
         doom.prefs_dir = self._real_prefs_dir
+        doom._require_ram = self._real_require_ram
+
+    def test_the_module_is_found_from_the_app_directory(self):
+        # AppManager keeps the app directory on sys.path only while it imports
+        # the activity, then restores it. On a badge the native module is
+        # therefore not importable by bare name unless the engine adds the
+        # directory find_engine found it in.
+        if natmod is None:
+            self.skipTest("no native module for this host")
+        saved_path = sys.path[:]
+        saved_module = sys.modules.pop("module_x64", None)
+        saved_cache = sys.modules.pop(doom._NATMOD_CACHE, None)
+        try:
+            for directory in (APP_DIR, absolute(APP_DIR)):
+                while directory in sys.path:
+                    sys.path.remove(directory)
+            engine = doom._NatmodEngine()
+            self.assertIsNotNone(engine._doom)
+        finally:
+            sys.path[:] = saved_path
+            sys.modules.pop(doom._NATMOD_CACHE, None)
+            if saved_cache is not None:
+                sys.modules[doom._NATMOD_CACHE] = saved_cache
+            if saved_module is not None:
+                sys.modules["module_x64"] = saved_module
+
+    def test_the_module_is_reused_across_launches(self):
+        # AppManager re-executes the activity file and drops the app's modules
+        # from sys.modules between launches, and the PSRAM loader can only
+        # commit the native code once per boot. The engine keeps the module in
+        # a sys.modules entry that outlives both.
+        if natmod is None:
+            self.skipTest("no native module for this host")
+        first = doom._NatmodEngine()
+        saved_module = sys.modules.pop("module_x64", None)
+        saved_cache = sys.modules.get(doom._NATMOD_CACHE)
+        try:
+            second = doom._NatmodEngine()
+            self.assertIs(second._doom, first._doom)
+        finally:
+            if saved_cache is not None:
+                sys.modules[doom._NATMOD_CACHE] = saved_cache
+            if saved_module is not None:
+                sys.modules["module_x64"] = saved_module
 
     def test_the_surface_is_the_frame_or_its_rotation(self):
         # The module presents the same shapes the core does, so the desktop
@@ -497,6 +655,7 @@ class TestNatmodEngine(unittest.TestCase):
         engine = doom._NatmodEngine()
         module = _Engine()
         engine._doom = module
+        engine._zone_supported = False
         surface = _FakeSurface(width=doom.GAME_WIDTH, height=doom.GAME_HEIGHT)
         engine.start(doom._WadSource("doom1.wad", 10, path="doom1.wad"), surface)
 
@@ -509,6 +668,171 @@ class TestNatmodEngine(unittest.TestCase):
             (surface.buffer, doom.GAME_WIDTH, doom.GAME_HEIGHT,
              surface.rows_per_band, engine._present))
         self.assertTrue(callable(module.surface_args[4]))
+
+    def test_a_session_takes_its_zone_from_the_c_heap(self):
+        # A 3MB zone on the GC heap makes every collection scan it (~1s on a
+        # badge), so a host with mpos_core hands the module its own buffer and
+        # frees it again when the session ends.
+        class _Core:
+            def __init__(self):
+                self.zone = "zone-buffer"
+                self.freed = []
+                self.asked = []
+
+            def buffer(self, size):
+                self.asked.append(size)
+                return self.zone
+
+            def buffer_free(self, buffer):
+                self.freed.append(buffer)
+
+        class _Engine:
+            def __init__(self):
+                self.created = None
+                self.destroyed = 0
+
+            def create(self, wad, mb, config_dir=None, zone=None):
+                self.created = (wad, mb, config_dir, zone)
+
+            def surface(self, *args):
+                pass
+
+            def destroy(self):
+                self.destroyed += 1
+
+        core = _Core()
+        saved = sys.modules.get("mpos_core")
+        sys.modules["mpos_core"] = core
+        try:
+            engine = doom._NatmodEngine()
+            module = _Engine()
+            engine._doom = module
+            engine._zone_supported = True
+            surface = _FakeSurface(width=doom.GAME_WIDTH,
+                                   height=doom.GAME_HEIGHT)
+            engine.start(
+                doom._WadSource("doom1.wad", 10, path="doom1.wad"), surface)
+            self.assertEqual(core.asked, [doom.ZONE_BYTES])
+            self.assertEqual(module.created[3], core.zone)
+
+            engine.stop()
+            self.assertEqual(module.destroyed, 1)
+            self.assertEqual(core.freed, [core.zone])
+            self.assertIsNone(engine._zone)
+        finally:
+            if saved is not None:
+                sys.modules["mpos_core"] = saved
+            else:
+                sys.modules.pop("mpos_core", None)
+
+    def test_a_zone_is_returned_when_the_engine_fails_to_start(self):
+        class _Core:
+            def __init__(self):
+                self.zone = "zone-buffer"
+                self.freed = []
+
+            def buffer(self, size):
+                return self.zone
+
+            def buffer_free(self, buffer):
+                self.freed.append(buffer)
+
+        class _Engine:
+            def __init__(self):
+                self.destroyed = 0
+
+            def create(self, *args):
+                raise RuntimeError("no WAD in the engine's zone")
+
+            def destroy(self):
+                self.destroyed += 1
+
+        core = _Core()
+        saved = sys.modules.get("mpos_core")
+        sys.modules["mpos_core"] = core
+        try:
+            engine = doom._NatmodEngine()
+            engine._doom = _Engine()
+            engine._zone_supported = True
+            surface = _FakeSurface(width=doom.GAME_WIDTH,
+                                   height=doom.GAME_HEIGHT)
+            with self.assertRaises(RuntimeError):
+                engine.start(
+                    doom._WadSource("doom1.wad", 10, path="doom1.wad"),
+                    surface)
+            self.assertEqual(engine._doom.destroyed, 1)
+            self.assertEqual(core.freed, [core.zone])
+            self.assertIsNone(engine._zone)
+        finally:
+            if saved is not None:
+                sys.modules["mpos_core"] = saved
+            else:
+                sys.modules.pop("mpos_core", None)
+
+    def test_a_zone_is_kept_when_the_engine_cannot_be_torn_down(self):
+        class _Core:
+            def __init__(self):
+                self.freed = []
+
+            def buffer(self, size):
+                return "zone-buffer"
+
+            def buffer_free(self, buffer):
+                self.freed.append(buffer)
+
+        class _Engine:
+            def destroy(self):
+                raise RuntimeError("still running")
+
+            def surface(self, *args):
+                pass
+
+        core = _Core()
+        saved = sys.modules.get("mpos_core")
+        sys.modules["mpos_core"] = core
+        try:
+            engine = doom._NatmodEngine()
+            engine._doom = _Engine()
+            engine._zone_supported = True
+            engine._zone = "zone-buffer"
+            engine.stop()
+            # Freeing a buffer the engine still points at corrupts the next
+            # session; a leak is the safe failure.
+            self.assertEqual(core.freed, [])
+        finally:
+            if saved is not None:
+                sys.modules["mpos_core"] = saved
+            else:
+                sys.modules.pop("mpos_core", None)
+
+    def test_a_module_without_destroy_keeps_the_gc_heap_path(self):
+        # An older module copy cannot free a zone and still returns to its
+        # title screen on a second create(): no buffer is handed to it.
+        class _Engine:
+            def __init__(self):
+                self.created = None
+
+            def create(self, wad, mb, config_dir=None):
+                self.created = (wad, mb, config_dir)
+
+            def surface(self, *args):
+                pass
+
+        core = sys.modules.get("mpos_core")
+        saved = core
+        sys.modules.pop("mpos_core", None)
+        try:
+            engine = doom._NatmodEngine()
+            engine._doom = _Engine()
+            surface = _FakeSurface(width=doom.GAME_WIDTH,
+                                   height=doom.GAME_HEIGHT)
+            engine.start(
+                doom._WadSource("doom1.wad", 10, path="doom1.wad"), surface)
+            self.assertIsNone(engine._zone)
+            self.assertEqual(len(engine._doom.created), 3)
+        finally:
+            if saved is not None:
+                sys.modules["mpos_core"] = saved
 
     def test_the_module_mixes_into_the_hosts_buffer(self):
         if natmod is None:
@@ -559,6 +883,266 @@ class TestNatmodEngine(unittest.TestCase):
         self.assertIsNone(engine._present)
 
 
+class _FakePlatform:
+    """Just the naming call the Doom lookup makes on mpos.platform."""
+
+    def __init__(self, names):
+        self._names = list(names)
+
+    def engine_names(self):
+        return list(self._names)
+
+
+class _Intent:
+    def __init__(self, extras=None):
+        self.extras = extras if extras is not None else {}
+
+
+class TestEngineSelection(unittest.TestCase):
+    """The engine lookup: platform default, explicit kind, and no fallback."""
+
+    def setUp(self):
+        self._real_platform = doom.mpos_platform
+        self._real_app_directory = doom._app_directory
+        self.directory = "test-doom-engines"
+        try:
+            for name in os.listdir(self.directory):
+                os.remove(self.directory + "/" + name)
+        except OSError:
+            os.mkdir(self.directory)
+        doom._app_directory = lambda: self.directory
+        doom.mpos_platform = _FakePlatform(
+            ["esp32s3.xip", "module_xtensawin.mpy"])
+
+    def tearDown(self):
+        doom.mpos_platform = self._real_platform
+        doom._app_directory = self._real_app_directory
+        try:
+            for name in os.listdir(self.directory):
+                os.remove(self.directory + "/" + name)
+            os.rmdir(self.directory)
+        except OSError:
+            pass
+
+    def _install(self, name):
+        with open(self.directory + "/" + name, "wb") as output:
+            output.write(b"engine")
+
+    def test_the_platform_default_keeps_its_order(self):
+        self._install("esp32s3.xip")
+        self._install("module_xtensawin.mpy")
+        self.assertEqual(doom.find_engine()[1], "esp32s3.xip")
+
+    def test_core_selects_only_the_xip(self):
+        self._install("esp32s3.xip")
+        self._install("module_xtensawin.mpy")
+        path, name = doom.find_engine("core")
+        self.assertEqual(name, "esp32s3.xip")
+        self.assertTrue(path.endswith("esp32s3.xip"))
+
+    def test_natmod_selects_only_the_module(self):
+        self._install("esp32s3.xip")
+        self._install("module_xtensawin.mpy")
+        path, name = doom.find_engine("natmod")
+        self.assertEqual(name, "module_xtensawin.mpy")
+        self.assertTrue(path.endswith("module_xtensawin.mpy"))
+
+    def test_a_missing_requested_engine_raises_instead_of_falling_back(self):
+        self._install("esp32s3.xip")
+        with self.assertRaises(RuntimeError) as raised:
+            doom.find_engine("natmod")
+        self.assertIn("PSRAM natmod", str(raised.exception))
+        self.assertIn("not installed", str(raised.exception))
+
+        os.remove(self.directory + "/esp32s3.xip")
+        self._install("module_xtensawin.mpy")
+        with self.assertRaises(RuntimeError):
+            doom.find_engine("core")
+
+    def test_an_unknown_engine_kind_is_rejected(self):
+        self._install("esp32s3.xip")
+        with self.assertRaises(RuntimeError) as raised:
+            doom.find_engine("wrong-engine")
+        self.assertIn("unknown Doom engine", str(raised.exception))
+        with self.assertRaises(RuntimeError) as raised:
+            doom._make_engine("wrong-engine")
+        self.assertIn("unknown Doom engine", str(raised.exception))
+
+    def test_available_engines_lists_what_is_installed(self):
+        self.assertEqual(doom.available_engines(), [])
+        self._install("esp32s3.xip")
+        self.assertEqual(doom.available_engines(), ["core"])
+        self._install("module_xtensawin.mpy")
+        self.assertEqual(doom.available_engines(), ["core", "natmod"])
+        os.remove(self.directory + "/esp32s3.xip")
+        self.assertEqual(doom.available_engines(), ["natmod"])
+
+    def _engine_on_platform(self, platform, installed):
+        self._install(installed)
+        real_sys = doom.sys
+        real_core = doom._CoreEngine
+        real_natmod = doom._NatmodEngine
+
+        class FakeSys:
+            pass
+
+        class FakeCore:
+            kind = "core"
+
+            def __init__(self, preferred=None):
+                self.preferred = preferred
+
+        class FakeNatmod:
+            kind = "natmod"
+
+            def __init__(self, preferred=None):
+                self.preferred = preferred
+
+        FakeSys.platform = platform
+        doom.sys = FakeSys()
+        doom._CoreEngine = FakeCore
+        doom._NatmodEngine = FakeNatmod
+        try:
+            return doom._make_engine()
+        finally:
+            doom.sys = real_sys
+            doom._CoreEngine = real_core
+            doom._NatmodEngine = real_natmod
+
+    def test_a_lone_natmod_is_used_on_a_badge(self):
+        engine = self._engine_on_platform("esp32", "module_xtensawin.mpy")
+        self.assertEqual(engine.kind, "natmod")
+        self.assertEqual(engine.preferred, "natmod")
+
+    def test_a_lone_core_is_used_on_a_desktop(self):
+        engine = self._engine_on_platform("linux", "esp32s3.xip")
+        self.assertEqual(engine.kind, "core")
+        self.assertEqual(engine.preferred, "core")
+
+
+class TestEngineChooser(unittest.TestCase):
+    """The demo chooser appears only when the package carries both engines."""
+
+    def setUp(self):
+        self._real_display = mpos.ui.main_display
+        self._real_native_display = native_activity.NativeDisplay
+        self._real_available = doom.available_engines
+        self._real_make = doom._make_engine
+        self._real_prepare_wad = doom.prepare_wad
+        self._real_prefs_dir = doom.prefs_dir
+        mpos.ui.main_display = _FakeDisplay(240, 320)
+        native_activity.NativeDisplay = _FakeSurface
+        doom.prefs_dir = lambda: "/prefs/com.micropythonos.doom"
+        doom.prepare_wad = lambda intent, loading: _fake_wad()
+        self.preferences = []
+        self.activity = None
+
+    def tearDown(self):
+        if self.activity is not None:
+            if self.activity._chooser:
+                self.activity._clear_chooser()
+            self.activity._chooser_visible = False
+            mpos.ui.task_handler.remove_event_cb(self.activity._drawframe)
+            self.activity.onStop(None)
+            self.activity._clear_hint()
+        doom.available_engines = self._real_available
+        doom._make_engine = self._real_make
+        doom.prepare_wad = self._real_prepare_wad
+        doom.prefs_dir = self._real_prefs_dir
+        native_activity.NativeDisplay = self._real_native_display
+        mpos.ui.main_display = self._real_display
+
+    def _start(self, kinds=("core", "natmod"), extras=None, real_engine=False):
+        doom.available_engines = lambda: list(kinds)
+        if real_engine:
+            doom._make_engine = self._real_make
+        else:
+            def make(preferred=None):
+                engine = _FakeEngine()
+                engine.name = preferred if preferred is not None else "fake"
+                self.preferences.append(preferred)
+                return engine
+            doom._make_engine = make
+        self.activity = doom.Doom()
+        if extras is not None:
+            self.activity.intent = _Intent(extras)
+        self.activity.onCreate()
+
+    def _labels(self, buttons):
+        return [button.get_child(0).get_text() for button in buttons]
+
+    def test_two_engines_show_the_chooser_with_xip_first(self):
+        self._start()
+        self.assertTrue(self.activity._chooser_visible)
+        self.assertIsNone(self.activity.engine)
+        _column, buttons = self.activity._chooser
+        self.assertEqual(self._labels(buttons), ["Flash XIP", "PSRAM natmod"])
+        self.assertEqual(buttons[0].get_height(), buttons[1].get_height())
+        self.assertIs(lv.group_get_default().get_focused(), buttons[0])
+
+    def test_a_resume_while_the_chooser_is_visible_keeps_waiting(self):
+        # Returning to the activity must not start the default engine behind
+        # the chooser's back: the player still has to pick one.
+        self._start()
+        self.assertTrue(self.activity._chooser_visible)
+        self.activity.onResume(self.activity.screen)
+        self.assertTrue(self.activity._chooser_visible)
+        self.assertIsNone(self.activity.engine)
+        self.assertEqual(self.preferences, [])
+
+    def test_one_engine_skips_the_chooser(self):
+        self._start(kinds=("core",))
+        self.assertFalse(self.activity._chooser_visible)
+        self.assertEqual(self.preferences, [None])
+        self.assertIsNotNone(self.activity.engine)
+
+    def test_the_xip_button_starts_the_core_engine(self):
+        self._start()
+        self.activity._choose_engine("core")
+        self.assertFalse(self.activity._chooser_visible)
+        self.assertEqual(self.preferences, ["core"])
+        self.assertEqual(self.activity.get_stats()["engine"], "core")
+
+    def test_the_natmod_button_starts_the_native_engine(self):
+        self._start()
+        self.activity._choose_engine("natmod")
+        self.assertFalse(self.activity._chooser_visible)
+        self.assertEqual(self.preferences, ["natmod"])
+        self.assertEqual(self.activity.get_stats()["engine"], "natmod")
+
+    def test_an_explicit_intent_bypasses_the_chooser(self):
+        self._start(extras={"engine": "core"})
+        self.assertFalse(self.activity._chooser_visible)
+        self.assertEqual(self.preferences, ["core"])
+
+    def test_an_invalid_intent_value_is_an_error(self):
+        self._start(extras={"engine": "wrong-engine"}, real_engine=True)
+        self.assertFalse(self.activity._chooser_visible)
+        self.assertIsNotNone(self.activity.error)
+        self.assertIn("unknown Doom engine", str(self.activity.error))
+
+    def test_back_leaves_the_chooser(self):
+        self._start()
+        self.assertFalse(self.activity.onBackPressed(None))
+        self.activity._choose_engine("core")
+        self.assertTrue(self.activity.onBackPressed(None))
+
+    def test_the_chooser_is_not_repeated_for_the_activity(self):
+        self._start()
+        self.activity._choose_engine("core")
+        self.activity.onPause(None)
+        self.activity.onResume(None)
+        self.assertFalse(self.activity._chooser_visible)
+        self.assertEqual(self.preferences, ["core"])
+
+    def test_the_engine_is_named_before_the_controls_hint(self):
+        self._start(extras={"engine": "natmod"})
+        self.assertIn("PSRAM natmod", self.activity.hint.get_text())
+        self.activity.on_frame(time.ticks_add(
+            self.activity._engine_hint_until, 1))
+        self.assertEqual(self.activity.hint.get_text(), doom.HINT_TEXT)
+
+
 class TestDoomOnAHostWithoutAnEngine(unittest.TestCase):
 
     def setUp(self):
@@ -592,7 +1176,7 @@ class TestDoomOnAHostWithoutAnEngine(unittest.TestCase):
         with open(path, "wb") as f:
             f.write(b"IWAD")
         fake = _FakeEngine()
-        doom._make_engine = lambda: fake
+        doom._make_engine = lambda preferred=None: fake
         real_find_wad = doom.find_wad
         doom.find_wad = lambda intent=None: path
         self._start_with()
@@ -606,7 +1190,7 @@ class TestDoomOnAHostWithoutAnEngine(unittest.TestCase):
         self.activity.onPause(None)
 
     def test_a_firmware_without_the_core_says_so(self):
-        def unavailable():
+        def unavailable(preferred=None):
             raise RuntimeError("no Doom engine in this firmware (no mpos_core)")
 
         doom._make_engine = unavailable
@@ -620,7 +1204,7 @@ class TestDoomOnAHostWithoutAnEngine(unittest.TestCase):
         self.assertIsNotNone(self.activity.hint)
 
     def test_a_missing_wad_says_so(self):
-        doom._make_engine = lambda: _FakeEngine()
+        doom._make_engine = lambda preferred=None: _FakeEngine()
         self._real_find_wad = doom.find_wad
         self._real_wad_zip = doom._wad_zip
         doom.find_wad = lambda intent=None: None
@@ -948,6 +1532,152 @@ class TestDoomActivity(unittest.TestCase):
             (doom.KEY_ESCAPE, True), (doom.KEY_ESCAPE, False),
         ])
 
+    # -- menus -------------------------------------------------------------
+
+    def _menu_open(self):
+        self.engine.menu = True
+        self.engine.keys = []
+
+    def test_the_menu_uses_the_tuned_scroll_step(self):
+        self.assertEqual(doom.MENU_SWIPE_STEP, 32)
+        self.assertEqual(self.activity._menu_swipe.step,
+                         doom.MENU_SWIPE_STEP)
+
+    def test_a_menu_tap_activates_the_row_under_the_finger(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 110, 70)
+        self._touch_game(lv.EVENT.RELEASED, 110, 70)
+        self.assertEqual(self.engine.menu_taps, [(110, 70)])
+        # Nothing was fired, used, or turned: the tap belongs to the menu.
+        self.assertEqual(self.engine.keys, [])
+
+    def test_a_menu_drag_scrolls_by_travel_and_does_not_tap(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.PRESSING, 80, 60)
+        self._touch_game(lv.EVENT.PRESSING, 80, 20)
+        self._touch_game(lv.EVENT.RELEASED, 80, 20)
+        self.assertEqual(self.engine.menu_scrolls, [-1, -1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_quick_menu_swipe_still_moves_one_row(self):
+        # The frame loop may see only PRESSED and RELEASED: the release point
+        # is where the finger went, so it still scrolls. The default step is
+        # 32 logical px, so the quick swipe has to travel that far.
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.RELEASED, 80, 68)
+        self.assertEqual(self.engine.menu_scrolls, [-1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_menu_drag_can_reverse_and_stop(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.PRESSING, 80, 68)
+        self._touch_game(lv.EVENT.PRESSING, 80, 100)
+        # Holding still adds nothing, and lifting stops the list.
+        self._touch_game(lv.EVENT.PRESSING, 80, 100)
+        self.assertEqual(self.engine.menu_scrolls, [-1, 1])
+        self._touch_game(lv.EVENT.RELEASED, 80, 100)
+        self.assertEqual(self.engine.menu_scrolls, [-1, 1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_button_side_confirms_in_a_menu(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 240, 90)
+        self._touch_game(lv.EVENT.RELEASED, 240, 90)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False)])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_menu_band_still_toggles_an_open_menu(self):
+        # The top of the button side is the menu/back control, not confirm:
+        # otherwise a menu could only be closed from a keyboard.
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 240, 20)
+        self._touch_game(lv.EVENT.RELEASED, 240, 20)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ESCAPE, True), (doom.KEY_ESCAPE, False)])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_save_slot_tap_goes_to_the_engine_with_its_point(self):
+        self._menu_open()
+        # Save/load rows sit under the main menu area, 16 px apart.
+        self._touch_game(lv.EVENT.PRESSED, 100, 62)
+        self._touch_game(lv.EVENT.RELEASED, 100, 62)
+        self._touch_game(lv.EVENT.PRESSED, 100, 142)
+        self._touch_game(lv.EVENT.RELEASED, 100, 142)
+        self.assertEqual(self.engine.menu_taps, [(100, 62), (100, 142)])
+
+    def test_only_one_finger_drives_an_open_menu(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self.activity.on_touch_finger(
+            1, lv.EVENT.PRESSED, *self._panel(80, 120))
+        self.activity.on_touch_finger(
+            1, lv.EVENT.PRESSING, *self._panel(80, 40))
+        self.assertEqual(self.engine.menu_scrolls, [])
+        self._touch_game(lv.EVENT.RELEASED, 80, 100)
+        self.assertEqual(self.engine.menu_taps, [(80, 100)])
+
+    def test_a_thumb_that_was_walking_keeps_its_zone_in_a_menu(self):
+        # The menu can open under a held thumb (Y with the other hand); the
+        # held thumb must not start driving the list.
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSING, 40, 100)
+        self.assertTrue(self.activity.holds.is_held(doom.KEY_LEFT))
+        self.assertEqual(self.engine.menu_scrolls, [])
+        self._touch_game(lv.EVENT.RELEASED, 40, 100)
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_menu_timer_polls_between_frames(self):
+        # A quick swipe can live in the driver's cache for less than one frame.
+        # The menu timer reads the same cache between frames, and the frame
+        # loop then leaves the panel alone so nothing is seen twice.
+        class _Touch:
+            available = True
+
+            def __init__(self):
+                self.polls = 0
+
+            def poll(self):
+                self.polls += 1
+                return []
+
+        touch = _Touch()
+        self.activity.touch = touch
+        self._menu_open()
+        self.activity._menu_input()
+        self.assertEqual(touch.polls, 1)
+        # The frame loop must not read the same report again.
+        self.activity._poll_touch()
+        self.assertEqual(touch.polls, 1)
+
+        # With the menu closed the timer is idle and the frame loop is back.
+        self.engine.menu = False
+        self.activity._menu_input()
+        self.assertEqual(touch.polls, 1)
+        self.activity._poll_touch()
+        self.assertEqual(touch.polls, 2)
+
+    def test_a_menu_timer_poll_routes_its_events_through_the_menu(self):
+        class _Touch:
+            available = True
+
+            def __init__(self, events):
+                self.events = events
+
+            def poll(self):
+                return list(self.events)
+
+        x, y = self._panel(110, 70)
+        self.activity.touch = _Touch([
+            (0, "pressed", x, y), (0, "released", x, y)])
+        self._menu_open()
+        self.activity._menu_input()
+        self.assertEqual(self.engine.menu_taps, [(110, 70)])
+
     def test_a_thumb_at_the_panel_bottom_is_the_button_side(self):
         # The rotation guard: the panel's bottom edge is Doom's *right*, so it
         # must land in a button band, not on the joystick.
@@ -1047,6 +1777,85 @@ class TestDoomOnTheRealApp(unittest.TestCase):
             if len(colours) > 4:
                 break
         self.assertTrue(len(colours) > 4, "the surface looks blank")
+
+    def _press(self, code, wait=350):
+        self.activity.holds.tap(code)
+        _wait_ms(wait)
+
+    def _start_a_game(self):
+        # From the attract demo: main menu, New Game, episode, skill.
+        for code in (natmod.KEY_ESCAPE, natmod.KEY_ENTER,
+                     natmod.KEY_ENTER, natmod.KEY_ENTER):
+            self._press(code)
+        _wait_ms(800)
+
+    def test_a_save_is_written_overwritten_and_loaded_again(self):
+        # The save paths live in the engine's own storage. They used to be
+        # blocks the collector only knew about through C globals, so a
+        # collection before the slot list was drawn could free them.
+        import gc
+
+        save_dir = doom.prefs_dir() + "/.savegame"
+        slot = save_dir + "/doomsav0.dsg"
+        for path in (slot,):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+        self._start_a_game()
+        gc.collect()
+
+        # F2 is Doom's own "save game" key.
+        self._press(0xBC, 500)          # Save Game
+        self._press(natmod.KEY_ENTER)   # the first slot
+        self._press(natmod.KEY_ENTER)   # confirm the name
+        _wait_ms(1500)
+        self.assertTrue(os.path.exists(slot), "the save slot was not written")
+        handle = open(slot, "rb")
+        try:
+            first = handle.read()
+        finally:
+            handle.close()
+        self.assertTrue(len(first) > 1000, "the save file is short")
+
+        # Saving over the occupied slot removes the old file and renames a
+        # new temporary one into place: both must work, and the level clock
+        # makes the second file different.
+        self._press(0xBC, 500)
+        self._press(natmod.KEY_ENTER)
+        self._press(natmod.KEY_ENTER)
+        _wait_ms(1500)
+        handle = open(slot, "rb")
+        try:
+            second = handle.read()
+        finally:
+            handle.close()
+        self.assertFalse(first == second, "the save was not replaced")
+
+        # Relaunch and load the slot back. The list is read from disk, which
+        # is where the freed save directory used to be dereferenced.
+        while len(screen_stack) > 1:
+            remove_and_stop_current_activity()
+        self.assertTrue(AppManager.start_app("com.micropythonos.doom"))
+        _wait_ms(1500)
+        for entry in screen_stack:
+            if type(entry[0]).__name__ == "Doom":
+                self.activity = entry[0]
+        self.assertIsNotNone(self.activity)
+        _wait_ms(700)
+        self._press(natmod.KEY_ESCAPE, 500)   # the main menu
+        self._press(natmod.KEY_DOWN)          # Options
+        self._press(natmod.KEY_DOWN)          # Load Game
+        self._press(natmod.KEY_ENTER, 500)    # the slot list
+        self._press(natmod.KEY_ENTER, 500)    # the first slot
+
+        frames = self.activity.get_stats()["frames"]
+        _wait_ms(800)
+        self.assertTrue(self.activity.get_stats()["frames"] > frames,
+                        "the game stopped after loading a save")
+        self.assertFalse(self.activity.engine.quit,
+                         "loading a save asked to close the game")
 
     def test_pausing_stops_the_frame_loop(self):
         self.activity.onPause(None)

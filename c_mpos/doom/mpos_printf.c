@@ -459,7 +459,17 @@ int putchar(int c) {
     return c;
 }
 
+#if defined(MPOS_CORE)
+// The core's stdio buffers a savegame's bytes (see core_libc.c) and needs the
+// real flush here; the console has nothing to flush.
+int mpos_core_fflush(void *stream);
+#endif
+
 int fflush(void *stream) {
+#if defined(MPOS_CORE)
+    return mpos_core_fflush(stream);
+#else
     (void)stream;
     return 0;
+#endif
 }

@@ -55,6 +55,24 @@ class TestDoomPackage(unittest.TestCase):
         self.assertEqual(name, "module_x64.mpy")
         self.assertTrue(path.endswith(APP_DIR + "/module_x64.mpy"))
 
+    def test_available_engines_lists_one_engine_for_a_store_package(self):
+        # The shipped package carries one engine per host, so the demo chooser
+        # must never appear for it.
+        if not mpos_platform.engine_names():
+            raise unittest.SkipTest("no Doom engine for this host")
+        self.assertEqual(doom.available_engines(), ["natmod"])
+
+    def test_an_explicit_kind_is_never_swapped_for_the_other(self):
+        # A demo that asked for the flash core must hear it is missing, not
+        # silently get the native module this desktop package carries.
+        if not mpos_platform.engine_names():
+            raise unittest.SkipTest("no Doom engine for this host")
+        with self.assertRaises(RuntimeError) as raised:
+            doom.find_engine("core")
+        self.assertIn("not installed", str(raised.exception))
+        _path, name = doom.find_engine("natmod")
+        self.assertEqual(name, "module_x64.mpy")
+
     def test_manifest_selects_both_platforms(self):
         import json
         with open(APP_DIR + "/MANIFEST.JSON", "rb") as f:

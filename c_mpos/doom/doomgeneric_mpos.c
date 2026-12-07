@@ -9,8 +9,9 @@
 //
 // The contract with Python:
 //
-//   create(wad_path, mb)   boot the engine (doomgeneric_Create) and draw one frame
-//   create_from_memory(buffer, mb)  the same, with the WAD already in RAM
+//   create(wad_path, mb[, config_dir[, zone]])   boot the engine (doomgeneric_Create) and draw one frame
+//   create_from_memory(buffer, mb[, config_dir[, zone]])  the same, with the WAD already in RAM
+//   destroy()              stop the engine and reset its globals for a new create()
 //   clear_wad()            drop the memory WAD reference (before freeing it)
 //   tick(now_ms)           run one engine frame; now_ms is the wall clock
 //   frame()                bytearray (by reference) holding the 320x200 pixels
@@ -26,6 +27,13 @@
 // mpos_libc.c: keep a block (or an object) reachable for the collector.
 extern void mpos_keep(void *ptr, size_t len);
 extern void mpos_keep_obj(mp_obj_t obj);
+// mpos_libc.c: the engine's zone may come from the host, outside the collector.
+extern void mpos_set_zone(void *ptr, size_t size);
+extern int mpos_zone_contains(void *ptr);
+extern void mpos_roots_reset(void);
+extern void mpos_close_files(void);
+// core/core_sound.c: drop voices and cached lumps that point into the zone.
+extern void mpos_sound_reset(void);
 // z_zone.c does not export its type (memzone_t is private to it).
 extern void *mainzone;
 
@@ -56,6 +64,9 @@ void mpos_sound_mix(int16_t *dst, int frames);
 void mpos_sound_module_init(void);
 void mpos_sound_report(void);
 void mpos_music_module_init(void);
+
+/* m_menu.c: declared there, not in m_menu.h. */
+void M_ClearMenus(void);
 
 #define MAX_KEYS 64
 
@@ -177,6 +188,19 @@ static void engine_config(const mp_obj_t *args, size_t n_args) {
     }
 }
 
+// create(wad, mb, config_dir=None, zone=None): the zone buffer is the host's
+// own allocation (mpos_core.buffer), outside the collector, so a collection
+// never scans the engine's megabytes of lump data. Without one - a desktop -
+// the engine falls back to the GC heap, which the collector can still see.
+static void engine_zone(const mp_obj_t *args, size_t n_args) {
+    mpos_set_zone(NULL, 0);
+    if (n_args > 3 && args[3] != mp_const_none) {
+        mp_buffer_info_t zone;
+        mp_get_buffer_raise(args[3], &zone, MP_BUFFER_WRITE);
+        mpos_set_zone(zone.buf, zone.len);
+    }
+}
+
 // 1 when the engine has to boot, 0 when it is already loaded (the module
 // outlives the activity, so a second start goes back to the title screen).
 static int engine_prepare(mp_obj_t mb_obj) {
@@ -227,10 +251,16 @@ static void engine_boot(const char *wad_name) {
     // kept - the collector only marks the head of the block a pointer lands in,
     // and a lump's address is in the middle of the zone's one allocation. Once
     // the zone is marked its interior is scanned, so every lump, screen and
-    // string it references survives with it.
-    mpos_keep(mainzone, 1);
-    mpos_keep(DG_ScreenBuffer,
-              (size_t)DOOMGENERIC_RESX * (size_t)DOOMGENERIC_RESY);
+    // string it references survives with it. A zone the host owns is not a GC
+    // allocation and has nothing to root (and scanning it is exactly the cost
+    // this port is avoiding).
+    if (!mpos_zone_contains(mainzone)) {
+        mpos_keep(mainzone, 1);
+    }
+    if (!mpos_zone_contains(DG_ScreenBuffer)) {
+        mpos_keep(DG_ScreenBuffer,
+                  (size_t)DOOMGENERIC_RESX * (size_t)DOOMGENERIC_RESY);
+    }
     mpos_keep_obj(g_config_obj);
 }
 
@@ -238,11 +268,12 @@ static mp_obj_t create(size_t n_args, const mp_obj_t *args) {
     engine_config(args, n_args);
     W_ClearMemoryFile();
     if (engine_prepare(args[1])) {
+        engine_zone(args, n_args);
         g_wad_obj = args[0];
         engine_boot((char *)mp_obj_str_get_str(args[0]));
     }
     return mp_const_none;
-}static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(create_obj, 2, 3, create);
+}static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(create_obj, 2, 4, create);
 
 // The WAD is already in RAM (the host inflated the bundled zip). Nothing is
 // written to storage and no file is opened for it.
@@ -252,12 +283,13 @@ static mp_obj_t create_from_memory(size_t n_args, const mp_obj_t *args) {
     engine_config(args, n_args);
     W_SetMemoryFile(wad.buf, wad.len);
     if (engine_prepare(args[1])) {
+        engine_zone(args, n_args);
         // Borrowed: the app keeps the buffer alive for as long as it is set.
         g_wad_obj = args[0];
         engine_boot(W_MEMORY_WAD_NAME);
     }
     return mp_const_none;
-}static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(create_from_memory_obj, 2, 3,
+}static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(create_from_memory_obj, 2, 4,
                                            create_from_memory);
 
 // Drop the engine's reference to the buffer, so the host can free it without
@@ -267,6 +299,55 @@ static mp_obj_t clear_wad(void) {
     W_ClearMemoryFile();
     return mp_const_none;
 }static MP_DEFINE_CONST_FUN_OBJ_0(clear_wad_obj, clear_wad);
+
+// destroy(): end the session and leave the module ready for a fresh create().
+//
+// The engine's zone (and the lumps in it) can belong to the host, so this does
+// not free it: the Python side frees the buffer it handed in. Everything the
+// engine itself allocated, and every global the engine modified, goes back to
+// its boot state - a second create() runs the full engine_boot() path again,
+// not the old D_StartTitle() shortcut on top of dead state.
+static mp_obj_t destroy(void) {
+    void *zone = mainzone;
+    void *screen = DG_ScreenBuffer;
+    const int external_zone = mpos_zone_contains(zone);
+
+    // Presentation is off before the surface and the callback go away.
+    g_target = NULL;
+    g_target_width = 0;
+    g_target_height = 0;
+    g_band_rows = 0;
+    g_present_cb = mp_const_none;
+
+    W_ClearMemoryFile();
+    mpos_close_files();
+    mpos_sound_reset();
+    g_wad_obj = mp_const_none;
+    g_config_obj = mp_const_none;
+    g_created = 0;
+    g_have_start = 0;
+    g_key_head = 0;
+    g_key_tail = 0;
+    g_palette_ready = 0;
+    mpos_quit_requested = 0;
+
+    // Zero every engine global and restore the initialised tables. This also
+    // clears mainzone, DG_ScreenBuffer and the engine's own file pointers.
+    doom_reset_all_data();
+
+    // The framebuffer is a GC allocation until the engine first draws; after
+    // that it is a lump inside the zone, which the host or the block above
+    // already covers.
+    if (screen != NULL && !mpos_zone_contains(screen)) {
+        m_free(screen);
+    }
+    if (zone != NULL && !external_zone) {
+        m_free(zone);
+    }
+    mpos_roots_reset();
+    mpos_set_zone(NULL, 0);
+    return mp_const_none;
+}static MP_DEFINE_CONST_FUN_OBJ_0(destroy_obj, destroy);
 
 static void present_frame(void);
 
@@ -567,6 +648,27 @@ static mp_obj_t quit_requested(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(quit_requested_obj, quit_requested);
 
+static mp_obj_t menu_active(void) {
+    return mp_obj_new_bool(mpos_menu_active());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(menu_active_obj, menu_active);
+
+static mp_obj_t menu_item(void) {
+    return mp_obj_new_int(mpos_menu_item());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(menu_item_obj, menu_item);
+
+static mp_obj_t menu_tap(mp_obj_t x_obj, mp_obj_t y_obj) {
+    return mp_obj_new_bool(mpos_menu_tap((int)mp_obj_get_int(x_obj),
+                                         (int)mp_obj_get_int(y_obj)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(menu_tap_obj, menu_tap);
+
+static mp_obj_t menu_scroll(mp_obj_t steps_obj) {
+    return mp_obj_new_bool(mpos_menu_scroll((int)mp_obj_get_int(steps_obj)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(menu_scroll_obj, menu_scroll);
+
 extern void mpos_globals_init(void);
 
 mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *args) {
@@ -580,6 +682,7 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
     mp_store_global(MP_QSTR_create_from_memory,
                     MP_OBJ_FROM_PTR(&create_from_memory_obj));
     mp_store_global(MP_QSTR_clear_wad, MP_OBJ_FROM_PTR(&clear_wad_obj));
+    mp_store_global(MP_QSTR_destroy, MP_OBJ_FROM_PTR(&destroy_obj));
     mp_store_global(MP_QSTR_tick, MP_OBJ_FROM_PTR(&tick_obj));
     mp_store_global(MP_QSTR_frame, MP_OBJ_FROM_PTR(&frame_obj));
     mp_store_global(MP_QSTR_palette, MP_OBJ_FROM_PTR(&palette_obj));
@@ -590,6 +693,10 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
     mp_store_global(MP_QSTR_debug_state, MP_OBJ_FROM_PTR(&debug_state_obj));
     mp_store_global(MP_QSTR_height, MP_OBJ_FROM_PTR(&height_obj));
     mp_store_global(MP_QSTR_quit_requested, MP_OBJ_FROM_PTR(&quit_requested_obj));
+    mp_store_global(MP_QSTR_menu_active, MP_OBJ_FROM_PTR(&menu_active_obj));
+    mp_store_global(MP_QSTR_menu_item, MP_OBJ_FROM_PTR(&menu_item_obj));
+    mp_store_global(MP_QSTR_menu_tap, MP_OBJ_FROM_PTR(&menu_tap_obj));
+    mp_store_global(MP_QSTR_menu_scroll, MP_OBJ_FROM_PTR(&menu_scroll_obj));
     mp_store_global(MP_QSTR_audio_mix, MP_OBJ_FROM_PTR(&audio_mix_obj));
 
     mp_store_global(MP_QSTR_KEY_LEFT, MP_OBJ_NEW_SMALL_INT(KEY_LEFTARROW));

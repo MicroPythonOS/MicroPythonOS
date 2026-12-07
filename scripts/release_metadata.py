@@ -56,8 +56,8 @@ def log(message):
     print(message, flush=True)
 
 
-def changelog_section(version):
-    text = CHANGELOG.read_text()
+def changelog_section(version, path=None):
+    text = Path(path or CHANGELOG).read_text()
     heading = "%s\n%s\n" % (version, "=" * len(version))
     if heading not in text:
         raise ReleaseError("CHANGELOG.md has no '%s' section" % version)

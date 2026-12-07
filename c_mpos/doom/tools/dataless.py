@@ -37,9 +37,10 @@ STORAGE = {"static", "extern", "typedef", "register", "auto", "inline"}
 # not be rewritten, or the init function references something that was compiled
 # out. tools/checkcompile.sh fails when upstream grows another one.
 INACTIVE = {
-    "p_doors": {"slideFrameNames"},
+    "p_doors": {"slideFrameNames", "slideFrames"},
     "statdump": {"discovered_gamemission", "player_colors"},
-    "i_cdmus": {"cd_handle", "startup_error"},
+    "w_wad": {"info", "profilecount"},
+    "i_cdmus": {"cd_handle", "startup_error", "cd_name"},
     "i_joystick": {"joystick"},
     "dstrings": {"endmsg"},
     # Windows registry search: inside `#if defined(_WIN32)`.
@@ -371,7 +372,7 @@ def first_top_level(text, start, targets):
     return found
 
 
-def hoist_block_statics(body, function, inits, hoisted):
+def hoist_block_statics(body, function, inits, hoisted, resets):
     """Move function-scope `static` variables to file scope.
 
     A natmod accepts no static BSS and no data section, so a `static` inside a
@@ -434,6 +435,7 @@ def hoist_block_statics(body, function, inits, hoisted):
                                    % (base, star_text, lifted, dims, init.strip()))
                     hoisted.append("%s %s%s%s;" % (base, star_text, lifted, dims))
                     inits.append(lifted)
+                resets.append(lifted)
                 renames.append((name, lifted))
             spans.append((i - len(statement), semi + 1))
             continue
@@ -462,6 +464,7 @@ def transform_file(path, out_path, stem):
     out = []
     cursor = 0
     inits = []
+    resets = []
     renames = []
     conditional = 0
     i = 0
@@ -529,7 +532,8 @@ def transform_file(path, out_path, stem):
                     function = name_match.group(1)
                 hoisted = []
                 body = text[brace:end]
-                new_body = hoist_block_statics(body, function, inits, hoisted)
+                new_body = hoist_block_statics(body, function, inits, hoisted,
+                                               resets)
                 if hoisted:
                     out.append(text[cursor:start])
                     out.append("\n/* dataless.py: hoisted from %s */\n" % function)
@@ -580,16 +584,18 @@ def transform_file(path, out_path, stem):
                         (" = " + init.strip()) if init else ""))
                 elif init is None or is_zero_initialiser(init):
                     pieces.append("%s %s%s%s;" % (base, star_text, public, dims))
+                    resets.append(public)
                 else:
                     try:
                         dims = resolve_empty_dims(dims, init)
                     except Skipped as exc:
-                        return None, ["%s: %s: %r" % (
+                        return None, None, ["%s: %s: %r" % (
                             os.path.basename(path), exc, statement.strip()[:70])]
                     pieces.append("static %s %sconst %s_init%s = %s;\n%s %s%s%s;"
                                   % (base, star_text, public, dims, init.strip(),
                                      base, star_text, public, dims))
                     inits.append(public)
+                    resets.append(public)
             replacement = "\n".join(pieces)
 
         out.append(text[cursor:start])
@@ -603,36 +609,60 @@ def transform_file(path, out_path, stem):
     # before, so every use is in here.
     for name, public in renames:
         result = replace_identifier(result, name, public)
+    if inits or resets:
+        result += "\n#include <string.h>\n"
     if inits:
         result += (
             "\n/* dataless.py: initialised data copied into BSS at module load */\n"
-            "#include <string.h>\n"
             "void doom_init_data_%s(void) {\n" % stem)
         for name in inits:
             result += "    memcpy(&%s, &%s_init, sizeof(%s));\n" % (name, name, name)
         result += "}\n"
+    if resets:
+        # Zeroing has to happen before the init-copy, and only touches the
+        # engine's own mutable globals (const tables are rodata and stay).
+        unique = []
+        for name in resets:
+            if name not in unique:
+                unique.append(name)
+        result += (
+            "\n/* dataless.py: boot state for a second engine start */\n"
+            "void doom_reset_data_%s(void) {\n" % stem)
+        for name in unique:
+            result += "    memset(&%s, 0, sizeof(%s));\n" % (name, name)
+        if inits:
+            result += "    doom_init_data_%s();\n" % stem
+        result += "}\n"
+        resets = unique
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as handle:
         handle.write(result)
-    return inits, []
+    return inits, resets, []
 
 
-def write_registry(out_dir, stems):
-    """One function that runs every file's init-copy, called once at load."""
+def write_registry(out_dir, init_stems, reset_stems):
+    """The functions that boot and reset every compiled file's global data."""
     header = os.path.join(out_dir, "doom_data_init.h")
     source = os.path.join(out_dir, "doom_data_init.c")
     with open(header, "w") as handle:
         handle.write(
-            "// Generated by dataless.py: run every file's initialised-data copy.\n"
+            "// Generated by dataless.py: boot and reset the engine's global data.\n"
             "#ifndef DOOM_DATA_INIT_H\n#define DOOM_DATA_INIT_H\n"
-            "void doom_init_all_data(void);\n#endif\n")
+            "void doom_init_all_data(void);\n"
+            "void doom_reset_all_data(void);\n#endif\n")
     with open(source, "w") as handle:
         handle.write("// Generated by dataless.py.\n")
-        for stem in stems:
+        for stem in init_stems:
             handle.write("void doom_init_data_%s(void);\n" % stem)
+        for stem in reset_stems:
+            handle.write("void doom_reset_data_%s(void);\n" % stem)
         handle.write("void doom_init_all_data(void) {\n")
-        for stem in stems:
+        for stem in init_stems:
             handle.write("    doom_init_data_%s();\n" % stem)
+        handle.write("}\n")
+        handle.write("void doom_reset_all_data(void) {\n")
+        for stem in reset_stems:
+            handle.write("    doom_reset_data_%s();\n" % stem)
         handle.write("}\n")
 
 
@@ -700,22 +730,27 @@ def main():
     names = []
     total_inits = 0
     inited = []
+    resettable = []
     for name in sorted(os.listdir(src_dir)):
         if not name.endswith(".c"):
             continue
         path = os.path.join(src_dir, name)
         stem = os.path.splitext(name)[0]
-        inits, errors = transform_file(path, os.path.join(out_dir, name), stem)
+        inits, resets, errors = transform_file(
+            path, os.path.join(out_dir, name), stem)
         if errors:
             problems.extend(errors)
             continue
         total_inits += len(inits)
         names.append(stem)
-        if inits and (not only or stem in only):
-            inited.append(stem)
-    write_registry(out_dir, inited)
-    print("GENERATED %d files, %d initialisers in %d files" % (
-        len(names), total_inits, len(inited)))
+        if not only or stem in only:
+            if inits:
+                inited.append(stem)
+            if resets:
+                resettable.append(stem)
+    write_registry(out_dir, inited, resettable)
+    print("GENERATED %d files, %d initialisers in %d files, %d resettable" % (
+        len(names), total_inits, len(inited), len(resettable)))
     if problems:
         print("PROBLEMS (%d):" % len(problems))
         for problem in problems:

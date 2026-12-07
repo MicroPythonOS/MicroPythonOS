@@ -367,11 +367,43 @@ void *mpos_calloc(size_t nmemb, size_t size) {
     return ptr;
 }
 
+// The engine's zone can be handed in by the host as a buffer outside the
+// collector (mpos_core.buffer), because a 3MB GC block makes every collection
+// scan it. Only the one allocation of exactly that size is served from the
+// buffer; everything else still comes from the GC heap. Globals, not statics:
+// a native module has no static BSS.
+void *g_zone_ptr;
+size_t g_zone_size;
+int g_zone_used;
+
+void mpos_set_zone(void *ptr, size_t size) {
+    g_zone_ptr = ptr;
+    g_zone_size = size;
+    g_zone_used = 0;
+}
+
+int mpos_zone_contains(void *ptr) {
+    if (g_zone_ptr == NULL || ptr == NULL) {
+        return 0;
+    }
+    uintptr_t address = (uintptr_t)ptr;
+    uintptr_t first = (uintptr_t)g_zone_ptr;
+    return address >= first && address < first + g_zone_size;
+}
+
 void *mpos_malloc(size_t size) {
+    if (g_zone_ptr != NULL && !g_zone_used && size == g_zone_size) {
+        g_zone_used = 1;
+        return g_zone_ptr;
+    }
     return m_malloc(size);
 }
 
 void mpos_free(void *ptr) {
+    // A buffer the host owns is never handed back here: Python frees it.
+    if (mpos_zone_contains(ptr)) {
+        return;
+    }
     m_free(ptr);
 }
 
@@ -490,6 +522,13 @@ void mpos_keep_obj(mp_obj_t obj) {
     mp_obj_list_append(g_roots, obj);
 }
 
+// Drop every engine root. A stopped engine has no zone, no screen and no config
+// left to protect, and keeping them would root the next session's freed blocks.
+void mpos_roots_reset(void) {
+    g_roots = mp_obj_new_list(0, NULL);
+    mp_store_global(MP_QSTR__roots, g_roots);
+}
+
 static mpos_file_t *mpos_file_slot(void *stream) {
     uintptr_t address = (uintptr_t)stream;
     uintptr_t first = (uintptr_t)g_files;
@@ -508,12 +547,36 @@ static void mpos_file_release(mpos_file_t *file) {
     file->used = 0;
 }
 
+// A host whose nlr is built on setjmp (the ESP32 port) puts nlr_push_tail in
+// the dynruntime's nlr_push slot and setjmp in its own slot: the two halves of
+// the macro the firmware itself uses. Calling only the first half leaves the
+// jump buffer uninitialised, so the first Python exception longjmps through a
+// zeroed stack pointer and resets the badge. The second half has to be called
+// from the function that catches, because a setjmp context dies with the
+// frame that created it - hence a macro rather than a helper.
+typedef struct {
+    void *prev;
+    void *ret_val;
+    // Room for a jmp_buf: 68 bytes on Xtensa/newlib, 200 on x86-64 glibc.
+    // Only the setjmp half of the port uses it, but it must not be short.
+    uint8_t jump[256];
+} mpos_nlr_t;
+
+// A port without setjmp (the unix build) has the whole push in nlr_push and
+// returns the status there; a setjmp port has the tail in that slot and needs
+// the firmware's setjmp called from this frame. Only one branch is evaluated.
+#define MPOS_NLR_PUSH(nlr)                                              \
+    (mp_fun_table.setjmp_ != NULL                                       \
+         ? (mp_fun_table.nlr_push((nlr_buf_t *) (void *) (nlr)),        \
+            ((int (*)(void *)) (uintptr_t) mp_fun_table.setjmp_)((nlr)->jump)) \
+         : (int) mp_fun_table.nlr_push((nlr_buf_t *) (void *) (nlr)))
+
 static mp_obj_t mpos_open_file(const char *path, const char *mode) {
     // C code expects fopen() to return NULL for a missing file, and Doom opens
     // plenty of optional files. MicroPython's open() raises instead, so catch
     // the exception here rather than letting it unwind through the engine.
-    nlr_buf_t nlr;
-    if (mp_fun_table.nlr_push(&nlr) != 0) {
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
         return mp_const_none;
     }
     // `mp_load_global("open")` only searches the module's globals (no builtins
@@ -553,13 +616,13 @@ static mpos_file_t *mpos_file_wrap(mp_obj_t file_obj) {
     // Read-only files (a WAD) do not support write, and get_stream_raise
     // would raise for them: try read+write, then read alone.
     const mp_stream_p_t *stream = NULL;
-    nlr_buf_t nlr;
-    if (mp_fun_table.nlr_push(&nlr) == 0) {
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) == 0) {
         stream = mp_fun_table.get_stream_raise(
             file_obj, MP_STREAM_OP_READ | MP_STREAM_OP_WRITE);
         mp_fun_table.nlr_pop();
     } else {
-        if (mp_fun_table.nlr_push(&nlr) == 0) {
+        if (MPOS_NLR_PUSH(&nlr) == 0) {
             stream = mp_fun_table.get_stream_raise(
                 file_obj, MP_STREAM_OP_READ);
             mp_fun_table.nlr_pop();
@@ -587,11 +650,28 @@ int mpos_fclose(void *stream) {
     if (file == NULL) {
         return 0;
     }
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
+        mpos_file_release(file);
+        return -1;
+    }
     mp_obj_t close_args[2];
     mp_load_method(file->handle, MP_QSTR_close, close_args);
     mp_fun_table.call_method_n_kw(0, 0, close_args);
+    mp_fun_table.nlr_pop();
     mpos_file_release(file);
     return 0;
+}
+
+// A session that ends mid-game can leave lump files open; the wrappers and the
+// Python file objects behind them belong to this module, not to the zone the
+// host is about to free.
+void mpos_close_files(void) {
+    for (int i = 0; i < MPOS_MAX_FILES; i++) {
+        if (g_files[i].used) {
+            mpos_fclose(&g_files[i]);
+        }
+    }
 }
 
 size_t mpos_fread(void *ptr, size_t size, size_t nmemb, void *stream) {
@@ -627,11 +707,16 @@ int mpos_fseek(void *stream, long offset, int whence) {
     if (file == NULL) {
         return -1;
     }
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
+        return -1;
+    }
     mp_obj_t seek_args[4];
     mp_load_method(file->handle, MP_QSTR_seek, seek_args);
     seek_args[2] = mp_obj_new_int(offset);
     seek_args[3] = mp_obj_new_int(whence);
     mp_fun_table.call_method_n_kw(2, 0, seek_args);
+    mp_fun_table.nlr_pop();
     return 0;
 }
 
@@ -640,29 +725,95 @@ long mpos_ftell(void *stream) {
     if (file == NULL) {
         return -1;
     }
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
+        return -1;
+    }
     mp_obj_t tell_args[2];
     mp_load_method(file->handle, MP_QSTR_tell, tell_args);
     mp_obj_t pos_obj = mp_fun_table.call_method_n_kw(0, 0, tell_args);
+    mp_fun_table.nlr_pop();
     if (pos_obj == mp_const_none) {
         return -1;
     }
     return (long)mp_obj_get_int(pos_obj);
 }
 
+// -- directory and path operations -------------------------------------------
+//
+// Doom builds its own save paths and calls remove()/rename()/mkdir() on them.
+// MicroPython's os module raises where the C library returns -1, so each of
+// these keeps the exception inside the call and reports it as an error code.
+
+static mp_obj_t mpos_os_function(qstr name) {
+    mp_obj_t os_module = mp_import_name(MP_QSTR_os, mp_const_none,
+                                        MP_OBJ_NEW_SMALL_INT(0));
+    return mp_load_attr(os_module, name);
+}
+
+static int mpos_is_directory(const char *path) {
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
+        return 0;
+    }
+    mp_obj_t args[1];
+    args[0] = mp_obj_new_str(path, mpos_strnlen(path, 512));
+    mp_obj_t result = mp_call_function_n_kw(
+        mpos_os_function(MP_QSTR_stat), 1, 0, args);
+    mp_obj_t mode = mp_obj_subscr(result, mp_obj_new_int(0), MP_OBJ_NULL);
+    mp_fun_table.nlr_pop();
+    return (mp_obj_get_int(mode) & 0x4000) != 0;
+}
+
 int mpos_remove(const char *path) {
-    (void)path;
-    return -1;
+    if (path == NULL) {
+        return -1;
+    }
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
+        return -1;
+    }
+    mp_obj_t args[1];
+    args[0] = mp_obj_new_str(path, mpos_strnlen(path, 512));
+    mp_call_function_n_kw(mpos_os_function(MP_QSTR_remove),
+                                    1, 0, args);
+    mp_fun_table.nlr_pop();
+    return 0;
 }
 
 int mpos_rename(const char *oldpath, const char *newpath) {
-    (void)oldpath;
-    (void)newpath;
-    return -1;
+    if (oldpath == NULL || newpath == NULL) {
+        return -1;
+    }
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
+        return -1;
+    }
+    mp_obj_t args[2];
+    args[0] = mp_obj_new_str(oldpath, mpos_strnlen(oldpath, 512));
+    args[1] = mp_obj_new_str(newpath, mpos_strnlen(newpath, 512));
+    mp_call_function_n_kw(mpos_os_function(MP_QSTR_rename),
+                                    2, 0, args);
+    mp_fun_table.nlr_pop();
+    return 0;
 }
 
 int mpos_mkdir(const char *path, int mode) {
     (void)mode;
-    (void)path;
+    if (path == NULL) {
+        return -1;
+    }
+    mpos_nlr_t nlr;
+    if (MPOS_NLR_PUSH(&nlr) != 0) {
+        // os.mkdir raises when the directory is already there, which C callers
+        // take as success; a real failure is not a directory afterwards.
+        return mpos_is_directory(path) ? 0 : -1;
+    }
+    mp_obj_t args[1];
+    args[0] = mp_obj_new_str(path, mpos_strnlen(path, 512));
+    mp_call_function_n_kw(mpos_os_function(MP_QSTR_mkdir),
+                                    1, 0, args);
+    mp_fun_table.nlr_pop();
     return 0;
 }
 

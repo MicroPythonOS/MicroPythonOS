@@ -517,7 +517,10 @@ void M_ReadSaveStrings(void)
             LoadMenu[i].status = 0;
             continue;
         }
-	fread(&savegamestrings[i], 1, SAVESTRINGSIZE, handle);
+        // A short read (or a slot file without a terminator) must not leave
+        // the menu drawing whatever followed the name in the array.
+        memset(savegamestrings[i], 0, SAVESTRINGSIZE);
+	fread(&savegamestrings[i], 1, SAVESTRINGSIZE - 1, handle);
 	fclose(handle);
 	LoadMenu[i].status = 1;
     }
@@ -1411,6 +1414,28 @@ static boolean IsNullKey(int key)
         || key == KEY_SCRLCK || key == KEY_NUMLOCK;
 }
 
+// The forward action, shared by the Enter key and a tap on a menu row. A
+// "slider" row (status 2) takes a direction instead of a choice, because that
+// is what its routine expects.
+static void M_ActivateItem(int direction)
+{
+    if (currentMenu->menuitems[itemOn].routine &&
+        currentMenu->menuitems[itemOn].status)
+    {
+        currentMenu->lastOn = itemOn;
+        if (currentMenu->menuitems[itemOn].status == 2)
+        {
+            currentMenu->menuitems[itemOn].routine(direction);   // arrow
+            S_StartSound(NULL,sfx_stnmov);
+        }
+        else
+        {
+            currentMenu->menuitems[itemOn].routine(itemOn);
+            S_StartSound(NULL,sfx_pistol);
+        }
+    }
+}
+
 //
 // CONTROL PANEL
 //
@@ -1826,21 +1851,7 @@ boolean M_Responder (event_t* ev)
     {
         // Activate menu item
 
-	if (currentMenu->menuitems[itemOn].routine &&
-	    currentMenu->menuitems[itemOn].status)
-	{
-	    currentMenu->lastOn = itemOn;
-	    if (currentMenu->menuitems[itemOn].status == 2)
-	    {
-		currentMenu->menuitems[itemOn].routine(1);      // right arrow
-		S_StartSound(NULL,sfx_stnmov);
-	    }
-	    else
-	    {
-		currentMenu->menuitems[itemOn].routine(itemOn);
-		S_StartSound(NULL,sfx_pistol);
-	    }
-	}
+	M_ActivateItem(1);
 	return true;
     }
     else if (key == key_menu_activate)
@@ -2126,5 +2137,100 @@ void M_Init (void)
     }
 
     //opldev = M_CheckParm("-opldev") > 0;
+}
+
+//
+// Touch menus (the host's finger, not a keyboard)
+//
+
+int mpos_menu_active(void)
+{
+    return menuactive ? 1 : 0;
+}
+
+// The row the cursor is on, for a host that draws its own highlight or a test
+// that checks navigation. -1 when no menu is up.
+int mpos_menu_item(void)
+{
+    return menuactive ? itemOn : -1;
+}
+
+// The row a screen point is on, or -1. Rows start at the top of the skull,
+// five pixels above the text, so a tap centred on the drawn text hits it.
+static int M_MenuRowAt(int y)
+{
+    int row;
+
+    if (currentMenu == NULL || y < currentMenu->y - 5)
+	return -1;
+    row = (y - (currentMenu->y - 5)) / LINEHEIGHT;
+    if (row < 0 || row >= currentMenu->numitems)
+	return -1;
+    return row;
+}
+
+// A touch that did not turn into a drag: activate the row under the point.
+// Returns 1 whenever a menu is up, whatever the point hit, so a touch on a
+// menu never falls through to the game controls.
+int mpos_menu_tap(int x, int y)
+{
+    int row;
+    int status;
+
+    if (!menuactive)
+	return 0;
+    // While a name is being typed or a message waits for a key, the button
+    // side confirms through the key queue; it must not activate another row.
+    if (saveStringEnter || messageToPrint)
+	return 1;
+    row = M_MenuRowAt(y);
+    if (row < 0)
+	return 1;
+    status = currentMenu->menuitems[row].status;
+    if (status == -1)
+	return 1;
+    if (itemOn != row)
+    {
+	itemOn = row;
+	S_StartSound(NULL,sfx_pstop);
+    }
+    if (status != 0)
+    {
+	// A slider has no single "activate": the left half of the row moves it
+	// one step down and the right half one step up, so both directions stay
+	// reachable with one finger.
+	M_ActivateItem(x < currentMenu->x + 40 ? 0 : 1);
+    }
+    return 1;
+}
+
+// Move the cursor by the rows a drag crossed. The ends clamp instead of
+// wrapping: a long swipe that runs off the bottom must not jump to the top.
+int mpos_menu_scroll(int steps)
+{
+    int direction = steps > 0 ? 1 : -1;
+    int count = steps > 0 ? steps : -steps;
+    int index;
+
+    if (!menuactive)
+	return 0;
+    if (saveStringEnter || messageToPrint || currentMenu == NULL)
+	return 1;
+    for (index = 0; index < count; index++)
+    {
+	int next = itemOn;
+	int guard = currentMenu->numitems;
+	do
+	{
+	    next += direction;
+	    if (next < 0 || next >= currentMenu->numitems)
+		return 1;
+	} while (currentMenu->menuitems[next].status == -1 && --guard > 0);
+	if (currentMenu->menuitems[next].status == -1)
+	    return 1;
+	itemOn = next;
+	S_StartSound(NULL,sfx_pstop);
+    }
+    return 1;
 }
 

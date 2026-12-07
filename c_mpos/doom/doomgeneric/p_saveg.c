@@ -40,40 +40,37 @@ FILE *save_stream;
 int savegamelength;
 boolean savegame_error;
 
+// The save paths live in the engine's own storage, not in a block the host's
+// collector owns: the engine keeps these pointers in C globals, which the
+// collector does not scan, so a collection between opening the menu and
+// opening a slot would leave them dangling. Two buffers because
+// G_DoSaveGame() holds the temporary and the slot path at the same time.
+
+char savegame_temp_path[SAVEGAME_PATH_MAX];
+char savegame_slot_path[SAVEGAME_PATH_MAX];
+
 // Get the filename of a temporary file to write the savegame to.  After
 // the file has been successfully saved, it will be renamed to the 
 // real file.
 
 char *P_TempSaveGameFile(void)
 {
-    static char *filename = NULL;
-
-    if (filename == NULL)
-    {
-        filename = M_StringJoin(savegamedir, "temp.dsg", NULL);
-    }
-
-    return filename;
+    M_snprintf(savegame_temp_path, sizeof(savegame_temp_path),
+               "%stemp.dsg", savegamedir);
+    return savegame_temp_path;
 }
 
 // Get the filename of the save game file to use for the specified slot.
 
 char *P_SaveGameFile(int slot)
 {
-    static char *filename = NULL;
-    static size_t filename_size = 0;
     char basename[32];
 
-    if (filename == NULL)
-    {
-        filename_size = strlen(savegamedir) + 32;
-        filename = malloc(filename_size);
-    }
-
     DEH_snprintf(basename, 32, SAVEGAMENAME "%d.dsg", slot);
-    M_snprintf(filename, filename_size, "%s%s", savegamedir, basename);
+    M_snprintf(savegame_slot_path, sizeof(savegame_slot_path),
+               "%s%s", savegamedir, basename);
 
-    return filename;
+    return savegame_slot_path;
 }
 
 // Endian-safe integer read/write functions

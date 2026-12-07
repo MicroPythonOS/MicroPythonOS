@@ -1547,6 +1547,8 @@ void G_LoadGame (char* name)
 #define VERSIONSIZE		16 
 
 
+void M_StartMessage(char *string, void *routine, boolean input);
+
 void G_DoLoadGame (void) 
 {
     int savedleveltime;
@@ -1582,7 +1584,11 @@ void G_DoLoadGame (void)
     P_UnArchiveSpecials (); 
  
     if (!P_ReadSaveGameEOF())
-	I_Error ("Bad savegame");
+    {
+        fclose(save_stream);
+        M_StartMessage("Load failed:\ncorrupt savegame", NULL, false);
+        return;
+    }
 
     fclose(save_stream);
     
@@ -1609,11 +1615,29 @@ G_SaveGame
     sendsave = true;
 }
 
+// A save that cannot be written is a normal error, not a reason to tear the
+// engine down: the player keeps playing and the menu says what failed. The
+// message string outlives this call because the menu reads it while drawing.
+char save_failure_message[128];
+
+static void G_SaveGameFailed (const char *reason)
+{
+    savegame_error = true;
+    DEH_snprintf(save_failure_message, sizeof(save_failure_message),
+                 "Save failed:\n%s", reason);
+    M_StartMessage(save_failure_message, NULL, false);
+}
+
 void G_DoSaveGame (void) 
 { 
     char *savegame_file;
     char *temp_savegame_file;
     char *recovery_savegame_file;
+
+    // The attempt this tic asked for, made once whatever happens below: a
+    // failure returns early, and leaving ga_savegame set would run the whole
+    // save again on every tic - a frozen game that retries forever.
+    gameaction = ga_nothing;
 
     recovery_savegame_file = NULL;
     temp_savegame_file = P_TempSaveGameFile();
@@ -1627,14 +1651,14 @@ void G_DoSaveGame (void)
 
     if (save_stream == NULL)
     {
-        // Failed to save the game, so we're going to have to abort. But
-        // to be nice, save to somewhere else before we call I_Error().
+        // The save directory is not writable. Try the temporary directory
+        // once, so the game is not lost, and report the failure afterwards.
         recovery_savegame_file = M_TempFile("recovery.dsg");
         save_stream = fopen(recovery_savegame_file, "wb");
         if (save_stream == NULL)
         {
-            I_Error("Failed to open either '%s' or '%s' to write savegame.",
-                    temp_savegame_file, recovery_savegame_file);
+            G_SaveGameFailed("no writable save file");
+            return;
         }
     }
 
@@ -1654,30 +1678,44 @@ void G_DoSaveGame (void)
 
     if (vanilla_savegame_limit && ftell(save_stream) > SAVEGAMESIZE)
     {
-        I_Error ("Savegame buffer overrun");
+        fclose(save_stream);
+        remove(recovery_savegame_file != NULL
+               ? recovery_savegame_file : temp_savegame_file);
+        G_SaveGameFailed("savegame buffer overrun");
+        return;
     }
     
-    // Finish up, close the savegame file.
+    // Finish up, close the savegame file. A buffered writer reports a failed
+    // flush here, which is the only chance to notice that the file is short.
 
-    fclose(save_stream);
+    if (fclose(save_stream) != 0)
+    {
+        remove(recovery_savegame_file != NULL
+               ? recovery_savegame_file : temp_savegame_file);
+        G_SaveGameFailed("the save file could not be written");
+        return;
+    }
 
     if (recovery_savegame_file != NULL)
     {
-        // We failed to save to the normal location, but we wrote a
-        // recovery file to the temp directory. Now we can bomb out
-        // with an error.
-        I_Error("Failed to open savegame file '%s' for writing.\n"
-                "But your game has been saved to '%s' for recovery.",
-                temp_savegame_file, recovery_savegame_file);
+        // The normal location failed, but a recovery copy exists. Keep the
+        // player in the game and say where it went.
+        G_SaveGameFailed("save directory not writable,\n"
+                         "recovery file in the temporary directory");
+        return;
     }
 
     // Now rename the temporary savegame file to the actual savegame
     // file, overwriting the old savegame if there was one there.
 
     remove(savegame_file);
-    rename(temp_savegame_file, savegame_file);
+    if (rename(temp_savegame_file, savegame_file) != 0)
+    {
+        remove(temp_savegame_file);
+        G_SaveGameFailed("could not replace the old save");
+        return;
+    }
     
-    gameaction = ga_nothing;
     M_StringCopy(savedescription, "", sizeof(savedescription));
 
     players[consoleplayer].message = DEH_String(GGSAVED);

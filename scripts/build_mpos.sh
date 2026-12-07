@@ -281,6 +281,11 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 echo "Applying natmod low-32-bit BSS patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_natmod_bss_low32.patch
 
+# Xtensa natmod linker: section-symbol GOT entries must be per object, and
+# R_XTENSA_32 addends must be honoured (e.g. newlib _ctype_+1).
+echo "Applying Xtensa mpy_ld GOT fixes..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_xtensa_got.patch
+
 echo "Applying lvgl_micropython/lib/lvgl bmp scaling fix patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropython/lib_lvgl_lv_bmp.c.patch
 
@@ -434,6 +439,13 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		echo "Applying lvgl_micropython esp32 RISC-V frozen native alignment patch..."
 		apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$riscv_native_patch"
 	fi
+
+	# PSRAM executable native modules: scatter-gather MMU mapping + loader.
+	echo "Applying lib/esp-idf MMU page-list mapping patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/esp-idf "$codebasedir"/patches/esp_idf_mmu_map_pages.patch
+
+	echo "Applying MicroPython PSRAM native-exec loader patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_psram_native_exec.patch
 
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
@@ -911,7 +923,18 @@ elif [ "$target" == "web" ]; then
 	frozenmanifest="FROZEN_MANIFEST=$manifest"
 
 	mkdir -p "$codebasedir"/web
-	shell_file="$codebasedir"/web/shell.html
+
+	# The shell template is shared by every release; stamp the version from
+	# BuildInfo so the sitebar cannot go stale.
+	shell_file="$codebasedir"/tmp/web_shell.html
+	mkdir -p "$codebasedir"/tmp
+	if ! python3 "$mydir"/web_shell.py \
+		"$codebasedir"/internal_filesystem/lib/mpos/build_info.py \
+		"$codebasedir"/web/shell.html \
+		"$shell_file"; then
+		echo "ERROR: could not stamp the web shell with the OS version."
+		exit 1
+	fi
 	staged_fs="$codebasedir"/web/.preload_internal_filesystem
 	rm -rf "$staged_fs"
 	mkdir -p "$staged_fs"
