@@ -1105,7 +1105,8 @@ class ProcessBackend:
         with open(path, "rb") as f:
             return f.read()
 
-    def write_remote_file(self, path, data, progress=None):
+    def write_remote_file(self, path, data, progress=None, stop_tasks=False,
+                          stream=False):
         import base64
         chunk_size = 1024
         payload = bytes(data)
@@ -1523,6 +1524,143 @@ class SerialBackend:
         _os.unlink(tmppath)
         return data
 
+    def _mpremote_exec(self, code, timeout=120):
+        """Run one line through mpremote, with its own connection."""
+        result = subprocess.run(
+            _mpremote_cmd(self.port, "exec", code),
+            capture_output=True, timeout=timeout)
+        if result.returncode != 0:
+            message = result.stderr.decode("utf-8", "replace").strip()
+            raise OSError(message or "mpremote exec failed")
+        return result.stdout
+
+    def _write_b64_chunks_stopped(self, encoded, path, progress):
+        """Copy the base64 in a session that first halts the OS's tasks.
+
+        Call :meth:`write_remote_file` with ``stop_tasks=True`` instead of
+        this directly. Returns None when the whole file arrived, or the reason
+        it did not.
+        """
+        import re
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix=".b64", delete=False) as tmp:
+            tmp.write(encoded.encode("ascii"))
+            tmp_path = tmp.name
+        try:
+            # One invocation per step: a command chained after the stop in the
+            # same mpremote session loses the raw-REPL handshake.
+            self._mpremote_exec("import mpos; mpos.TaskManager.stop()",
+                                timeout=60)
+            if progress is not None:
+                progress(0, len(encoded))
+            result = subprocess.run(
+                _mpremote_cmd(self.port, "cp", tmp_path,
+                              ":{}".format(path)),
+                capture_output=True, timeout=1800)
+            if result.returncode != 0:
+                message = result.stderr.decode("utf-8", "replace").strip()
+                return message or "mpremote exited with {}".format(
+                    result.returncode)
+            out = self._mpremote_exec(
+                "import os; print('BSIZE', os.stat({!r})[6])".format(path),
+                timeout=120)
+            match = re.search(rb"BSIZE (\d+)", out)
+            if match is None:
+                return "the device did not report the file size"
+            arrived = int(match.group(1))
+            if arrived != len(encoded):
+                return "the device stored {} of {} bytes".format(
+                    arrived, len(encoded))
+            if progress is not None:
+                progress(len(encoded), len(encoded))
+            return None
+        except OSError as e:
+            return str(e)
+        finally:
+            os.unlink(tmp_path)
+
+    def _write_streamed_stopped(self, raw, path, progress):
+        """Append ``raw`` to ``path`` in parts, for a small filesystem.
+
+        Each part is base64 on flash next to the growing target and is removed
+        once appended, so storage peaks at one part plus the target instead of
+        the base64 text plus the target. No gzip: the target is usually an
+        archive that is already compressed, and a gzip member cannot be
+        appended part by part.
+
+        Returns ``(error, stdout)``; stdout carries the WROTE line that the
+        caller verifies like the decoded path's.
+        """
+        import base64
+        import tempfile
+
+        # A multiple of 3, so every part's base64 ends on a whole quantum and
+        # decodes on its own.
+        chunk_size = (192 * 1024) // 3 * 3
+        chunks = [raw[i:i + chunk_size] for i in range(0, len(raw), chunk_size)]
+        temp_paths = []
+        try:
+            # One invocation per step. TaskManager.stop() ends the asyncio
+            # REPL, and a command chained after it in the same mpremote
+            # session loses the raw-REPL handshake ("could not complete raw
+            # paste"); a fresh connection is clean, and does not boot the OS
+            # again as long as the port open leaves the control lines alone.
+            self._mpremote_exec("import mpos; mpos.TaskManager.stop()",
+                                timeout=60)
+            self._mpremote_exec("open({!r}, 'wb').close()".format(path),
+                                timeout=60)
+            done = 0
+            for index, chunk in enumerate(chunks):
+                part_path = "/_mpos_part{}".format(index)
+                with tempfile.NamedTemporaryFile(
+                        suffix=".b64", delete=False) as tmp:
+                    tmp.write(base64.b64encode(chunk))
+                    tmp_path = tmp.name
+                temp_paths.append(tmp_path)
+                result = subprocess.run(
+                    _mpremote_cmd(self.port, "fs", "cp", tmp_path,
+                                  ":{}".format(part_path)),
+                    capture_output=True, timeout=900)
+                if result.returncode != 0:
+                    message = result.stderr.decode(
+                        "utf-8", "replace").strip()
+                    return (message or "mpremote exited with {}".format(
+                        result.returncode)), b""
+                self._mpremote_exec(
+                    "import os, ubinascii\n"
+                    "_p = {part!r}\n"
+                    "_d = ubinascii.a2b_base64(open(_p, 'rb').read())\n"
+                    "_f = open({path!r}, 'ab')\n"
+                    "_f.write(_d)\n"
+                    "_f.close()\n"
+                    "del _d\n"
+                    "os.remove(_p)\n".format(part=part_path, path=path),
+                    timeout=300)
+                done += len(chunk)
+                if progress is not None:
+                    progress(done, len(raw))
+            check = (
+                "import binascii\n"
+                "_s = 0\n"
+                "_c = 0\n"
+                "_f = open({!r}, 'rb')\n"
+                "while True:\n"
+                "    _b = _f.read(16384)\n"
+                "    if not _b:\n"
+                "        break\n"
+                "    _s += len(_b)\n"
+                "    _c = binascii.crc32(_b, _c)\n"
+                "_f.close()\n"
+                "print('WROTE', _s, '%08x' % (_c & 0xffffffff))\n"
+            ).format(path)
+            return None, self._mpremote_exec(check, timeout=600)
+        except OSError as e:
+            return str(e), b""
+        finally:
+            for temp_path in temp_paths:
+                os.unlink(temp_path)
+
     def _write_b64_chunks(self, encoded, path, progress):
         """Put the base64 text on the device and check that all of it arrived.
 
@@ -1532,6 +1670,11 @@ class SerialBackend:
         caller waits out the exec timeout), while mpremote's own raw-REPL
         writer has carried a megabyte of base64 over this link. A short copy
         is retried once; the size check is what catches it.
+
+        Returns None when the whole file arrived, or the reason it did not.
+        mpremote's own message is carried through: a bare "did not accept all
+        bytes" hides whether the port was busy, the paste lost an ack, or the
+        filesystem was full.
         """
         import re
         import tempfile
@@ -1540,25 +1683,35 @@ class SerialBackend:
             tmp.write(encoded.encode("ascii"))
             tmp_path = tmp.name
         try:
+            match = None
             for attempt in (0, 1):
                 if progress is not None:
                     progress(0, len(encoded))
-                subprocess.run(
+                result = subprocess.run(
                     _mpremote_cmd(self.port, "cp", tmp_path,
                                   ":{}".format(path)),
                     capture_output=True, timeout=900)
+                if result.returncode != 0:
+                    message = result.stderr.decode("utf-8", "replace").strip()
+                    if not message:
+                        message = "mpremote exited with {}".format(
+                            result.returncode)
+                    return message
                 out = self.exec(
                     "import os; print('BSIZE', os.stat({!r})[6])".format(path))
                 match = re.search(rb"BSIZE (\d+)", out)
                 if match is not None and int(match.group(1)) == len(encoded):
                     if progress is not None:
                         progress(len(encoded), len(encoded))
-                    return True
+                    return None
+            arrived = int(match.group(1)) if match is not None else 0
+            return "the device stored {} of {} bytes".format(
+                arrived, len(encoded))
         finally:
             os.unlink(tmp_path)
-        return False
 
-    def write_remote_file(self, path, data, progress=None):
+    def write_remote_file(self, path, data, progress=None, stop_tasks=False,
+                          stream=False):
         """Write *data* to *path* on the device, whatever its size.
 
         `mpremote fs cp` cannot carry a binary file (raw paste dies on the
@@ -1575,6 +1728,20 @@ class SerialBackend:
         The frame loop is frozen for the copy (the REPL drops pasted bytes
         while it runs) and restored afterwards, so the UI does not repaint
         until the file is complete.
+
+        ``stop_tasks`` halts the OS's asyncio tasks for the whole copy and
+        resets the board afterwards. A board whose UART REPL is shared with
+        the OS's async REPL loses raw-REPL bytes to the REPL task at random
+        offsets, which no amount of chunking fixes (measured on the MaTouch:
+        a 1.2 MB file stopped at 398 KB and at 512 KB in two runs); with the
+        tasks stopped the same file arrives byte-for-byte. The reset is
+        required because ``TaskManager.stop()`` cannot be undone.
+
+        ``stream`` appends the file in parts instead of writing one base64
+        copy and decoding it: for a filesystem too small to hold the base64
+        text and the target at the same time (a 2.8 MB app package on a 9 MB
+        filesystem). Each part is deleted once appended, so storage peaks at
+        one part plus the target. It implies ``stop_tasks``.
         """
         import base64
         import binascii
@@ -1583,61 +1750,89 @@ class SerialBackend:
         import tempfile
 
         raw = bytes(data)
+        crc = binascii.crc32(raw) & 0xFFFFFFFF
         payload = raw
         packed = False
-        if len(raw) > 4096:
-            candidate = gzip.compress(raw, 6)
-            if len(candidate) < len(raw):
-                payload = candidate
-                packed = True
-
-        crc = binascii.crc32(raw) & 0xFFFFFFFF
-        encoded = base64.b64encode(payload).decode("ascii")
+        encoded = ""
+        if not stream:
+            if len(raw) > 4096:
+                candidate = gzip.compress(raw, 6)
+                if len(candidate) < len(raw):
+                    payload = candidate
+                    packed = True
+            encoded = base64.b64encode(payload).decode("ascii")
         b64_path = "/_mpos_push.b64"
         gz_path = "/_mpos_push.gz"
 
         out = b""
         freeze = len(raw) > 65536
-        if freeze:
+        stop_mode = freeze and (stop_tasks or stream)
+        if freeze and not stop_mode:
             try:
                 self.exec("from mpos import TaskManager; TaskManager.disable()")
             except Exception:
                 freeze = False
         try:
-            for _attempt in (0, 1):
-                if self._write_b64_chunks(encoded, b64_path, progress):
-                    break
+            error = None
+            if stop_mode and stream:
+                error, out = self._write_streamed_stopped(raw, path, progress)
+                if error is not None:
+                    raise OSError(
+                        "the device did not accept all {} bytes of {}: {}"
+                        .format(len(raw), path, error))
             else:
-                raise OSError(
-                    "the device did not accept all {} bytes of {}".format(
-                        len(encoded), path))
+                if stop_mode:
+                    # The stop and the copy must share one mpremote session:
+                    # TaskManager.stop() ends the asyncio REPL that this
+                    # controller talks to, and a fresh connection boots the OS
+                    # (and its REPL task) again before the copy starts.
+                    error = self._write_b64_chunks_stopped(
+                        encoded, b64_path, progress)
+                else:
+                    for _attempt in (0, 1):
+                        error = self._write_b64_chunks(
+                            encoded, b64_path, progress)
+                        if error is None:
+                            break
+                if error is not None:
+                    raise OSError(
+                        "the device did not accept all {} bytes of {}: {}"
+                        .format(len(encoded), path, error))
 
-            # The decode is a *file* run with mpremote, not a pasted exec:
-            # the OS's aiorepl truncates a multi-line paste of this size, and
-            # a truncated block leaves the REPL interpreting the remainder as
-            # new commands. `mpremote run` has carried the same script over
-            # this link without dropping a byte.
-            script = _decode_script(b64_path, path, gz_path, packed)
-            with tempfile.NamedTemporaryFile(
-                    suffix=".py", mode="w", delete=False) as tmp:
-                tmp.write(script)
-                script_path = tmp.name
-            try:
-                # fs cp carries the script reliably; exec then only has to
-                # read it from flash. (A pasted block of this size is exactly
-                # what the aiorepl truncates, and `mpremote run` pastes.)
-                subprocess.run(
-                    _mpremote_cmd(self.port, "fs", "cp", script_path,
-                                  ":/_mpos_decode.py"),
-                    capture_output=True, timeout=300)
-                out = subprocess.run(
-                    _mpremote_cmd(self.port, "exec",
-                                  "exec(open('/_mpos_decode.py').read())"),
-                    capture_output=True, timeout=900).stdout
-            finally:
-                os.unlink(script_path)
+                # The decode is a *file* run with mpremote, not a pasted exec:
+                # the OS's aiorepl truncates a multi-line paste of this size, and
+                # a truncated block leaves the REPL interpreting the remainder as
+                # new commands. `mpremote run` has carried the same script over
+                # this link without dropping a byte.
+                script = _decode_script(b64_path, path, gz_path, packed)
+                with tempfile.NamedTemporaryFile(
+                        suffix=".py", mode="w", delete=False) as tmp:
+                    tmp.write(script)
+                    script_path = tmp.name
+                try:
+                    # fs cp carries the script reliably; exec then only has to
+                    # read it from flash. (A pasted block of this size is exactly
+                    # what the aiorepl truncates, and `mpremote run` pastes.)
+                    subprocess.run(
+                        _mpremote_cmd(self.port, "fs", "cp", script_path,
+                                      ":/_mpos_decode.py"),
+                        capture_output=True, timeout=300)
+                    out = subprocess.run(
+                        _mpremote_cmd(self.port, "exec",
+                                      "exec(open('/_mpos_decode.py').read())"),
+                        capture_output=True, timeout=900).stdout
+                finally:
+                    os.unlink(script_path)
         finally:
-            if freeze:
+            if stop_mode:
+                # TaskManager.stop() ends the async REPL for good; only a
+                # reset brings the OS back.
+                try:
+                    self._mpremote_exec("import machine; machine.reset()",
+                                        timeout=60)
+                except Exception:
+                    pass
+            elif freeze:
                 try:
                     self.exec("from mpos import TaskManager; TaskManager.enable()")
                 except Exception:
@@ -2155,9 +2350,12 @@ class MPOSController:
     def read_file(self, path):
         return self._backend._read_remote_file(path)
 
-    def write_file(self, path, data, progress=None):
+    def write_file(self, path, data, progress=None, stop_tasks=False,
+                   stream=False):
         """Write a file on the device, verified where the transport allows it."""
-        return self._backend.write_remote_file(path, data, progress=progress)
+        return self._backend.write_remote_file(
+            path, data, progress=progress, stop_tasks=stop_tasks,
+            stream=stream)
 
     def get_widget_tree(self):
         return self._backend.get_widget_tree()
@@ -2195,7 +2393,7 @@ def main():
     parser = argparse.ArgumentParser(description="MicroPythonOS Controller")
     parser.add_argument(
         "action", nargs="?", default="exec",
-        help="Action: exec, eval, screenshot, startapp, freespace, backscreen, installapp, listapps, deleteapp, push, click, longpress, drag (default: exec)",
+        help="Action: exec, eval, screenshot, startapp, freespace, backscreen, installapp, listapps, deleteapp, logcat, push, click, longpress, drag (default: exec)",
     )
     parser.add_argument("args", nargs="*", help="Arguments")
     parser.add_argument("--binary", help="Path to lvgl_micropy_unix binary")
@@ -2207,6 +2405,20 @@ def main():
     parser.add_argument(
         "--no-reset", action="store_true",
         help="Skip DTR/RTS reset on serial connect (device already running)"
+    )
+    parser.add_argument(
+        "--stop-tasks", action="store_true",
+        help="Stop the OS's async tasks for a push and reset the board when "
+             "it is done. Needed on a board whose UART REPL shares stdin with "
+             "the OS's async REPL (the MaTouch): otherwise the REPL task eats "
+             "raw-REPL bytes and a large file stops partway.",
+    )
+    parser.add_argument(
+        "--stream", action="store_true",
+        help="Append the file in parts instead of writing one base64 copy and "
+             "decoding it: for a filesystem too small to hold the base64 text "
+             "and the target at once (a 2.8 MB app package on a 9 MB "
+             "filesystem). Implies --stop-tasks.",
     )
     args = parser.parse_args()
 
@@ -2276,7 +2488,9 @@ def main():
                 print("  {}% ({} bytes)".format(percent, done), flush=True)
 
         with ctrl:
-            size = ctrl.write_file(remote, data, progress=progress)
+            size = ctrl.write_file(remote, data, progress=progress,
+                                   stop_tasks=args.stop_tasks,
+                                   stream=args.stream)
         print("Wrote {} ({} bytes)".format(remote, size))
         return 0
     elif args.action == "freespace":
@@ -2341,6 +2555,13 @@ for a in AppManager.get_app_list():
     print(a.fullname)
 """)
             sys.stdout.buffer.write(out)
+    elif args.action == "logcat":
+        # The OS keeps its log in RAM (mpos/log.py) and only errors on the
+        # UART, so this is how a host reads what a badge logged.
+        with ctrl:
+            out = ctrl.exec("import mpos; print(mpos.logcat())")
+            sys.stdout.buffer.write(out)
+            sys.stdout.buffer.write(b"\n")
     elif args.action == "deleteapp":
         if not args.args:
             print("error: app name required", file=sys.stderr)
