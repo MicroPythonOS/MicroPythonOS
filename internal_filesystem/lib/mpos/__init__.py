@@ -1,4 +1,10 @@
 # Core framework
+from .log import setup as _setup_logging, logcat, clear as clear_log
+
+# Everything the OS and its apps log goes to a RAM ring buffer; only errors
+# reach the UART (see mpos/log.py). Reading the log is mpos.logcat().
+_setup_logging()
+
 from .app.app import App
 from .app.activity import Activity
 from .app.service import Service
@@ -91,6 +97,7 @@ __all__ = (
     "App",
     "Activity",
     "Service",
+    "logcat", "clear_log",
     "SDCardManager", "SharedPreferences",
     "ConnectivityManager", "DownloadManager", "WifiService", "AudioManager", "Intent",
     "ActivityNavigator", "AppManager", "TaskManager", "CameraManager", "BatteryManager", "WebServer",

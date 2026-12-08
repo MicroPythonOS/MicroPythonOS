@@ -14,6 +14,7 @@ Build:
 
 Frameworks:
 - AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.
+- `logging`: the log is kept in a RAM ring buffer and read with `mpos.logcat()` (or the controller's `logcat` action); only errors still go to the UART. A badge without a cable therefore keeps its recent history, and routine boot warnings no longer interleave with a host's raw-REPL session on a board whose UART REPL is shared with the asyncio REPL.
 - `InputManager`: `register_indev(..., button_keys=...)` lets a board declare the keys its buttons can send, and `button_keys()` reports them, so a game can pick a control from what the hardware has instead of assuming a badge layout.
 - `KeyHolds` (native games): each input source is released on its own, so a touch band and a physical button can hold the same action at once; lifting a thumb no longer cancels a trigger that is still down.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
