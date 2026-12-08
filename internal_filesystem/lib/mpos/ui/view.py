@@ -15,6 +15,46 @@ screen_stack = []
 # screen load frees it through LVGL's auto_del.
 _orphan_screen = None
 
+_SLIDE_PICTURE_HEADROOM = 64 * 1024
+_slide_pictures = []
+
+
+def _snapshot_for_slide(screen):
+    width = screen.get_width()
+    height = screen.get_height()
+    size = width * height * 2
+    buf = bytearray(size)
+    try:
+        headroom = bytearray(_SLIDE_PICTURE_HEADROOM)
+    except MemoryError:
+        return None
+    del headroom
+    dsc = lv.image_dsc_t()
+    lv.snapshot_take_to_buf(screen, lv.COLOR_FORMAT.RGB565, dsc, buf, size)
+    if int(dsc.header.w) <= 0 or int(dsc.header.h) <= 0:
+        return None
+    return dsc, buf
+
+
+def _release_slide_picture(picture):
+    for i, kept in enumerate(_slide_pictures):
+        if kept is picture:
+            del _slide_pictures[i]
+            return
+
+
+def _show_slide_picture(screen, picture):
+    dsc, _ = picture
+    screen.set_style_pad_all(0, lv.PART.MAIN)
+    screen.set_style_border_width(0, lv.PART.MAIN)
+    screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
+    image = lv.image(screen)
+    image.add_flag(lv.obj.FLAG.FLOATING)
+    image.set_pos(0, 0)
+    image.set_src(dsc)
+    _slide_pictures.append(picture)
+    image.add_event_cb(lambda e, kept=picture: _release_slide_picture(kept), lv.EVENT.DELETE, None)
+
 
 def close_top_layer_msgboxes():
     top = lv.layer_top()
@@ -192,7 +232,21 @@ def finish_current_activity():
 
     close_top_layer_msgboxes()
 
+    closing_screen = screen_stack[-1][1]
+    picture = None
+    if closing_screen and closing_screen == lv.screen_active():
+        try:
+            picture = _snapshot_for_slide(closing_screen)
+        except Exception as e:
+            logger.warning("finish_current_activity: no picture for the slide: %s", e)
+
     remove_and_stop_current_activity()
+
+    if picture is not None and _orphan_screen is not None and _orphan_screen == closing_screen:
+        try:
+            _show_slide_picture(closing_screen, picture)
+        except Exception as e:
+            logger.warning("finish_current_activity: could not show the slide picture: %s", e)
 
     # Load previous
     prev_activity, prev_screen, prev_focusgroup, prev_focused = screen_stack[-1]
