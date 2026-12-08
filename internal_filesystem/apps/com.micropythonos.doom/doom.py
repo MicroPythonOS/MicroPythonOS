@@ -102,6 +102,13 @@ KEY_FIRE = 0xA3
 KEY_ENTER = 13
 KEY_ESCAPE = 27
 
+# The button a pad without a fire key of its own acts with (see
+# Doom._action_key), best first. A pad that can send one of FIRE_KEYS already
+# has a fire button - the fri3d badges send "B" - so its use button keeps its
+# documented meaning, and its menu button keeps opening the menu.
+ACTION_KEYS = (lv.KEY.ENTER, lv.KEY.ESC, lv.KEY.NEXT, lv.KEY.PREV)
+FIRE_KEYS = (ord("B"), ord("b"), ord(" "))
+
 HINT_TEXT = "Hold sideways: the outlined areas are touch controls"
 # The zone map is a hint, not chrome: it is shown at start and whenever the
 # menu opens, then hidden so a heavy frame keeps its whole refresh slot.
@@ -1143,7 +1150,50 @@ class Doom(NativeActivity):
             self._overlay_until = 0
         self.engine.tick(now)
 
+    def _action_key(self):
+        """The key a pad's only button sends, when that pad has no fire key.
+
+        A board declares which keys its buttons can send
+        (``InputManager.button_keys``). A pad that can produce a fire key of
+        its own keeps every button as documented; one whose buttons only open
+        doors, open the menu or turn gets the remaining one as its action
+        button. A board that declared nothing - the desktop, a touch-only
+        panel - is unknown and keeps the defaults.
+        """
+        getter = getattr(InputManager, "button_keys", None)
+        keys = getter() if getter is not None else None
+        if keys is None:
+            return None
+        for key in FIRE_KEYS:
+            if key in keys:
+                return None
+        for key in ACTION_KEYS:
+            if key in keys:
+                return key
+        return None
+
+    def _action_button(self, key):
+        """One button: fire in the game, confirm in the engine's menu.
+
+        Doom's menus and its save-name prompt only take Enter, so every action
+        also taps Enter; a held button opens doors (USE) and keeps shooting
+        (FIRE) for as long as the hardware reports it down. Firing while a menu
+        is open would only waste a shot when the player meant to select, so the
+        trigger is held only in the game; the menu band on the touch screen
+        opens and closes the menu. A keypad that synthesizes repeats must not
+        tap Enter on each one, or a held button would step through a menu.
+        """
+        if not self.holds.is_held(KEY_USE):
+            self.holds.tap(KEY_ENTER)
+        self.holds.hold(KEY_USE, key)
+        if not self._menu_open():
+            self.holds.hold(KEY_FIRE, key)
+
     def on_key_event(self, key):
+        action = self._action_key()
+        if action is not None and key == action:
+            self._action_button(key)
+            return
         if key == lv.KEY.LEFT:
             self.holds.hold(KEY_LEFT, key)
         elif key == lv.KEY.RIGHT:

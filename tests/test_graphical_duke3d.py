@@ -81,6 +81,10 @@ class TestDuke3DButtons(unittest.TestCase):
         self.engine = _FakeEngine()
         self.activity.engine = self.engine
         self.activity.holds = KeyHolds(self.activity.key)
+        self._real_button_keys = InputManager._button_keys
+
+    def tearDown(self):
+        InputManager._button_keys = self._real_button_keys
 
     def _code_for(self, key):
         self.activity.holds.release_all()
@@ -113,6 +117,31 @@ class TestDuke3DButtons(unittest.TestCase):
                           (ord("Y"), duke3d.KEY_USE)):
             self.assertEqual(self._code_for(key), [(code, True)],
                              "wrong engine key for %r" % (key,))
+
+    def test_a_one_button_pad_fires_with_its_only_button(self):
+        # A pad with no Enter (a two-button LilyGo, an Escape-only board) has
+        # no trigger of its own, so the remaining button fires; the touch pad
+        # still has the menu and the weapons.
+        InputManager._button_keys = (lv.KEY.NEXT, lv.KEY.PREV, lv.KEY.ESC)
+        self.assertEqual(self._code_for(lv.KEY.ESC), [(duke3d.KEY_FIRE, True)])
+
+    def test_a_badge_keeps_escape_as_the_pads_crouch(self):
+        # The fri3d badges declare Enter, which already fires, so their X
+        # (which arrives as ESC) keeps the action pad's crouch meaning.
+        InputManager._button_keys = (lv.KEY.ENTER, lv.KEY.ESC, ord("B"))
+        self.activity.touch_pad = True
+        self.assertEqual(self._code_for(lv.KEY.ESC), [(duke3d.KEY_CROUCH, True)])
+
+    def test_a_thumb_and_the_trigger_button_hold_fire_together(self):
+        # Both sources go through KeyHolds: lifting the thumb must not release
+        # the trigger the player is still holding (and vice versa).
+        self.activity._touch_key(duke3d.KEY_FIRE, True)
+        self.activity.on_key_event(lv.KEY.ENTER)
+        self.assertEqual(self.engine.keys, [(duke3d.KEY_FIRE, True)])
+
+        self.activity._touch_key(duke3d.KEY_FIRE, False)
+        self.assertFalse((duke3d.KEY_FIRE, False) in self.engine.keys)
+        self.assertTrue(self.activity.holds.is_held(duke3d.KEY_FIRE))
 
     def test_a_keyboard_escape_opens_the_menu_instead_of_crouching(self):
         # On a keyboard Esc is what a player reaches for, and the pad's X (the

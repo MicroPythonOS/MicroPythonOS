@@ -1228,6 +1228,7 @@ class TestDoomActivity(unittest.TestCase):
         self._real_display = mpos.ui.main_display
         self._real_native_display = native_activity.NativeDisplay
         self._real_pointer_xy = InputManager.pointer_xy
+        self._real_button_keys = InputManager._button_keys
         mpos.ui.main_display = _FakeDisplay(240, 320)
         native_activity.NativeDisplay = _FakeSurface
         self.activity = doom.Doom()
@@ -1251,6 +1252,7 @@ class TestDoomActivity(unittest.TestCase):
         native_activity.NativeDisplay = self._real_native_display
         mpos.ui.main_display = self._real_display
         InputManager.pointer_xy = self._real_pointer_xy
+        InputManager._button_keys = self._real_button_keys
 
     # -- the screen belongs to the game ---------------------------------
 
@@ -1317,6 +1319,40 @@ class TestDoomActivity(unittest.TestCase):
             (doom.KEY_USE, True),
         ])
         self.assertIn(doom.KEY_USE, self.activity.holds.held())
+
+    def test_a_one_button_pad_fires_with_its_only_button(self):
+        # A pad whose buttons are Enter, Escape or Next/Prev and nothing else
+        # has no fire key of its own (see InputManager.button_keys), so its one
+        # action button fires as well as using and confirming.
+        InputManager._button_keys = (lv.KEY.ENTER,)
+        self.activity.on_key_event(lv.KEY.ENTER)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False),
+            (doom.KEY_USE, True), (doom.KEY_FIRE, True),
+        ])
+
+    def test_a_badge_keeps_use_and_fire_on_their_own_buttons(self):
+        # The fri3d badges declare "B", so Enter stays the use button: opening
+        # a door must not also shoot it. (tearDown puts the board back.)
+        InputManager._button_keys = (ord("B"), lv.KEY.ENTER, lv.KEY.ESC)
+        self.activity.on_key_event(lv.KEY.ENTER)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False),
+            (doom.KEY_USE, True),
+        ])
+        self.assertFalse(self.activity.holds.is_held(doom.KEY_FIRE))
+
+    def test_a_one_button_pad_does_not_fire_in_a_menu(self):
+        # In a menu the one button is Enter, the only key Doom's menus take; a
+        # shot there would only waste ammo. The touch menu band closes it.
+        InputManager._button_keys = (lv.KEY.ESC,)
+        self.engine.menu = True
+        self.activity.on_key_event(lv.KEY.ESC)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False),
+            (doom.KEY_USE, True),
+        ])
+        self.assertFalse(self.activity.holds.is_held(doom.KEY_FIRE))
 
     def test_the_a_letter_uses_like_enter(self):
         # A keyboard's "A" is the badge's use button; both open doors and both
@@ -1408,8 +1444,8 @@ class TestDoomActivity(unittest.TestCase):
         # Pretend the keypad reports the key up: the frame loop then lets go
         # once the press has outlived its one-tic minimum.
         self.activity.holds.source = lambda: ()
-        self.activity.holds.held()[doom.KEY_LEFT][2] = time.ticks_add(
-            time.ticks_ms(), -1000)
+        self.activity.holds.held()[doom.KEY_LEFT][lv.KEY.LEFT][2] = (
+            time.ticks_add(time.ticks_ms(), -1000))
         self.activity._next_frame_ms = 0
         self.activity._drawframe()
 

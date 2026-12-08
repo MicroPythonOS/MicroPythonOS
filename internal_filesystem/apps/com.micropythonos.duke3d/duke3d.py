@@ -166,6 +166,11 @@ CONTROLS_HINT_MS = 12000
 # drivers/indev/sdl_keyboard.py). LVGL has no F1 of its own.
 HELP_KEY = 282
 
+# The button a one-button pad fires with when it has no Enter (see
+# Duke3D._action_key), best first. Enter is already the trigger on a pad that
+# has one; the action pad on the touch screen keeps the menu and the weapons.
+ACTION_KEYS = (lv.KEY.ESC, lv.KEY.NEXT, lv.KEY.PREV)
+
 # What an LVGL key means to the engine. A badge's X reports ESC and is
 # labelled crouch on the action pad; a keyboard has no pad and Esc is the
 # menu every player reaches for, so the map depends on the host.
@@ -993,6 +998,10 @@ class Duke3D(NativeActivity):
             return
         if self._controls is not None and self._controls.visible:
             self._controls.set_visible(False)
+        action = self._action_key()
+        if action is not None and key == action:
+            self.holds.hold(KEY_FIRE, key)
+            return
         action = key_action(key, self.touch_pad)
         if action is None:
             return
@@ -1004,6 +1013,40 @@ class Duke3D(NativeActivity):
         else:
             self.holds.hold(code, key)
 
+    def _action_key(self):
+        """The key a pad's only button fires with, or None.
+
+        A board declares which keys its buttons can send
+        (``InputManager.button_keys``). Enter is Duke's trigger on a pad that
+        has one, so its buttons keep their documented meanings; a pad whose
+        buttons only turn or go back gets the remaining one as its trigger,
+        and the touch pad still has the menu and the weapons. A board that
+        declared nothing - the desktop, a touch-only panel - is unknown and
+        keeps the defaults.
+        """
+        getter = getattr(InputManager, "button_keys", None)
+        keys = getter() if getter is not None else None
+        if keys is None:
+            return None
+        if lv.KEY.ENTER in keys or ord("A") in keys:
+            return None
+        for key in ACTION_KEYS:
+            if key in keys:
+                return key
+        return None
+
+    def _touch_key(self, code, pressed):
+        """A thumb on the action pad holds the same key as a physical button.
+
+        Both go through KeyHolds so that each source is released on its own:
+        lifting a thumb while the trigger button is still down must not send
+        the release the engine would take as "stop firing".
+        """
+        if pressed:
+            self.holds.press(code)
+        else:
+            self.holds.release(code)
+
     def _show_controls(self, ms=CONTROLS_HINT_MS):
         """Put the key list up (F1, and once at launch on a desktop)."""
         if self._controls is None:
@@ -1014,10 +1057,10 @@ class Duke3D(NativeActivity):
     def onCreate(self):
         _debug("onCreate")
         # These are created before the base class can deliver a touch or ask
-        # for an engine. The tap callback is looked up at call time: the key
-        # holds it needs are created by the base class's onCreate().
+        # for an engine. The callbacks are looked up at call time: the key
+        # holds they need are created by the base class's onCreate().
         self._touch = DukeTouch(
-            self.key,
+            self._touch_key,
             lambda code: self.holds.tap_held(code, MENU_TAP_MS))
         self._overlay = None
         self._overlay_until = 0
