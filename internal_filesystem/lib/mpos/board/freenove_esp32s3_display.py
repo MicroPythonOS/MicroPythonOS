@@ -187,7 +187,7 @@ btn_indev.set_group(group)
 disp = lv.display_get_default()
 btn_indev.set_display(disp)
 btn_indev.enable(True)
-InputManager.register_indev(btn_indev)
+InputManager.register_indev(btn_indev, button_keys=(lv.KEY.ESC,))
 
 # ==============================
 # Step 4: Battery (GPIO 9, 2:1 voltage divider)

@@ -81,7 +81,14 @@ mpos.ui.main_display.set_power(True)
 mpos.ui.main_display.set_backlight(100)
 
 # Touch handling
+# The camera leaves the GT911 unusable, so the touch indev is re-created after
+# a capture. Keep the object: another indev (the BOOT button below) is
+# registered too, and the camera repair must not grab whichever one is first.
+_touch_indev = None
+
+
 def init_touch():
+    global _touch_indev
     try:
         import i2c
         i2c_bus = i2c.I2C.Bus(host=0, scl=38, sda=39, freq=I2C_FREQ, use_locks=False)
@@ -89,22 +96,54 @@ def init_touch():
         touch_dev = i2c.I2C.Device(bus=i2c_bus, dev_id=gt911.I2C_ADDR, reg_bits=gt911.BITS)
         indev = gt911.GT911(touch_dev, reset_pin=1, interrupt_pin=40, debug=False) # debug makes it slower
         from mpos import InputManager
+        # A repair (camera init/deinit) calls this again while the old indev is
+        # still registered; replace it instead of adding a second touch device.
+        if _touch_indev is not None:
+            InputManager.unregister_indev(_touch_indev)
+        _touch_indev = indev
         InputManager.register_indev(indev)
     except Exception as e:
         logger.error("Touch init got exception: %s" % (e))
 init_touch()
 
-# IO0 Button interrupt handler
-def io0_interrupt_handler(pin):
-    if __debug__: logger.debug("IO0 button pressed!")
-    from mpos import back_screen
-    back_screen()
-
+# BOOT button (GPIO0) as a KEYPAD indev: ESC, the OS back key, which a game
+# also takes as its one action button (see InputManager.button_keys). The pin
+# also sits on the CH340 auto-reset line, so it is polled by the indev instead
+# of interrupt-driven - a glitch from attaching a serial port is then less
+# likely to register as a press. On the press edge it still closes the
+# foreground screen, which is what this button has always done.
 io0_pin = machine.Pin(0, machine.Pin.IN, machine.Pin.PULL_UP)
-io0_pin.irq(trigger=machine.Pin.IRQ_FALLING, handler=io0_interrupt_handler)
+_io0_last = False
+
+
+def io0_read_cb(indev, data):
+    global _io0_last
+    data.continue_reading = False
+    pressed = io0_pin.value() == 0
+    data.key = lv.KEY.ESC
+    if pressed:
+        data.state = lv.INDEV_STATE.PRESSED
+        if not _io0_last:
+            try:
+                mpos.ui.back_screen()
+            except Exception:
+                pass
+    else:
+        data.state = lv.INDEV_STATE.RELEASED
+    _io0_last = pressed
 
 # Initialize LVGL
 lv.init()
+
+from mpos import InputManager
+
+_io0_indev = lv.indev_create()
+_io0_indev.set_type(lv.INDEV_TYPE.KEYPAD)
+_io0_indev.set_read_cb(io0_read_cb)
+_io0_indev.set_group(lv.group_get_default())
+_io0_indev.set_display(lv.display_get_default())
+_io0_indev.enable(True)
+InputManager.register_indev(_io0_indev, button_keys=(lv.KEY.ESC,))
 
 # Initialize SD card in SDIO mode
 from mpos import SDCardManager
@@ -118,6 +157,7 @@ SDCardManager.init(cmd_pin=2, clk_pin=42, d0_pin=41)
 from mpos import CameraManager
 
 def init_cam(width, height, colormode):
+    global _touch_indev
     toreturn = None
     try:
         from camera import Camera, GrabMode, PixelFormat
@@ -162,9 +202,10 @@ def init_cam(width, height, colormode):
             # disable and enable touch pad because camera initialization breaks it
             try:
                 from mpos import InputManager
-                indev = InputManager.list_indevs()[0]
-                indev.enable(False)
-                InputManager.unregister_indev(indev)
+                indev = _touch_indev
+                if indev is not None:
+                    InputManager.unregister_indev(indev)
+                    _touch_indev = None
                 if __debug__: logger.debug("input disabled")
             except Exception as e:
                 logger.error("init_cam: disabling indev got exception: %s" % (e))

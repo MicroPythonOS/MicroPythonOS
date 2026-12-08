@@ -529,7 +529,8 @@ indev.set_group(
 disp = lv.display_get_default()  # NOQA
 indev.set_display(disp)  # different from display
 indev.enable(True)  # NOQA
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(
+    lv.KEY.ESC, lv.KEY.NEXT, lv.KEY.ENTER))
 
 unphone.rgb(0, 1, 0)  # Green to indicate init is done
 

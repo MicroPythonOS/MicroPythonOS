@@ -480,7 +480,7 @@ try:
     _kp.set_group(lv.group_get_default())
     _kp.set_display(lv.display_get_default())
     _kp.enable(True)
-    InputManager.register_indev(_kp)
+    InputManager.register_indev(_kp, button_keys=(lv.KEY.ESC,))
 except Exception as e:
     logger.error("squixl: BOOT keypad init failed:", e)
 

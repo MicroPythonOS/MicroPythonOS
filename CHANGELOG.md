@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Board Support:
+- MaTouch ESP32-S3 SPI 2.8": the BOOT button is a keypad input (still the back key) and declares itself as the board's button, so Doom and Duke 3D can use it to fire. The camera's touch repair no longer grabs whichever input device happens to be first when it re-creates the GT911.
+
 Builtin Apps:
 - AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
 - uPyStore (`com.freakstudio.upystore`) is preloaded from BadgeHub as its own app, so a fresh image has both the built-in AppStore and the FreakStudio storefront.
@@ -11,6 +14,8 @@ Build:
 
 Frameworks:
 - AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.
+- `InputManager`: `register_indev(..., button_keys=...)` lets a board declare the keys its buttons can send, and `button_keys()` reports them, so a game can pick a control from what the hardware has instead of assuming a badge layout.
+- `KeyHolds` (native games): each input source is released on its own, so a touch band and a physical button can hold the same action at once; lifting a thumb no longer cancels a trigger that is still down.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 

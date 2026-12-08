@@ -180,7 +180,9 @@ indev.enable(True)
 # Leave LVGL's own long press (a widget's LONG_PRESSED) room before the
 # driver's first repeat at LONG_PRESS_TIME, which releases the key.
 indev.set_long_press_time(LONG_PRESS_TIME - LONG_PRESS_REPEAT_TIME)
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(
+    lv.KEY.ESC, ord("Y"), lv.KEY.ENTER, ord("B"), lv.KEY.HOME, lv.KEY.END,
+    lv.KEY.UP, lv.KEY.DOWN, lv.KEY.LEFT, lv.KEY.RIGHT))
 
 from mpos import SDCardManager
 SDCardManager.init(spi_bus=spi_bus, cs_pin=14)

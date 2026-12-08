@@ -317,6 +317,8 @@ indev.set_group(
 disp = lv.display_get_default()  # NOQA
 indev.set_display(disp)  # different from display
 indev.enable(True)  # NOQA
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(
+    lv.KEY.ESC, lv.KEY.BACKSPACE, lv.KEY.ENTER, lv.KEY.PREV, lv.KEY.NEXT,
+    lv.KEY.UP, lv.KEY.DOWN, lv.KEY.LEFT, lv.KEY.RIGHT))
 
 if __debug__: logger.debug("odroid_go.py finished")

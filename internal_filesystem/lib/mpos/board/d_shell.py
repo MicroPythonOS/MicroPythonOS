@@ -96,7 +96,8 @@ keypad.set_type(lv.INDEV_TYPE.KEYPAD)
 keypad.set_read_cb(_read_keys)
 keypad.set_group(lv.group_get_default())
 keypad.set_display(lv.display_get_default())
-InputManager.register_indev(keypad)
+InputManager.register_indev(
+    keypad, button_keys=(lv.KEY.PREV, lv.KEY.NEXT, lv.KEY.ENTER))
 
 sensor_i2c = SoftI2C(scl=Pin(21), sda=Pin(14), freq=100000, timeout=20000)
 imu_i2c = I2C(1, scl=Pin(7), sda=Pin(6), freq=100000, timeout=20000)

@@ -12,7 +12,8 @@ import lvgl as lv
 
 from mpos.ui.input_manager import InputManager
 from mpos.ui.native_input import (
-    MENU_SWIPE_STEP, KeyHolds, MenuSwipe, ThumbZones, TouchFingers, TouchMonitor)
+    MENU_SWIPE_STEP, TOUCH_SOURCE, KeyHolds, MenuSwipe, ThumbZones,
+    TouchFingers, TouchMonitor)
 
 KEYS = {
     "left": 1, "right": 2, "up": 3, "down": 4,
@@ -293,6 +294,51 @@ class TestKeyHoldsTap(unittest.TestCase):
         self.hold.tap(9)
         self.assertEqual(self.keys, [(9, True), (9, False)])
         self.assertFalse(self.hold.is_held(9))
+
+
+class TestKeyHoldSources(unittest.TestCase):
+    """A thumb and a button can hold the same action at the same time.
+
+    The touch band and a one-button pad's action button both mean fire, and
+    each is released by its own hardware: lifting a thumb must not stop a
+    trigger the player is still holding (or the other way round).
+    """
+
+    def setUp(self):
+        self.keys = []
+        self.hold = KeyHolds(
+            lambda code, pressed: self.keys.append((code, pressed)))
+
+    def test_a_lifted_thumb_does_not_cancel_a_held_button(self):
+        self.hold.press(9)                # a finger on the fire band
+        self.hold.hold(9, "ENTER")        # the pad's action button
+        self.assertEqual(self.keys, [(9, True)])
+
+        self.hold.release(9)              # the thumb lifts
+        self.assertEqual(self.keys, [(9, True)], "the trigger let go early")
+        self.assertTrue(self.hold.is_held(9))
+
+        self.hold.tick(time.ticks_add(time.ticks_ms(), self.hold.hold_ms + 1))
+        self.assertEqual(self.keys, [(9, True), (9, False)])
+
+    def test_a_lifted_button_does_not_cancel_a_held_thumb(self):
+        self.hold.press(9)
+        self.hold.hold(9, "ENTER")
+        self.hold.release(9, "ENTER")     # the button is let go
+        self.assertEqual(self.keys, [(9, True)])
+        self.assertEqual(self.hold.held()[9][TOUCH_SOURCE][0], None,
+                         "the finger must stay down on its own entry")
+
+        self.hold.release(9)              # ... and only then the finger
+        self.assertEqual(self.keys, [(9, True), (9, False)])
+
+    def test_two_buttons_on_one_action_are_released_separately(self):
+        self.hold.hold(9, "ENTER")
+        self.hold.hold(9, "B")
+        self.hold.release(9, "ENTER")
+        self.assertTrue(self.hold.is_held(9))
+        self.hold.release(9, "B")
+        self.assertEqual(self.keys, [(9, True), (9, False)])
 
 
 class FakeKeypad:

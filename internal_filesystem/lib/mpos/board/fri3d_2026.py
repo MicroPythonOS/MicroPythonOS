@@ -224,7 +224,7 @@ indev.set_display(disp)  # different from display
 indev.enable(True)
 indev.set_long_press_time(400)
 indev.set_long_press_repeat_time(100)
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(lv.KEY.END,))
 
 # initialize the expander as indev driver
 try:
@@ -234,7 +234,9 @@ try:
     tindev_buttons.set_group(group)
     #tindev_buttons.set_display(disp) # error? weird? probably a fluke...
     tindev_buttons.enable(True)
-    InputManager.register_indev(tindev_buttons)
+    InputManager.register_indev(tindev_buttons, button_keys=(
+        lv.KEY.ESC, lv.KEY.ENTER, lv.KEY.NEXT, ord("B"), lv.KEY.PREV, ord("Y"),
+        lv.KEY.HOME, lv.KEY.UP, lv.KEY.DOWN, lv.KEY.LEFT, lv.KEY.RIGHT))
 except Exception as e:
     logger.error("expander init got exception: %s" % (e))
 

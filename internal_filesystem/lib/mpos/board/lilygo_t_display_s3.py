@@ -161,6 +161,7 @@ disp = lv.display_get_default()  # NOQA
 indev.set_display(disp)  # different from display
 indev.enable(True)  # NOQA
 from mpos import InputManager
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(
+    lv.KEY.PREV, lv.KEY.NEXT, lv.KEY.ESC))
 
 if __debug__: logger.debug("lilygo_t_display_s3.py finished")
