@@ -9,6 +9,8 @@ Builtin Apps:
 - uPyStore (`com.freakstudio.upystore`) is preloaded from BadgeHub as its own app, so a fresh image has both the built-in AppStore and the FreakStudio storefront.
 
 Build:
+- ESP32 targets are built with ESP-IDF v5.5.5 instead of v5.5.1, which ESP32-P4 chips of revision v3.x need. A MicroPython patch keeps Bluetooth working with it.
+- `esp32p4-rev3` target: an image for ESP32-P4 chip revision v3.x, which cannot run the `esp32p4` image. CI builds it as `MicroPythonOS_esp32p4-rev3_<version>.bin` and `.ota`.
 - 16 MB ESP32-S3 badge images: the reserved `retro-core` and `duke3d-go` app slots are removed now that native engines live as littlefs2e extents in the app directory, so the filesystem grows from 7 MB to 9 MB (`0x710000` to the end of flash).
 - Preloaded sample data: the Fri3d badge theme (`fri3d_badge_of_honor.wav`), `farts.wav` and a kitten image join the existing samples and video.
 
