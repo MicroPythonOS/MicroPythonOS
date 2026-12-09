@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+0.24.0
+======
+
 Board Support:
 - MaTouch ESP32-S3 SPI 2.8": the BOOT button is a keypad input (still the back key) and declares itself as the board's button, so Doom and Duke 3D can use it to fire. The camera's touch repair no longer grabs whichever input device happens to be first when it re-creates the GT911.
 
