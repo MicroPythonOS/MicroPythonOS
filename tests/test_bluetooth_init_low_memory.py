@@ -34,6 +34,12 @@ _ON_DEVICE = sys.platform == "esp32" and bluetooth is not None
 _ENOMEM = 12
 _MIN_THREAD_STACK = 4096  # ports/esp32/mpthreadport.c MP_THREAD_MIN_STACK_SIZE
 _MAX_THREAD_STACK = 32 * 1024
+# Lightning Piggy leaves 46-55 KB free on a Waveshare ESP32-S3-Touch-LCD-2: the
+# controller starts there, but the 6 KB NimBLE host stack no longer fits.
+_PARTIAL_FILL_FROM = 64 * 1024
+_PARTIAL_FILL_TO = 24 * 1024
+_PARTIAL_FILL_STEP = 4 * 1024
+_LEAK_TOLERANCE = 2048
 
 
 def _internal_heap():
@@ -59,14 +65,21 @@ class _InternalRamFiller:
         with self._count_lock:
             self._running -= 1
 
-    def fill(self):
-        """Start threads until not even the smallest thread stack fits."""
+    def fill(self, leave=0):
+        """Start threads until not even the smallest thread stack fits, or until
+        only about `leave` bytes are free (then with the smallest stacks, so the
+        largest free blocks stay)."""
         old_size = _thread.stack_size()
         try:
             while True:
-                largest = _internal_heap()[1]
-                # Leave room for the task control block next to the stack.
-                size = min(_MAX_THREAD_STACK, (largest - 1024) // 1024 * 1024)
+                free, largest = _internal_heap()
+                if leave:
+                    if free - _MIN_THREAD_STACK - 1024 < leave:
+                        break
+                    size = _MIN_THREAD_STACK
+                else:
+                    # Leave room for the task control block next to the stack.
+                    size = min(_MAX_THREAD_STACK, (largest - 1024) // 1024 * 1024)
                 if size < _MIN_THREAD_STACK:
                     break
                 _thread.stack_size(size)
@@ -149,3 +162,31 @@ class TestBluetoothInitLowMemory(unittest.TestCase):
         self.assertIsNone(_start_ble(self.ble), "Bluetooth did not start once the RAM was free")
         self.assertTrue(self.ble.active())
         self.assertEqual(len(self.ble.config("mac")[1]), 6)
+
+    @unittest.skipUnless(_ON_DEVICE, "needs an ESP32 with the bluetooth module")
+    def test_failed_start_gives_back_its_memory(self):
+        if _start_ble(self.ble) is not None:
+            self.skipTest("this board cannot start Bluetooth even before the test fills its RAM")
+        self.ble.active(False)
+
+        for leave in range(_PARTIAL_FILL_FROM, _PARTIAL_FILL_TO, -_PARTIAL_FILL_STEP):
+            filler = _InternalRamFiller()
+            try:
+                filler.fill(leave=leave)
+                before = _internal_heap()
+                error = _start_ble(self.ble)
+                after = _internal_heap()
+            finally:
+                filler.release()
+            print("internal RAM (free, largest) before %s, after %s, errno %s" % (before, after, error))
+            if error is not None:
+                break
+            self.ble.active(False)
+        else:
+            self.skipTest("Bluetooth started at every fill level")
+        self.assertTrue(
+            after[0] >= before[0] - _LEAK_TOLERANCE,
+            "the failed start kept %d bytes of internal RAM" % (before[0] - after[0]),
+        )
+        self.assertIsNone(_start_ble(self.ble), "Bluetooth did not start after the failed start")
+        self.assertTrue(self.ble.active())

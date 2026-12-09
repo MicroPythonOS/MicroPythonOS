@@ -1,0 +1,39 @@
+diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_nimble.c
+--- a/extmod/nimble/modbluetooth_nimble.c
++++ b/extmod/nimble/modbluetooth_nimble.c
+@@ -591,6 +591,12 @@
+     ble_hs_max_services = 0;
+     ble_hs_max_client_configs = 0;
+ }
++
++// Set once nimble_port_init() has succeeded and the host task was started, so
++// that mp_bluetooth_deinit() also shuts the port down when the stack never
++// synced.  Otherwise a timed-out start leaves the controller and every NimBLE
++// buffer allocated, and each later start fails.
++static bool mp_bluetooth_nimble_port_started = false;
+ 
+ int mp_bluetooth_init(void) {
+     DEBUG_printf("mp_bluetooth_init\n");
+@@ -654,6 +660,7 @@
+ 
+     // Make sure that the HCI UART and event handling task is running.
+     mp_bluetooth_nimble_port_start();
++    mp_bluetooth_nimble_port_started = true;
+ 
+     // Run the scheduler while we wait for stack startup.
+     // On non-ringbuffer builds (NimBLE on STM32/Unix) this will also poll the UART and run the event queue.
+@@ -706,9 +713,14 @@
+ 
+         ret = mp_bluetooth_nimble_port_shutdown();
+         assert(mp_bluetooth_nimble_ble_state == MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF);
++    } else if (mp_bluetooth_nimble_port_started) {
++        // Started but never synced (the startup timed out).
++        ret = mp_bluetooth_nimble_port_shutdown();
++        mp_bluetooth_nimble_ble_state = MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF;
+     } else {
+         mp_bluetooth_nimble_ble_state = MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF;
+     }
++    mp_bluetooth_nimble_port_started = false;
+ 
+     // Shutdown the HCI controller.
+     mp_bluetooth_nimble_port_hci_deinit();
