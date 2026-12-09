@@ -14,6 +14,7 @@ Builtin Apps:
 Build:
 - 16 MB ESP32-S3 badge images: the reserved `retro-core` and `duke3d-go` app slots are removed now that native engines live as littlefs2e extents in the app directory, so the filesystem grows from 7 MB to 9 MB (`0x710000` to the end of flash).
 - Preloaded sample data: the Fri3d badge theme (`fri3d_badge_of_honor.wav`), `farts.wav` and a kitten image join the existing samples and video.
+- Web bundle: the sitebar shows the build's real OS version and news link, stamped from `build_info.py` at build time instead of a hardcoded release.
 
 Frameworks:
 - AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.
@@ -29,6 +30,7 @@ Platform:
 
 Testing:
 - `scripts/native_loader/`: permanent QEMU and MaTouch coverage for the PSRAM loader and the old-vs-new Xtensa linker behavior.
+- `scripts/mpos_controller.py push`: `--stop-tasks` and `--stream` let a board whose UART REPL shares stdin with the OS's asyncio REPL receive a multi-megabyte file, in parts, with a device-side CRC check.
 
 0.23.1
 ======
