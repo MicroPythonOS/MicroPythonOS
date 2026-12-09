@@ -33,6 +33,13 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check out the tagged commit for CHANGELOG.md
+        if: steps.existing_release.outputs.exists != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
       - name: Download artifacts from CI runs on this commit
         if: steps.existing_release.outputs.exists != 'true'
         run: |
@@ -145,13 +152,6 @@ jobs:
             exit 1
           fi
           echo "All expected artifacts are present."
-
-      - name: Check out the tagged commit for CHANGELOG.md
-        if: steps.existing_release.outputs.exists != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 1
 
       - name: Write the release body from CHANGELOG.md
         id: notes
