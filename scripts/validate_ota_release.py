@@ -319,15 +319,34 @@ def close(controller):
             pass
 
 
-def exec_text(controller, code, timeout=30):
-    output = controller.exec_multiline(code, timeout=timeout)
-    if isinstance(output, bytes):
-        return output.decode("utf-8", errors="replace")
-    return str(output)
+def exec_text(controller, code, timeout=30, marker=None, retries=1):
+    """Run *code* over the REPL and return its text output.
+
+    A board whose UART REPL shares stdin with the OS's asyncio REPL (the
+    MaTouch) sometimes loses bytes of a pasted block, which desynchronises the
+    reply (0.24.0's gate got ``ORS))`` back from the mirror override). The loss
+    is random, so a command whose success is visible in the output is re-sent.
+    """
+    last = ""
+    for _attempt in range(max(1, retries)):
+        try:
+            output = controller.exec_multiline(code, timeout=timeout)
+        except Exception as exc:
+            last = "{}: {}".format(type(exc).__name__, exc)
+        else:
+            if isinstance(output, bytes):
+                last = output.decode("utf-8", errors="replace")
+            else:
+                last = str(output)
+        if marker is None or marker in last:
+            return last
+        time.sleep(0.5)
+    raise ValidationError(
+        "device did not run the command ({}): {}".format(marker, last[-500:]))
 
 
 def read_version(controller):
-    return parse_marker(exec_text(controller, "from mpos import BuildInfo\nprint({!r} + BuildInfo.version.release)".format(VERSION_MARKER)), VERSION_MARKER)
+    return parse_marker(exec_text(controller, "from mpos import BuildInfo\nprint({!r} + BuildInfo.version.release)".format(VERSION_MARKER), marker=VERSION_MARKER, retries=3), VERSION_MARKER)
 
 
 def read_partition(controller):
@@ -335,12 +354,12 @@ def read_partition(controller):
         "from esp32 import Partition\n"
         "print({!r} + Partition(Partition.RUNNING).info()[4])".format(PARTITION_MARKER)
     )
-    return parse_marker(exec_text(controller, code), PARTITION_MARKER)
+    return parse_marker(exec_text(controller, code, marker=PARTITION_MARKER, retries=3), PARTITION_MARKER)
 
 
 def read_hardware_id(controller):
     code = "from mpos import DeviceInfo\nprint('MPOSHARDWARE=' + str(DeviceInfo.hardware_id))"
-    return parse_marker(exec_text(controller, code), "MPOSHARDWARE=")
+    return parse_marker(exec_text(controller, code, marker="MPOSHARDWARE=", retries=3), "MPOSHARDWARE=")
 
 
 def save_wifi_and_reboot(controller, ssid, password):
@@ -349,7 +368,7 @@ def save_wifi_and_reboot(controller, ssid, password):
         "WifiService.save_network({!r}, {!r})\n"
         "print('MPOSWIFI=SAVED')".format(ssid, password)
     )
-    output = exec_text(controller, code)
+    output = exec_text(controller, code, marker="MPOSWIFI=SAVED", retries=3)
     if "MPOSWIFI=SAVED" not in output:
         raise ValidationError("could not save WiFi credentials: {}".format(output[-500:]))
     try:
@@ -369,6 +388,8 @@ def wait_for_ip(controller, timeout):
                 controller,
                 "from mpos import WifiService\nprint({!r} + str(WifiService.get_ipv4_address()))".format(IP_MARKER),
                 timeout=15,
+                marker=IP_MARKER,
+                retries=3,
             )
             last = parse_marker(output, IP_MARKER)
         except Exception as exc:
@@ -405,7 +426,7 @@ def override_update_mirror(controller, mirror_url):
         "    pass\n"
         "print('MPOSMIRROR=' + repr(osupdate_core._UPDATE_MIRRORS))".format(mirror_url)
     )
-    output = exec_text(controller, code)
+    output = exec_text(controller, code, marker="MPOSMIRROR=", retries=3)
     if "MPOSMIRROR=" not in output:
         raise ValidationError("could not override the update mirror: {}".format(output[-500:]))
     return parse_marker(output, "MPOSMIRROR=")
