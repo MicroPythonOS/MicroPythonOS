@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Platform:
+- ESP32: `bluetooth.BLE().active(True)` raises `OSError` instead of resetting the board when ESP-IDF cannot start NimBLE: `ENOMEM` when the Bluetooth controller cannot get its internal RAM, `EIO` for other failures, such as host buffers that do not fit (seen on the Waveshare ESP32-S3-Touch-LCD-2 with Lightning Piggy running). Backport of MicroPython b3d88cf210, widened to ESP-IDF's positive error codes such as `ESP_ERR_NO_MEM`.
+
 0.24.0
 ======
 
