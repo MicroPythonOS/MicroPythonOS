@@ -2,7 +2,7 @@ Future release (next version)
 =====
 
 Frameworks:
-- `NativeActivity`: a game that cannot start its engine logs the reason through the log (into the RAM ring, and on the UART at error level) instead of only printing it.
+- `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
 
 0.24.0
 ======

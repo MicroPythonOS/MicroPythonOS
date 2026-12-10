@@ -439,7 +439,7 @@ class NativeActivity(Activity):
             # One traceback instead of one per frame, and stop drawing the stale
             # surface: an engine that faults must not take the UI down with it.
             self.error = error
-            print("%s: frame failed: %s" % (self.who(), error))
+            logger.error("%s: frame failed: %s", self.who(), error)
             return
 
         if self.engine is not None and self.engine.quit:
@@ -500,7 +500,7 @@ class NativeActivity(Activity):
             self._sink = None
             return
         except Exception as error:
-            print("%s: audio init failed: %s" % (self.who(), error))
+            logger.error("%s: audio init failed: %s", self.who(), error)
             self._sink = None
             return
         if self._sink is None or not self._sink.active:
@@ -733,7 +733,7 @@ class NativeActivity(Activity):
         try:
             lv.refr_now(None)
         except Exception as error:
-            print("%s: cannot repaint: %s" % (self.who(), error))
+            logger.error("%s: cannot repaint: %s", self.who(), error)
 
     def show_progress(self, text, done=0, total=0):
         """Say (and paint) what the launch is waiting for.
