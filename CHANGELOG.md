@@ -3,7 +3,7 @@ Future release (next version)
 
 Platform:
 - ESP32: `bluetooth.BLE().active(True)` raises `OSError` instead of resetting the board when ESP-IDF cannot start NimBLE: `ENOMEM` when the Bluetooth controller cannot get its internal RAM, `EIO` for other failures, such as host buffers that do not fit (seen on the Waveshare ESP32-S3-Touch-LCD-2 with Lightning Piggy running). Backport of MicroPython b3d88cf210, widened to ESP-IDF's positive error codes such as `ESP_ERR_NO_MEM`.
-- ESP32: a `bluetooth.BLE().active(True)` that times out (`ETIMEDOUT`, for example when the NimBLE host task cannot get its stack) shuts NimBLE down and gives back its memory. Before, the controller and every NimBLE buffer stayed allocated (about 32 KB of internal RAM) and each later start failed with `EIO` until a reset.
+- ESP32: a `bluetooth.BLE().active(True)` that times out (`ETIMEDOUT`, for example when the NimBLE host task cannot get its stack) shuts NimBLE down and gives back its memory. Before, the controller and every NimBLE buffer stayed allocated (about 32 KB of internal RAM) and each later start failed with `EIO` until a reset. On the ESP32-P4, when the co-processor's Bluetooth controller is off, the next `active(True)` reset the board. A host task that is still busy stops in the background; until it has, `active(True)` raises `EBUSY`.
 - ESP32-S3: the NimBLE host's buffers (message pools, HCI transport, GATT tables) are allocated in PSRAM, so a Bluetooth session needs about 39 KB of internal RAM instead of about 60 KB.
 
 0.24.0
