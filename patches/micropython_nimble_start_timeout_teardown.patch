@@ -1,20 +1,32 @@
 diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_nimble.c
 --- a/extmod/nimble/modbluetooth_nimble.c
 +++ b/extmod/nimble/modbluetooth_nimble.c
-@@ -591,6 +591,12 @@
-     ble_hs_max_services = 0;
+@@ -592,11 +592,24 @@ void nimble_reset_gatts_bss(void) {
      ble_hs_max_client_configs = 0;
  }
-+
+ 
 +// Set once nimble_port_init() has succeeded and the host task was started, so
 +// that mp_bluetooth_deinit() also shuts the port down when the stack never
 +// synced.  Otherwise a timed-out start leaves the controller and every NimBLE
 +// buffer allocated, and each later start fails.
 +static bool mp_bluetooth_nimble_port_started = false;
- 
++
  int mp_bluetooth_init(void) {
      DEBUG_printf("mp_bluetooth_init\n");
-@@ -654,6 +660,7 @@
+     // Clean up if necessary.
+     mp_bluetooth_deinit();
+ 
++    if (mp_bluetooth_nimble_port_started) {
++        // The host of an earlier start that timed out is still stopping.
++        // Initialising NimBLE again under it would overwrite memory that it
++        // still uses (on the ESP32-P4 that reset the board), so try later.
++        return MP_EBUSY;
++    }
++
+     nimble_reset_gatts_bss();
+ 
+     mp_bluetooth_nimble_ble_state = MP_BLUETOOTH_NIMBLE_BLE_STATE_STARTING;
+@@ -654,6 +667,7 @@ int mp_bluetooth_init(void) {
  
      // Make sure that the HCI UART and event handling task is running.
      mp_bluetooth_nimble_port_start();
@@ -22,14 +34,32 @@ diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_ni
  
      // Run the scheduler while we wait for stack startup.
      // On non-ringbuffer builds (NimBLE on STM32/Unix) this will also poll the UART and run the event queue.
-@@ -706,9 +713,14 @@
+@@ -690,7 +704,8 @@ int mp_bluetooth_init(void) {
+ int mp_bluetooth_deinit(void) {
+     DEBUG_printf("mp_bluetooth_deinit %d\n", mp_bluetooth_nimble_ble_state);
+     int ret = 0;
+-    if (mp_bluetooth_nimble_ble_state == MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF) {
++    if (mp_bluetooth_nimble_ble_state == MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF
++        && !mp_bluetooth_nimble_port_started) {
+         return 0;
+     }
+ 
+@@ -706,9 +721,22 @@ int mp_bluetooth_deinit(void) {
  
          ret = mp_bluetooth_nimble_port_shutdown();
          assert(mp_bluetooth_nimble_ble_state == MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF);
 +    } else if (mp_bluetooth_nimble_port_started) {
-+        // Started but never synced (the startup timed out).
++        // Started but never synced (the startup timed out), or the host was
++        // still stopping when this was last called.
 +        ret = mp_bluetooth_nimble_port_shutdown();
 +        mp_bluetooth_nimble_ble_state = MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF;
++        if (ret == MP_EBUSY) {
++            // The host is still stopping (the ESP32 port lets that finish in
++            // the background). Keep the flag, so that the next call finishes
++            // the teardown and mp_bluetooth_init() does not initialise NimBLE
++            // again under the running host, and keep what NimBLE may reach.
++            return 0;
++        }
      } else {
          mp_bluetooth_nimble_ble_state = MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF;
      }
@@ -37,3 +67,121 @@ diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_ni
  
      // Shutdown the HCI controller.
      mp_bluetooth_nimble_port_hci_deinit();
+diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c
+--- a/ports/esp32/mpnimbleport.c
++++ b/ports/esp32/mpnimbleport.c
+@@ -34,6 +34,9 @@
+ 
+ #include "nimble/nimble_port.h"
+ #include "nimble/nimble_port_freertos.h"
++#include "host/ble_hs.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/semphr.h"
+ 
+ #include "extmod/nimble/modbluetooth_nimble.h"
+ 
+@@ -58,20 +61,89 @@ void mp_bluetooth_nimble_port_start(void) {
+     nimble_port_freertos_init(ble_host_task);
+ }
+ 
++// Stopping a host that never synced, after mp_bluetooth_init() timed out.
++//
++// nimble_port_stop() calls ble_hs_stop() from this task. The host task may
++// still be in its sync attempt then, waiting for the controller to answer an
++// HCI command. ble_hs_stop() frees the host timer under it: once the host is
++// no longer enabled, ESP-IDF's ble_hs_timer_reset() deinitialises the
++// callout, and the sync attempt then reads it in ble_hs_timer_sched() (a NULL
++// dereference that resets the board). So the host is stopped from its own
++// task instead, between two events, and that task then ends itself, as
++// ble_host_task() does when nimble_port_run() returns.
++//
++// A sync attempt can take long: NimBLE waits 2 s for each HCI command, and
++// on an ESP32-P4 whose co-processor keeps its controller off, sending HCI
++// Reset through esp_hosted blocks for about 18 s first. So the stop request
++// is only waited for briefly. If the host is still busy, the stop completes
++// in the background, and a later call frees NimBLE.
++#define HOST_HALT_WAIT_MS (2500)
++
++static struct ble_npl_event host_halt_ev;
++static struct ble_hs_stop_listener host_halt_listener;
++static StaticSemaphore_t host_halted_buf;
++static SemaphoreHandle_t host_halted;
++static bool host_halt_requested;
++
++static void host_halt_stop_cb(int status, void *arg) {
++    // The host never synced, so there are no connections to close and
++    // ble_hs_stop() completes before it returns.
++}
++
++static void host_halt_ev_cb(struct ble_npl_event *ev) {
++    ble_hs_stop(&host_halt_listener, host_halt_stop_cb, NULL);
++    xSemaphoreGive(host_halted);
++    // Deletes this (the host) task, so this does not return.
++    nimble_port_freertos_deinit();
++}
++
++// Returns true once the host task has stopped, or if it never ran.
++static bool host_halt(void) {
++    if (!host_halt_requested) {
++        if (!ble_hs_is_enabled()) {
++            // The start event never ran, so there is no host task (ESP-IDF
++            // ignores a failed xTaskCreate) and nothing to stop.
++            return true;
++        }
++        if (host_halted == NULL) {
++            host_halted = xSemaphoreCreateBinaryStatic(&host_halted_buf);
++        }
++        xSemaphoreTake(host_halted, 0);
++        ble_npl_event_init(&host_halt_ev, host_halt_ev_cb, NULL);
++        ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &host_halt_ev);
++        host_halt_requested = true;
++    }
++    if (xSemaphoreTake(host_halted, pdMS_TO_TICKS(HOST_HALT_WAIT_MS)) != pdTRUE) {
++        return false;
++    }
++    host_halt_requested = false;
++    ble_npl_event_deinit(&host_halt_ev);
++    return true;
++}
++
+ int mp_bluetooth_nimble_port_shutdown(void) {
+     DEBUG_printf("mp_bluetooth_nimble_port_shutdown\n");
++    int ret = 0;
+ 
+     #if MICROPY_PY_BLUETOOTH_USE_SYNC_EVENTS_WITH_INTERLOCK
+     // Release the GIL so any callbacks can run during the shutdown calls below.
+     MP_THREAD_GIL_EXIT();
+     #endif
+ 
+-    // Despite the name, these is an ESP32-specific (no other NimBLE ports have these functions).
+-    // Calls ble_hs_stop() and waits for stack shutdown.
+-    nimble_port_stop();
+-
+-    // Shuts down the event queue.
+-    nimble_port_deinit();
++    if (mp_bluetooth_nimble_ble_state == MP_BLUETOOTH_NIMBLE_BLE_STATE_ACTIVE) {
++        // Despite the name, these is an ESP32-specific (no other NimBLE ports have these functions).
++        // Calls ble_hs_stop() and waits for stack shutdown.
++        nimble_port_stop();
++
++        // Shuts down the event queue.
++        nimble_port_deinit();
++    } else if (host_halt()) {
++        nimble_port_deinit();
++    } else {
++        // The host task is still busy and has not stopped yet. Leave NimBLE
++        // alone until it has: freeing it under the running task would crash.
++        ret = MP_EBUSY;
++    }
+ 
+     #if MICROPY_PY_BLUETOOTH_USE_SYNC_EVENTS_WITH_INTERLOCK
+     MP_THREAD_GIL_ENTER();
+@@ -80,7 +152,7 @@ int mp_bluetooth_nimble_port_shutdown(void) {
+     // Mark stack as shutdown.
+     mp_bluetooth_nimble_ble_state = MP_BLUETOOTH_NIMBLE_BLE_STATE_OFF;
+ 
+-    return 0;
++    return ret;
+ }
+ 
+ #endif
