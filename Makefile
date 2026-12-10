@@ -59,3 +59,7 @@ ota-validation-server: ## Serve local osupdate metadata for the OTA gate (ARGS='
 .PHONY: test-d-shell-host
 test-d-shell-host: ## Run D-Shell host regressions without hardware
 	python3 tests/cpython_d_shell.py
+
+.PHONY: test-lilygo-t-deck-host
+test-lilygo-t-deck-host: ## Run LilyGO T-Deck host regressions without hardware
+	python3 tests/cpython_lilygo_t_deck.py
