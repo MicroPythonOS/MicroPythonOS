@@ -1,0 +1,76 @@
+diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c
+index 77185883f..83f291c82 100644
+--- a/ports/esp32/mpnimbleport.c
++++ b/ports/esp32/mpnimbleport.c
+@@ -37,6 +37,42 @@
+ 
+ #include "extmod/nimble/modbluetooth_nimble.h"
+ 
++#include "sdkconfig.h"
++
++#if CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
++#include "esp_hosted.h"
++
++// The Bluetooth controller runs on a co-processor reached through esp_hosted
++// (e.g. the ESP32-C6 next to an ESP32-P4). From esp_hosted 2.5.2 on, the
++// co-processor keeps its controller off until the host turns it on. Older
++// co-processor firmware starts it by itself and may not answer these requests
++// at all (each unanswered request waits for esp_hosted's 5 s timeout), so the
++// controller is only turned on when the co-processor reports 2.5.2 or newer.
++static int8_t hosted_bt_needs_enable = -1;
++static bool hosted_bt_enabled = false;
++
++static bool hosted_fwver_at_least(const esp_hosted_coprocessor_fwver_t *ver, uint32_t major, uint32_t minor, uint32_t patch) {
++    if (ver->major1 != major) {
++        return ver->major1 > major;
++    }
++    if (ver->minor1 != minor) {
++        return ver->minor1 > minor;
++    }
++    return ver->patch1 >= patch;
++}
++
++static bool hosted_bt_controller_needs_enable(void) {
++    if (hosted_bt_needs_enable < 0) {
++        // Takes up to 1 s when the co-processor firmware does not answer, so
++        // the result is kept until the next reset.
++        esp_hosted_coprocessor_fwver_t ver = {0};
++        hosted_bt_needs_enable = esp_hosted_get_coprocessor_fwversion(&ver) == ESP_OK
++            && hosted_fwver_at_least(&ver, 2, 5, 2);
++    }
++    return hosted_bt_needs_enable;
++}
++#endif
++
+ static void ble_host_task(void *param) {
+     DEBUG_printf("ble_host_task\n");
+     nimble_port_run(); // This function will return only when nimble_port_stop() is executed.
+@@ -46,11 +82,28 @@ static void ble_host_task(void *param) {
+ void mp_bluetooth_nimble_port_hci_init(void) {
+     // On ESP-IDF the standard nimble_port_init() function calls
+     // esp_nimble_init() which initialises the HCI
++    #if CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
++    if (hosted_bt_controller_needs_enable()) {
++        // An error here leaves the controller off: NimBLE then never syncs
++        // and active(True) raises OSError(ETIMEDOUT), as without this call.
++        esp_hosted_bt_controller_init();
++        hosted_bt_enabled = esp_hosted_bt_controller_enable() == ESP_OK;
++    }
++    #endif
+ }
+ 
+ void mp_bluetooth_nimble_port_hci_deinit(void) {
+     // As above, this is handled by ESP-IDF nimble_port_deinit()
+     // (called below)
++    #if CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
++    if (hosted_bt_enabled) {
++        // Keep the controller's memory (mem_release false) so that the next
++        // active(True) can initialise it again.
++        esp_hosted_bt_controller_disable();
++        esp_hosted_bt_controller_deinit(false);
++        hosted_bt_enabled = false;
++    }
++    #endif
+ }
+ 
+ void mp_bluetooth_nimble_port_start(void) {

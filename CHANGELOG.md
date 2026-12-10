@@ -4,6 +4,9 @@ Future release (next version)
 Frameworks:
 - `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
 
+Platform:
+- ESP32-P4: Bluetooth starts when the ESP32-C6 co-processor runs esp_hosted 2.5.2 or newer. That firmware keeps the C6's Bluetooth controller off until the host turns it on, which MicroPython never did, so `bluetooth.BLE().active(True)` timed out with `OSError(ETIMEDOUT)`. A patch now turns the controller on when Bluetooth starts and off again in `active(False)`. Older C6 firmware, which starts the controller by itself, is left alone; there the first `active(True)` after boot waits up to 1 s for the version check.
+
 0.24.0
 ======
 
