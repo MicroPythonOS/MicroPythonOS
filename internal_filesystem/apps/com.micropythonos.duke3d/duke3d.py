@@ -34,6 +34,7 @@ In the engine's menus the stick moves the cursor and A or Y confirm; START goes
 back.
 """
 
+import logging
 import os
 import sys
 import time
@@ -64,6 +65,8 @@ try:
 except ImportError:
     zipasset = None
 
+logger = logging.getLogger(__name__)
+
 SELFTEST_PATH = "/duke3d_selftest"
 # Run the engine on the MicroPython task instead of its own, for measuring the
 # difference on a badge without rebuilding anything.
@@ -77,6 +80,19 @@ DEBUG_LOG_PATH = "/duke3d.log"
 DEBUG_LOG_PREV_PATH = "/duke3d.prev.log"
 
 _DEBUG_LOG = None
+
+# A core logs through one text callback, with no level. These are the lines the
+# core itself writes when a fatal error or an assertion ended the frame; the
+# reason it died is whatever was logged just before them.
+FATAL_LOG_PREFIXES = ("core: a fatal error", "assert failed:")
+
+
+def core_log_level(line):
+    """The level to log one core line at: errors on the UART, the rest in RAM."""
+    for prefix in FATAL_LOG_PREFIXES:
+        if line.startswith(prefix):
+            return logging.ERROR
+    return logging.INFO
 
 
 def _debug(text):
@@ -451,7 +467,7 @@ class _CoreEngine:
             # call back into Python for a file, so this asset forces the
             # on-task engine (which is also the only one that can read it).
             if self._worker:
-                print("duke3d: external GRP, running the engine on the MicroPython task")
+                logger.info("duke3d: external GRP, running the engine on the MicroPython task")
                 self._worker = False
         self.quit = False
         try:
@@ -626,8 +642,8 @@ class _CoreEngine:
         try:
             self._surface.flush()
         except Exception as error:
-            print("duke3d: present exception type=%s repr=%r"
-                  % (type(error), error))
+            logger.error("duke3d: present exception type=%s repr=%r",
+                         type(error), error)
             sys.print_exception(error)
             raise
 
@@ -779,18 +795,23 @@ class _CoreEngine:
                     line = "%s, stack free %d" % (line, query())
                 except Exception:
                     pass
-        try:
-            print("duke3d: %s" % line)
-        except Exception:
-            # The REPL can stop draining while the engine owns the CPU; a
-            # failed log line must not become a failed frame.
-            pass
         # The console is a serial port nobody is holding a reader to while the
         # badge is in a hand. Keep the last lines where a probe (or the file on
         # stop) can find them.
         tail = getattr(self, "_log_tail", None)
         if tail is None:
             tail = self._log_tail = []
+        level = core_log_level(line)
+        try:
+            if level == logging.ERROR and tail:
+                # The callback has no level, so the line before the core's
+                # fatal marker is the reason it died: put that on the UART.
+                logger.error("duke3d: %s (after: %s)", line, tail[-1])
+            else:
+                logger.log(level, "duke3d: %s", line)
+        except Exception:
+            # A failed log line must not become a failed frame.
+            pass
         tail.append(line)
         if len(tail) > 20:
             del tail[0]
@@ -1141,7 +1162,7 @@ class Duke3D(NativeActivity):
             _debug("start: data ready in %d ms"
                    % (time.ticks_diff(time.ticks_ms(), began),))
         except Exception as error:
-            print("duke3d: prepare failed: %s" % (error,))
+            logger.error("duke3d: prepare failed: %s", error)
             sys.print_exception(error)
             _debug("prepare failed: %r" % (error,))
             self._release_grp()
@@ -1175,7 +1196,7 @@ class Duke3D(NativeActivity):
             # Do not leave the loading message on screen for ever, and do not
             # keep 2.4 MB of GRP that nothing is going to read: say what went
             # wrong and give the memory back, so leaving and retrying works.
-            print("duke3d: engine start failed: %s" % (error,))
+            logger.error("duke3d: engine start failed: %s", error)
             sys.print_exception(error)
             _debug("engine start failed: %r" % (error,))
             self._release_grp()
@@ -1274,7 +1295,7 @@ class Duke3D(NativeActivity):
         for code in codes:
             self.key(code, True)
         self._selftest_down = codes
-        print("duke3d: selftest step %d %s" % (step, codes))
+        logger.info("duke3d: selftest step %d %s", step, codes)
 
     def _start_progress(self, permille, text):
         """The engine says which start-up phase it is in and how far it got.
@@ -1336,7 +1357,7 @@ class Duke3D(NativeActivity):
             self.engine.tick(now)
         except Exception as error:
             _debug("frame exception: %r" % (error,))
-            print("duke3d: frame exception type=%s repr=%r" % (type(error), error))
+            logger.error("duke3d: frame exception type=%s repr=%r", type(error), error)
             try:
                 sys.print_exception(error)
             except Exception:

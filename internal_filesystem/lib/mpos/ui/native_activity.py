@@ -38,6 +38,7 @@ a flash-resident core *and* as a desktop native module - so a desktop window can
 be laid out like a badge and the app asks for something the engine can fill.
 """
 
+import logging
 import os
 import time
 
@@ -47,6 +48,8 @@ import mpos.ui
 from mpos import Activity, InputManager
 from mpos.ui.native_display import NativeDisplay
 from mpos.ui.native_input import KeyHolds, TouchFingers, TouchMonitor
+
+logger = logging.getLogger(__name__)
 
 # Doom's own tic rate is 35 and its frame is what limits a full redraw; a game
 # that presents whole frames wants ~30, one that presents dirty bands can go
@@ -359,7 +362,7 @@ class NativeActivity(Activity):
             # firmware without the module, a board without the partition, a
             # checkout without the .mpy. Say so instead of a black screen.
             self.error = error
-            print("%s: %s" % (self.who(), error))
+            logger.error("%s: %s", self.who(), error)
             self.show_message(str(error))
             return
         if started is False:

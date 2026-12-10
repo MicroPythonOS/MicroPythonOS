@@ -16,6 +16,7 @@ those tests skip when none is installed. Put one at ``internal_filesystem/doom1.
 (or /doom1.wad on the device) to run them.
 """
 
+import logging
 import os
 import sys
 import time
@@ -1953,6 +1954,38 @@ class TestDoomOnTheRealDisplay(unittest.TestCase):
         self.assertEqual(surface.height, doom.GAME_HEIGHT)
         if surface.display.get_vertical_resolution() > doom.GAME_HEIGHT:
             self.assertTrue(surface._image_y > 0, "the surface is not centred")
+
+
+class TestDoomCoreLog(unittest.TestCase):
+    """The core's log callback writes to the RAM log, not to the UART."""
+
+    class _Capture(logging.Handler):
+        def __init__(self):
+            logging.Handler.__init__(self)
+            self.records = []
+
+        def emit(self, record):
+            # MicroPython's logging reuses one LogRecord, so copy the values.
+            self.records.append((record.levelno, record.message))
+
+    def setUp(self):
+        self.capture = self._Capture()
+        doom.logger.addHandler(self.capture)
+        self.saved_level = doom.logger.level
+        doom.logger.setLevel(logging.INFO)
+
+    def tearDown(self):
+        doom.logger.handlers.remove(self.capture)
+        doom.logger.setLevel(self.saved_level)
+
+    def test_a_profile_line_is_info_with_the_apps_prefix(self):
+        doom._CoreEngine._log(
+            "core: engine 15.2 ms, convert 4.1 ms, present 21.0 ms (gs 4 menu 0)")
+        self.assertEqual(
+            self.capture.records,
+            [(logging.INFO,
+              "doom: core: engine 15.2 ms, convert 4.1 ms, present 21.0 ms "
+              "(gs 4 menu 0)")])
 
 
 if __name__ == "__main__":

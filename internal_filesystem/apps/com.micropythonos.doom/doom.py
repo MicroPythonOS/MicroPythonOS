@@ -41,6 +41,7 @@ Controls - keyboard, mouse and badge buttons:
                         Doom sees it (on a badge that is the X button)
 """
 
+import logging
 import os
 import sys
 import time
@@ -72,6 +73,8 @@ try:
     from mpos import zipasset
 except ImportError:
     zipasset = None
+
+logger = logging.getLogger(__name__)
 
 GAME_WIDTH = 320
 GAME_HEIGHT = 200
@@ -460,11 +463,10 @@ class _CoreEngine:
             wad.name, surface.width, surface.height,
             surface.buffer, surface.rows_per_band, crc, self._config_dir,
             *self._file_callbacks)
-        if __debug__:
-            print("doom: core %s extent at 0x%x, %d bytes (crc %08x), "
-                  "mapped 0x%x, %d bytes, wad %s" % (
-                      path, offset, length, crc,
-                      self._core.mapped(), self._core.mapped_size(), wad.name))
+        logger.info("doom: core %s extent at 0x%x, %d bytes (crc %08x), "
+                    "mapped 0x%x, %d bytes, wad %s",
+                    path, offset, length, crc,
+                    self._core.mapped(), self._core.mapped_size(), wad.name)
 
     # -- the engine's own files (ABI 12) ------------------------------------
     #
@@ -629,8 +631,9 @@ class _CoreEngine:
 
     @staticmethod
     def _log(line):
-        if __debug__:
-            print("doom: %s" % line)
+        # The core logs through this one callback with no level: keep the
+        # lines in the RAM log, not on a UART nothing is reading.
+        logger.info("doom: %s", line)
 
 
 # The native module is kept loaded for the whole boot: the PSRAM loader commits
@@ -725,9 +728,8 @@ class _NatmodEngine:
         self._present = self._present_band
         self._doom.surface(surface.buffer, surface.width, surface.height,
                            surface.rows_per_band, self._present)
-        if __debug__:
-            print("doom: native module, wad %s, zone %s" % (
-                wad.path, "C heap" if self._zone is not None else "GC heap"))
+        logger.info("doom: native module, wad %s, zone %s",
+                    wad.path, "C heap" if self._zone is not None else "GC heap")
 
     def _new_zone(self):
         """RAM for the engine's zone, outside the collector, or None."""
@@ -763,7 +765,7 @@ class _NatmodEngine:
                 # The engine may still hold the zone: leaking it is safe, a
                 # freed buffer the engine still points at is not.
                 released = False
-                print("doom: engine teardown failed: %s" % (error,))
+                logger.error("doom: engine teardown failed: %s", error)
         else:
             try:
                 self._doom.surface(None, 0, 0, 0, None)
@@ -1013,8 +1015,7 @@ class Doom(NativeActivity):
 
     def make_engine(self):
         engine = _make_engine(self._engine_preference)
-        if __debug__:
-            print("doom: engine %s" % (engine.name,))
+        logger.info("doom: engine %s", engine.name)
         return engine
 
     def _extent_progress(self, phase, percent):

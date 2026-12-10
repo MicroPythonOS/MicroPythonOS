@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Frameworks:
+- `NativeActivity`: a game that cannot start its engine logs the reason through the log (into the RAM ring, and on the UART at error level) instead of only printing it.
+
 0.24.0
 ======
 
