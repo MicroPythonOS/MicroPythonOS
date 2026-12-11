@@ -1,7 +1,17 @@
 Future release (next version)
 =====
 
+Board Support:
+- Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
+
+Build:
+- ESP32-P4: the new `csicam` module and Espressif's esp_video 2.6.0 are built in (+169 KB, 452 KB of headroom left), and `machine.I2C` uses ESP-IDF's `i2c_master` driver (`MICROPY_HW_ESP_NEW_I2C_DRIVER`), because the camera sensor is controlled over the bus that touch and the audio codec use.
+
 Frameworks:
+- CameraActivity: a picture is saved a chunk at a time with a progress percentage instead of blocking the UI until it is written, and a failed write no longer leaves a partial file.
+- CameraActivity: the screen stays responsive at any preview size — a camera's `capture()` may return `None` when it has no newer frame, and the capture timer slows down when a capture plus redraw takes long, so taps still get through.
+- CameraManager: a `Camera` can give a `default_resolution` for the preview and an `encode_jpeg` function; with one, a picture is saved as `.jpg` instead of `.raw`.
+- CameraSettingsActivity: Erase, Cancel and Save are in a bar below the tabs, so they are on screen on every tab without scrolling.
 - `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
 
 Platform:

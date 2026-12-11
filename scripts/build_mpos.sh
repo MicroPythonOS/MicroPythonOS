@@ -199,6 +199,17 @@ else
 	echo "No need to add esp_new_jpeg to $idfile"
 fi
 
+echo "Check need to add esp_video to $idfile"
+if ! grep esp_video "$idfile"; then
+	echo "Adding esp_video to $idfile"
+        echo '  espressif/esp_video:
+    rules:
+      - if: "target == esp32p4"
+    version: "2.6.0"' >> "$idfile"
+else
+	echo "No need to add esp_video to $idfile"
+fi
+
 echo "Resulting $idfile file:"
 cat "$idfile"
 
@@ -507,6 +518,7 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		# CONFIG_ESP32P4_REV_MIN_0=y (sdkconfig.p4). ESP-IDF 5.5.1 does not
 		# have the option yet, so it is ignored there.
 		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
+		extra_configs="$extra_configs CONFIG_CAMERA_OV5647=y CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y CONFIG_ESP_VIDEO_ENABLE_DVP_VIDEO_DEVICE=n USER_C_MODULE=$codebasedir/c_mpos/csicam/micropython.cmake"
 	else # esp32s3 or unphone
         if [ "$target" == "unphone" ]; then
             flash_size="8"
