@@ -2,6 +2,7 @@ Future release (next version)
 =====
 
 Board Support:
+- LilyGO T-Deck / T-Deck Plus: new board, detected automatically. Display (320x240 landscape, 80 MHz SPI), GT911 touch, the I2C keyboard and the trackball (roll moves the focus, click is Enter, a long click goes back), speaker, ES7210 microphone, TF card, battery level, SX1262 LoRa and the Plus's GPS (38400 baud).
 - Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
 
 Build:

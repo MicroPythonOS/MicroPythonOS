@@ -115,6 +115,39 @@ def detect_d_shell():
         return False
 
 
+def detect_lilygo_t_deck():
+    # GPIO10 powers every T-Deck peripheral; the keyboard (ESP32-C3 at 0x55)
+    # and the GT911 touch share I2C on sda=18/scl=8 and only answer once it is high.
+    from machine import Pin, SoftI2C
+    import time
+
+    power = Pin(10, Pin.OUT, value=1)
+    try:
+        time.sleep_ms(300)
+        bus = SoftI2C(
+            scl=Pin(8, Pin.IN, Pin.PULL_UP),
+            sda=Pin(18, Pin.IN, Pin.PULL_UP),
+            freq=100000,
+            timeout=10000,
+        )
+        # The GT911 answers quickly; the keyboard's ESP32-C3 may still be
+        # booting, so only a board that has the touch waits for it.
+        for _ in range(5):
+            found = set(bus.scan())
+            if 0x5D not in found and 0x14 not in found:
+                break
+            if 0x55 in found:
+                return True
+            time.sleep_ms(200)
+    except (OSError, ValueError) as e:
+        if __debug__: logger.debug("lilygo_t_deck detection failed: %s", e)
+    finally:
+        Pin(8, Pin.IN, pull=None)
+        Pin(18, Pin.IN, pull=None)
+    power.init(Pin.IN, pull=None)
+    return False
+
+
 def detect_lilygo_t_hmi():
     from machine import Pin, SoftSPI
     import time
@@ -249,6 +282,12 @@ def detect_board():
         if is_esp32s3:
             if detect_d_shell():
                 return "d_shell"
+
+            # Before the T-Watch probe (drives GPIO10/11) and the T-Display S3
+            # fallback (GPIO0 and GPIO14 also read high on a T-Deck).
+            if __debug__: logger.debug("lilygo_t_deck ?")
+            if detect_lilygo_t_deck():
+                return "lilygo_t_deck"
 
             if __debug__: logger.debug("lilygo_t_hmi ?")
             if detect_lilygo_t_hmi():

@@ -33,3 +33,6 @@ jobs:
 
       - name: Run D-Shell host regressions
         run: make test-d-shell-host
+
+      - name: Run LilyGO T-Deck host regressions
+        run: make test-lilygo-t-deck-host
