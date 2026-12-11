@@ -1,8 +1,8 @@
 diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c
-index 7718588..dc3086f 100644
+index 7718588..478d03a 100644
 --- a/ports/esp32/mpnimbleport.c
 +++ b/ports/esp32/mpnimbleport.c
-@@ -37,6 +37,49 @@
+@@ -37,6 +37,51 @@
  
  #include "extmod/nimble/modbluetooth_nimble.h"
  
@@ -34,16 +34,18 @@ index 7718588..dc3086f 100644
 +    if (hosted_bt_needs_enable < 0) {
 +        // The link to the co-processor only comes up when Wi-Fi or Bluetooth
 +        // first needs it, and Bluetooth's own transport needs it only after
-+        // this. Without the link the version request cannot be sent, so
-+        // nothing is kept and the next start tries again.
-+        if (esp_hosted_connect_to_slave() != ESP_OK) {
++        // this, so bring it up first. This returns ESP_OK even when the link
++        // does not come up; the version request below then fails.
++        esp_hosted_connect_to_slave();
++        // Only an answer is kept (until the chip restarts). No answer can
++        // mean older firmware, but also a link that is down or a
++        // co-processor that is busy, e.g. scanning for Wi-Fi, so the next
++        // start asks again. Without an answer the request takes 1 s.
++        esp_hosted_coprocessor_fwver_t ver = {0};
++        if (esp_hosted_get_coprocessor_fwversion(&ver) != ESP_OK) {
 +            return false;
 +        }
-+        // Takes up to 1 s when the co-processor firmware does not answer, so
-+        // the result is kept until the chip restarts.
-+        esp_hosted_coprocessor_fwver_t ver = {0};
-+        hosted_bt_needs_enable = esp_hosted_get_coprocessor_fwversion(&ver) == ESP_OK
-+            && hosted_fwver_at_least(&ver, 2, 5, 2);
++        hosted_bt_needs_enable = hosted_fwver_at_least(&ver, 2, 5, 2);
 +    }
 +    return hosted_bt_needs_enable;
 +}
@@ -52,7 +54,7 @@ index 7718588..dc3086f 100644
  static void ble_host_task(void *param) {
      DEBUG_printf("ble_host_task\n");
      nimble_port_run(); // This function will return only when nimble_port_stop() is executed.
-@@ -46,11 +89,28 @@ static void ble_host_task(void *param) {
+@@ -46,11 +91,28 @@ static void ble_host_task(void *param) {
  void mp_bluetooth_nimble_port_hci_init(void) {
      // On ESP-IDF the standard nimble_port_init() function calls
      // esp_nimble_init() which initialises the HCI
