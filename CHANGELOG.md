@@ -43,6 +43,7 @@ Frameworks:
 - `KeyHolds` (native games): each input source is released on its own, so a touch band and a physical button can hold the same action at once; lifting a thumb no longer cancels a trigger that is still down.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
+- Navigation: going back from an app keeps the app's screen visible while the previous screen slides in, instead of half a second of blank background.
 
 Platform:
 - ESP32-P4: the firmware runs from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), so the MIPI-DSI display no longer blinks while the flash is written. This uses about 3.5 MiB of the 32 MiB PSRAM.
