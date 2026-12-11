@@ -45,6 +45,7 @@ Frameworks:
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
 
 Platform:
+- ESP32-P4: the firmware runs from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), so the MIPI-DSI display no longer blinks while the flash is written. This uses about 3.5 MiB of the 32 MiB PSRAM.
 - ESP32-S3/P4: native modules can execute from PSRAM through page-list MMU mappings, with internal-exec fallback. Original ESP32 and no-PSRAM builds keep the internal-only path.
 - LVGL: an allocation the heap cannot satisfy now gives LVGL NULL, as any C allocator does, instead of raising MemoryError from inside LVGL's C code. An image too large to decode is skipped; before, the display stopped redrawing for good and the next widget change hung.
 - LVGL: `lv.image.cache_drop(src)` drops a decoded image and its cached header from LVGL's image cache, so an app can free that memory right away; `None` drops every image. `lv.image.header_cache_drop(src)` drops only the header.
