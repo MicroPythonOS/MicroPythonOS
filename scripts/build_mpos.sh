@@ -461,6 +461,8 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	# ESP_ERR_NO_MEM included, are positive.
 	echo "Applying MicroPython NimBLE init error patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_init_error.patch
+	echo "Applying MicroPython NimBLE start timeout teardown patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_start_timeout_teardown.patch
 
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
@@ -519,6 +521,9 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
         #extra_configs="$extra_configs --py-freertos"
         # Enable UART based REPL, in addition to the USB-CDC or JTAG REPL. Can be disabled with esp.uart_repl(False)
         extra_configs="$extra_configs --enable-uart-repl=y"
+        if [ "$target" == "esp32s3" ]; then
+            extra_configs="$extra_configs CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y"
+        fi
         if [ "$usbhost" == "1" ]; then
             # USB host (needs the adapter behind a USB hub to
             # enumerate: explicit IDF usb_host external-hub support, off by
