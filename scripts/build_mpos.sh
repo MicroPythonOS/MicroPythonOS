@@ -454,6 +454,13 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	# CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE is set (C6_WIFI variant).
 	echo "Applying MicroPython esp_hosted Bluetooth controller patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_hosted_bt_controller.patch
+	# bluetooth.BLE().active(True) raises OSError instead of crashing the
+	# board when ESP-IDF's nimble_port_init() fails (e.g. ESP_ERR_NO_MEM with
+	# little internal RAM left). Backport of MicroPython b3d88cf210 (v1.28),
+	# with the check widened from "< 0" to "!= 0": most esp_err_t codes,
+	# ESP_ERR_NO_MEM included, are positive.
+	echo "Applying MicroPython NimBLE init error patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_init_error.patch
 
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"

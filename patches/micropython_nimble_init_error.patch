@@ -1,0 +1,43 @@
+diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_nimble.c
+index 5e7030e36..c31e31eb8 100644
+--- a/extmod/nimble/modbluetooth_nimble.c
++++ b/extmod/nimble/modbluetooth_nimble.c
+@@ -618,7 +618,26 @@ int mp_bluetooth_init(void) {
+ 
+     // Initialise NimBLE memory and data structures.
+     DEBUG_printf("mp_bluetooth_init: nimble_port_init\n");
++
++    // On some ports `nimble_port_init` may return an error code indicating a
++    // failed initialisation.  ESP-IDF returns an esp_err_t, where only ESP_FAIL
++    // is negative and most codes (ESP_ERR_NO_MEM is 0x101) are positive, so any
++    // non-zero value is a failure.  Carrying on after a failure starts the host
++    // task on an event queue that was never created, which crashes the board.
++    #if MICROPY_BLUETOOTH_NIMBLE_PORT_INIT_RETURNS_ERROR
++    int port_init_ret = nimble_port_init();
++    if (port_init_ret != 0) {
++        mp_bluetooth_deinit();
++        #ifdef ESP_ERR_NO_MEM
++        if (port_init_ret == ESP_ERR_NO_MEM) {
++            return MP_ENOMEM;
++        }
++        #endif
++        return MP_EIO;
++    }
++    #else
+     nimble_port_init();
++    #endif
+ 
+     ble_hs_cfg.reset_cb = reset_cb;
+     ble_hs_cfg.sync_cb = sync_cb;
+diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+index 55503ff0b..52a45b868 100644
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -105,6 +105,7 @@
+ #define MICROPY_PY_BLUETOOTH_ENABLE_PAIRING_BONDING (1)
+ #define MICROPY_BLUETOOTH_NIMBLE            (1)
+ #define MICROPY_BLUETOOTH_NIMBLE_BINDINGS_ONLY (1)
++#define MICROPY_BLUETOOTH_NIMBLE_PORT_INIT_RETURNS_ERROR (1)
+ #endif // MICROPY_PY_BLUETOOTH
+ 
+ #define MICROPY_PY_RANDOM_SEED_INIT_FUNC    (esp_random())
