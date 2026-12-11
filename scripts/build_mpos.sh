@@ -447,6 +447,14 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	echo "Applying MicroPython PSRAM native-exec loader patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_psram_native_exec.patch
 
+	# ESP32-P4: from esp_hosted 2.5.2 on, the ESP32-C6 co-processor keeps its
+	# Bluetooth controller off until the host turns it on, which MicroPython
+	# never does, so bluetooth.BLE().active(True) timed out. The patch turns
+	# it on when the C6 firmware is 2.5.2 or newer. Only compiled in when
+	# CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE is set (C6_WIFI variant).
+	echo "Applying MicroPython esp_hosted Bluetooth controller patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_hosted_bt_controller.patch
+
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
 	otasupport="--ota"
