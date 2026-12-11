@@ -28,12 +28,13 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install and cache APT dependencies
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
-        with:
-          packages: build-essential libffi-dev pkg-config cmake ninja-build
-          version: apt-v2-ubuntu-24.04-${{ runner.arch }}
-          execute_install_scripts: true
+      - name: Install APT dependencies
+        # apt-get directly: the cached-install action reported success after apt
+        # could not fetch the archives, and its steps then failed with a bare
+        # exit 127.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libffi-dev pkg-config cmake ninja-build
 
       - name: Set up Emscripten SDK
         # Puts emcc/em++/emar on PATH so build_mpos.sh skips its in-tree
