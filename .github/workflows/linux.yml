@@ -35,7 +35,11 @@ jobs:
         # could not fetch the archives, leaving ccache missing and every later
         # step failing with a bare exit 127.
         run: |
-          sudo apt-get update
+          # An unrelated third-party source on the runner image
+          # (packages.microsoft.com) fails now and then, and apt-get update
+          # then returns 100 without touching the packages we need. The
+          # install below is the step that must succeed.
+          sudo apt-get update || echo "apt-get update reported an error; continuing"
           sudo apt-get install -y \
             build-essential libffi-dev pkg-config cmake ninja-build ccache \
             gnome-desktop-testing libasound2-dev libpulse-dev libaudio-dev \
@@ -127,7 +131,11 @@ jobs:
         # could not fetch the archives, leaving ccache missing and every later
         # step failing with a bare exit 127.
         run: |
-          sudo apt-get update
+          # An unrelated third-party source on the runner image
+          # (packages.microsoft.com) fails now and then, and apt-get update
+          # then returns 100 without touching the packages we need. The
+          # install below is the step that must succeed.
+          sudo apt-get update || echo "apt-get update reported an error; continuing"
           sudo apt-get install -y \
             build-essential libffi-dev pkg-config cmake ninja-build ccache \
             gnome-desktop-testing libasound2-dev libpulse-dev libaudio-dev \
@@ -218,7 +226,11 @@ jobs:
         # could not fetch the archives, leaving ccache missing and every later
         # step failing with a bare exit 127.
         run: |
-          sudo apt-get update
+          # An unrelated third-party source on the runner image
+          # (packages.microsoft.com) fails now and then, and apt-get update
+          # then returns 100 without touching the packages we need. The
+          # install below is the step that must succeed.
+          sudo apt-get update || echo "apt-get update reported an error; continuing"
           sudo apt-get install -y \
             build-essential libffi-dev pkg-config cmake ninja-build ccache \
             gnome-desktop-testing libasound2-dev libpulse-dev libaudio-dev \
