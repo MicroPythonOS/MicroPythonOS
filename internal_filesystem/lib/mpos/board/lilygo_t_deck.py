@@ -112,6 +112,8 @@ for touch_address in (0x5D, 0x14):
             raise OSError("Unexpected GT911 identity %s" % bytes(product_id))
         # The GT911 reports in the panel's portrait frame, mirrored against
         # LVGL's 90-degree rotation: _180 mirrors both axes before LVGL turns it.
+        # LVGL rotates the pointer point itself (lv_indev.c, indev_pointer_proc),
+        # so startup_rotation is the inverse compensation, not the display rotation.
         touch = gt911.GT911(device=touch_device, startup_rotation=lv.DISPLAY_ROTATION._180, debug=False)
         InputManager.register_indev(touch)
         break
@@ -202,14 +204,28 @@ try:
     from drivers.lora.sx1262 import SX1262
     from mpos import LoRaManager
     LoRaManager.radioChip = SX1262(lora_spi_device, RADIO_DIO1, RADIO_RST, RADIO_BUSY, RADIO_CS)
+    LoRaManager.tcxoVoltage = 1.8  # the radio will not tune with a higher or lower TCXO supply
 except Exception as error:
     logger.warning("T-Deck LoRa init failed: %s", error)
 
-# === GPS (T-Deck Plus) ===
-from mpos import GPSManager
-GPSManager.txPin = Pin(GPS_TX, Pin.OUT, value=1)  # UART idle level: a low line is a break to the GPS
-GPSManager.rxPin = Pin(GPS_RX, Pin.IN)
-GPSManager.connectionType = "uart"
-GPSManager.connectionSpeed = 38400
+# === GPS (T-Deck Plus; a Grove GPS on the original T-Deck) ===
+def gps_connected(rx_pin=GPS_RX, samples=20):
+    """A GPS module drives its TX (our RX) high while idle. On the original
+    T-Deck the pin is an unconnected Grove line, which the pull-down holds low.
+    Any high sample means a module is driving it."""
+    rx = Pin(rx_pin, Pin.IN, Pin.PULL_DOWN)
+    try:
+        return any(rx.value() for _ in range(samples))
+    finally:
+        rx.init(Pin.IN, pull=None)
 
-logger.info("LilyGO T-Deck display, touch, keyboard, trackball, audio, SD, LoRa and GPS initialized")
+
+has_gps = gps_connected()
+if has_gps:
+    from mpos import GPSManager
+    GPSManager.txPin = Pin(GPS_TX, Pin.OUT, value=1)  # UART idle level: a low line is a break to the GPS
+    GPSManager.rxPin = Pin(GPS_RX, Pin.IN)
+    GPSManager.connectionType = "uart"
+    GPSManager.connectionSpeed = 38400
+
+logger.info("LilyGO T-Deck%s initialized", " Plus (GPS)" if has_gps else " (no GPS)")

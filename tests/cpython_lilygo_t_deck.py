@@ -225,6 +225,63 @@ class KeyboardTests(unittest.TestCase):
         self.assertEqual(self.bus.writes, [(0x55, b"\x01\xff")])
 
 
+class GpsDetectionTests(unittest.TestCase):
+    def gps_connected(self, levels):
+        events = []
+        values = iter(levels)
+
+        class Pin:
+            IN = 0
+            PULL_DOWN = 3
+
+            def __init__(self, number, mode=None, pull=None):
+                events.append(("pin", number, pull))
+
+            def value(self):
+                return next(values, 0)
+
+            def init(self, mode, pull=None):
+                events.append(("init", mode, pull))
+
+        tree = ast.parse((ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text())
+        function = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "gps_connected"
+        )
+        namespace = {"Pin": Pin, "GPS_RX": 44}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "board", "exec"), namespace)
+        return namespace["gps_connected"](), events
+
+    def test_plus_gps_holds_rx_high(self):
+        found, events = self.gps_connected([1] * 20)
+        self.assertTrue(found)
+        self.assertEqual(events[0], ("pin", 44, 3))
+
+    def test_original_t_deck_reads_low(self):
+        found, events = self.gps_connected([0] * 20)
+        self.assertFalse(found)
+        self.assertEqual(events[-1], ("init", 0, None))  # pull-down released
+
+    def test_gps_sending_a_start_bit_still_counts(self):
+        found, _ = self.gps_connected([0, 0, 1] + [0] * 17)
+        self.assertTrue(found)
+
+
+class LoRaTcxoTests(unittest.TestCase):
+    def test_lora_manager_defaults_to_fri3d_tcxo(self):
+        namespace = {}
+        exec((ROOT / "internal_filesystem/lib/mpos/lora_manager.py").read_text(), namespace)
+        self.assertEqual(namespace["LoRaManager"].tcxoVoltage, 3.0)
+
+    def test_t_deck_sets_1v8_tcxo(self):
+        source = (ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text()
+        self.assertIn("LoRaManager.tcxoVoltage = 1.8", source)
+
+    def test_lora_chat_uses_board_tcxo(self):
+        source = (ROOT / "internal_filesystem/apps/com.micropythonos.lora_chat/lora_chat.py").read_text()
+        self.assertIn("self.lora_device.begin(freq=869.450, bw=62.5, sf=10, cr=8, syncWord=0x12, preambleLength=8, implicit=False, crcOn=True, tcxoVoltage=LoRaManager.tcxoVoltage,", source)
+
+
 class BoardFileTests(unittest.TestCase):
     def test_board_file_parses(self):
         ast.parse((ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text())

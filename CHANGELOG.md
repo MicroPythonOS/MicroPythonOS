@@ -3,6 +3,7 @@ Future release (next version)
 
 Board Support:
 - LilyGO T-Deck / T-Deck Plus: new board, detected automatically. Display (320x240 landscape, 80 MHz SPI), GT911 touch, the I2C keyboard and the trackball (roll moves the focus, click is Enter, a long click goes back), speaker, ES7210 microphone, TF card, battery level, SX1262 LoRa and the Plus's GPS (38400 baud).
+- LilyGO T-Deck: the original T-Deck, which has no GPS, runs the same firmware; the board file sets up the GPS only when a module drives its UART line.
 - Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
 
 Build:
@@ -16,6 +17,7 @@ Frameworks:
 - CameraActivity: the screen stays responsive at any preview size — a camera's `capture()` may return `None` when it has no newer frame, and the capture timer slows down when a capture plus redraw takes long, so taps still get through.
 - CameraManager: a `Camera` can give a `default_resolution` for the preview and an `encode_jpeg` function; with one, a picture is saved as `.jpg` instead of `.raw`.
 - CameraSettingsActivity: Erase, Cancel and Save are in a bar below the tabs, so they are on screen on every tab without scrolling.
+- LoRaManager: a board can set the radio's TCXO voltage (`tcxoVoltage`, 3.0 V unless the board says otherwise); LoRa Chat uses it, so its radio tunes on the T-Deck (1.8 V).
 - `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
 
 Platform:
