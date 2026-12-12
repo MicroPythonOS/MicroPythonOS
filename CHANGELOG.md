@@ -4,6 +4,7 @@ Future release (next version)
 Board Support:
 - LilyGO T-Deck / T-Deck Plus: new board, detected automatically. Display (320x240 landscape, 80 MHz SPI), GT911 touch, the I2C keyboard and the trackball (roll moves the focus, click is Enter, a long click goes back), speaker, ES7210 microphone, TF card, battery level, SX1262 LoRa and the Plus's GPS (38400 baud).
 - LilyGO T-Deck: the original T-Deck, which has no GPS, runs the same firmware; the board file sets up the GPS only when a module drives its UART line.
+- LilyGO T-Deck: the two display buffers are 28 800 bytes each instead of 38 400, which leaves 19 KB more internal RAM for app threads; a MeshCore app could not start its radio thread ("can't create thread").
 - Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
 
 Build:
@@ -16,6 +17,7 @@ Frameworks:
 - CameraSettingsActivity: Erase, Cancel and Save are in a bar below the tabs, so they are on screen on every tab without scrolling.
 - LoRaManager: a board can set the radio's TCXO voltage (`tcxoVoltage`, 3.0 V unless the board says otherwise); LoRa Chat uses it, so its radio tunes on the T-Deck (1.8 V).
 - `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
+- SX1262 LoRa driver: with `cs_pin=None` (the SPI.Device created with `cs=<pin>`) each command goes out as one SPI transfer, so a display flush on a shared bus can no longer land between its bytes; commands from two threads now wait for each other. The T-Deck uses this: its radio answered status 0x00 and transmits failed (`ERR_SPI_CMD_FAILED`) while the screen was redrawing. Boards that pass a CS pin keep driving it from the driver.
 
 Platform:
 - ESP32: `bluetooth.BLE().active(True)` raises `OSError` instead of resetting the board when ESP-IDF cannot start NimBLE: `ENOMEM` when the Bluetooth controller cannot get its internal RAM, `EIO` for other failures, such as host buffers that do not fit (seen on the Waveshare ESP32-S3-Touch-LCD-2 with Lightning Piggy running). Backport of MicroPython b3d88cf210, widened to ESP-IDF's positive error codes such as `ESP_ERR_NO_MEM`.

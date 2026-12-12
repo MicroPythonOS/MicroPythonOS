@@ -61,7 +61,9 @@ GPS_RX = 44
 
 WIDTH = 240
 HEIGHT = 320
-BUFFER_SIZE = WIDTH * HEIGHT * 2 // 4
+# 45 landscape lines (28800 bytes). Both buffers are internal DMA RAM, which app
+# threads' stacks also need: a quarter screen each (38400) left too little.
+BUFFER_SIZE = HEIGHT * 45 * 2
 
 # === POWER ===
 power_on = Pin(POWER_ON, Pin.OUT, value=1)
@@ -196,14 +198,16 @@ BatteryManager.init_adc(BATTERY_ADC, adc_to_voltage)
 
 # === LORA (SX1262, shares the display's SPI bus) ===
 try:
-    # cs=-1: the SX1262 driver drives CS itself (see fri3d_2026.py)
+    # cs=RADIO_CS: the SPI hardware asserts CS for each transfer and the driver sends
+    # each command as one transfer (cs_pin None below), so a display flush on this
+    # shared bus cannot land between a command's bytes.
     lora_spi_device = machine.SPI.Device(
-        spi_bus=spi_bus, freq=8000000, cs=-1, polarity=0, phase=0,
+        spi_bus=spi_bus, freq=8000000, cs=RADIO_CS, polarity=0, phase=0,
         firstbit=machine.SPI.Device.MSB, bits=8,
     )
     from drivers.lora.sx1262 import SX1262
     from mpos import LoRaManager
-    LoRaManager.radioChip = SX1262(lora_spi_device, RADIO_DIO1, RADIO_RST, RADIO_BUSY, RADIO_CS)
+    LoRaManager.radioChip = SX1262(lora_spi_device, RADIO_DIO1, RADIO_RST, RADIO_BUSY, None)
     LoRaManager.tcxoVoltage = 1.8  # the radio will not tune with a higher or lower TCXO supply
 except Exception as error:
     logger.warning("T-Deck LoRa init failed: %s", error)
