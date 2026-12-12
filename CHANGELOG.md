@@ -7,6 +7,7 @@ Board Support:
 
 Build:
 - ESP32-P4: the new `csicam` module and Espressif's esp_video 2.6.0 are built in (+169 KB, 452 KB of headroom left), and `machine.I2C` uses ESP-IDF's `i2c_master` driver (`MICROPY_HW_ESP_NEW_I2C_DRIVER`), because the camera sensor is controlled over the bus that touch and the audio codec use.
+- ESP32-S3: `btree` is not built (`MICROPY_PY_BTREE=0`), because the OS and its apps do not use it and the image has to fit the Fri3d badge's fixed 3.5 MiB app slot.
 
 Frameworks:
 - CameraActivity: a picture is saved a chunk at a time with a progress percentage instead of blocking the UI until it is written, and a failed write no longer leaves a partial file.

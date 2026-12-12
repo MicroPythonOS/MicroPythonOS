@@ -1,0 +1,17 @@
+diff --git a/ports/esp32/boards/ESP32_GENERIC_S3/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC_S3/mpconfigboard.cmake
+index cdcefed..1b32794 100644
+--- a/ports/esp32/boards/ESP32_GENERIC_S3/mpconfigboard.cmake
++++ b/ports/esp32/boards/ESP32_GENERIC_S3/mpconfigboard.cmake
+@@ -1,5 +1,12 @@
+ set(IDF_TARGET esp32s3)
+ 
++# MicroPythonOS: the Fri3d badge app slot is fixed at 3.5 MiB by the
++# partition table those boards share, and ESP-IDF 5.5.5 leaves no room for
++# the btree module (~21 KiB) next to the builtin apps. Nothing in the OS or
++# its apps imports btree (the web port disables it as well), so it is not
++# built for this board.
++set(MICROPY_PY_BTREE OFF)
++
+ set(SDKCONFIG_DEFAULTS
+     boards/sdkconfig.base
+     boards/sdkconfig.ble

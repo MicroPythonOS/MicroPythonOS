@@ -490,6 +490,14 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	echo "Applying MicroPython NimBLE static-state patch (needed with ESP-IDF 5.5.5)..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_static_state.patch
 
+	# The Fri3d badge app slot is fixed at 3.5 MiB by the partition table
+	# those boards share. ESP-IDF 5.5.5 plus the builtin apps leave no room
+	# for the btree module (~21 KiB), and nothing in the OS or its apps uses
+	# it (the web port disables it too), so the ESP32-S3 board does not build
+	# it.
+	echo "Applying MicroPython ESP32-S3 no-btree patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32s3_no_btree.patch
+
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
 	otasupport="--ota"
