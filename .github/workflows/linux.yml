@@ -54,7 +54,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.espressif
-          key: esp-idf-tools-v1-5.5.1-${{ runner.os }}-${{ runner.arch }}
+          key: esp-idf-tools-v1-5.5.5-${{ runner.os }}-${{ runner.arch }}
 
       - name: Restore compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -150,7 +150,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.espressif
-          key: esp-idf-tools-v1-5.5.1-${{ runner.os }}-${{ runner.arch }}
+          key: esp-idf-tools-v1-5.5.5-${{ runner.os }}-${{ runner.arch }}
 
       - name: Restore compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -86,6 +86,11 @@ reset_web_port_changes() {
 }
 
 target="$1"
+p4_rev3=0
+if [ "$target" == "esp32p4-rev3" ]; then
+	target=esp32p4
+	p4_rev3=1
+fi
 buildtype="$2"
 
 # USB host support is opt-in and ESP32-S3-only (needs USB OTG):
@@ -124,6 +129,7 @@ if [ -z "$target" ]; then
     echo "Example: $0 esp32s3 --usb (USB host support: display adapters + HID, ESP32-S3 USB host)"
     echo "Example: $0 esp32s3 --no-preload-fs (firmware-only image, no preloaded apps/sample media)"
     echo "Example: $0 esp32p4 (ESP32-P4 + ESP32-C6 Wi-Fi co-processor, e.g. Waveshare ESP32-P4-WIFI6-Touch-LCD boards)"
+    echo "Example: $0 esp32p4-rev3 (the same boards with an ESP32-P4 of chip revision v3.x, which cannot run the esp32p4 image)"
     echo "Example: $0 unphone"
     echo "Example: $0 lilygo_t4"
     echo "Example: $0 clean"
@@ -474,6 +480,8 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_init_error.patch
 	echo "Applying MicroPython NimBLE start timeout teardown patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_start_timeout_teardown.patch
+	echo "Applying MicroPython NimBLE static-state patch (needed with ESP-IDF 5.5.5)..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_static_state.patch
 
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
@@ -517,7 +525,12 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		# builds a v3-only image and overrides MicroPython's own
 		# CONFIG_ESP32P4_REV_MIN_0=y (sdkconfig.p4). ESP-IDF 5.5.1 does not
 		# have the option yet, so it is ignored there.
-		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y CONFIG_SPIRAM_XIP_FROM_PSRAM=y"
+		p4_revision_configs="CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
+		if [ "$p4_rev3" == "1" ]; then
+			echo "Building the esp32p4 image for chip revision v3.x (v3.0 to v3.99)"
+			p4_revision_configs="CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n CONFIG_ESP32P4_REV_MIN_300=y"
+		fi
+		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_SPIRAM_XIP_FROM_PSRAM=y $p4_revision_configs"
 		extra_configs="$extra_configs CONFIG_CAMERA_OV5647=y CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y CONFIG_ESP_VIDEO_ENABLE_DVP_VIDEO_DEVICE=n USER_C_MODULE=$codebasedir/c_mpos/csicam/micropython.cmake"
 	else # esp32s3 or unphone
         if [ "$target" == "unphone" ]; then
