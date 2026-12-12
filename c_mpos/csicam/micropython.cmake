@@ -23,10 +23,7 @@ target_include_directories(usermod_csicam INTERFACE
 
 # The sensor is controlled over the I2C bus that machine.I2C already drives
 # (touch and audio are on it too), through ESP-IDF's i2c_master driver
-# (esp_sccb_intf). So machine.I2C must be built on i2c_master as well:
-# MicroPython's esp32 port uses the legacy I2C driver unless
-# MICROPY_HW_ESP_NEW_I2C_DRIVER is set. usermod's definitions reach the whole
-# port, including machine_i2c.c.
-target_compile_definitions(usermod_csicam INTERFACE MICROPY_HW_ESP_NEW_I2C_DRIVER=1)
+# (esp_sccb_intf). So machine.I2C must be built on i2c_master as well, which
+# the ESP32_GENERIC_P4 board sets (patches/micropython_p4_new_i2c_driver.patch).
 
 target_link_libraries(usermod INTERFACE usermod_csicam)

@@ -464,6 +464,13 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	echo "Applying MicroPython PSRAM native-exec loader patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_psram_native_exec.patch
 
+	# ESP32-P4: the MIPI-CSI camera controls its sensor over the I2C bus that
+	# touch and the audio codec share, through ESP-IDF's i2c_master driver, so
+	# machine.I2C has to be built on i2c_master too. That is a property of the
+	# board, not of the camera module.
+	echo "Applying MicroPython ESP32-P4 new I2C driver patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_p4_new_i2c_driver.patch
+
 	# ESP32-P4: from esp_hosted 2.5.2 on, the ESP32-C6 co-processor keeps its
 	# Bluetooth controller off until the host turns it on, which MicroPython
 	# never does, so bluetooth.BLE().active(True) timed out. The patch turns
