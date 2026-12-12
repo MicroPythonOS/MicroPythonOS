@@ -142,12 +142,33 @@ def wait_boot(ser, boot_mode, timeout=90, allow_existing=True):
     return out + out2
 
 
+def write_line(ser, text, chunk_size=24, chunk_delay=0.02):
+    # The MaTouch's UART REPL shares stdin with the OS's asyncio REPL. While
+    # the OS is busy (a native module import, LVGL frames) its input can
+    # overflow and the line arrives truncated: a 151-byte flash-write command
+    # was seen cut after ~100 bytes.  Small chunks leave the reader time to
+    # drain the UART between them; the line is short enough that the extra
+    # 0.1-0.2 s does not matter.
+    data = text.encode()
+    for start in range(0, len(data), chunk_size):
+        ser.write(data[start:start + chunk_size])
+        time.sleep(chunk_delay)
+    ser.write(b"\r\n")
+
+
 def command(ser, text, timeout=30):
-    ser.write(text.encode() + b"\r\n")
-    out = read_until(ser, b">>> ", timeout)
-    if b">>> " not in out:
-        raise RuntimeError("command timeout: %r\n%s" % (text, out[-4000:].decode(errors="replace")))
-    return out
+    out = b""
+    for attempt in (0, 1):
+        if attempt:
+            # Clear whatever partial line is sitting in the REPL and get a
+            # fresh prompt before resending.
+            ser.write(b"\x03\r\n")
+            read_until(ser, b">>> ", 3)
+        write_line(ser, text)
+        out += read_until(ser, b">>> ", timeout)
+        if b">>> " in out:
+            return out
+    raise RuntimeError("command timeout: %r\n%s" % (text, out[-4000:].decode(errors="replace")))
 
 
 def command_exec(ser, code, timeout=30):
@@ -207,12 +228,15 @@ def check_module(ser, name, code_bytes, pages, hot, spread, require_pages):
 
 
 def check_flash_write(ser):
-    out = command(
-        ser,
-        "import esp32; p=esp32.Partition(esp32.Partition.RUNNING).get_next_update(); "
-        "b=bytearray(4096); p.readblocks(0,b); p.writeblocks(0,b); print('FLASH_OK')",
-        timeout=30,
-    )
+    # Separate short lines instead of one 151-byte command: the MaTouch's
+    # shared UART REPL can truncate a long line while the OS is busy, and a
+    # truncated line runs as a syntax error instead of the check (see the
+    # write_line() comment).
+    command(ser, "import esp32", timeout=30)
+    command(ser, "p=esp32.Partition(esp32.Partition.RUNNING).get_next_update()", timeout=30)
+    command(ser, "b=bytearray(4096)", timeout=30)
+    command(ser, "p.readblocks(0,b)", timeout=30)
+    out = command(ser, "p.writeblocks(0,b); print('FLASH_OK')", timeout=30)
     if b"FLASH_OK" not in out:
         raise RuntimeError("flash write failed: " + out[-4000:].decode(errors="replace"))
     out = command(ser, "print('AFTER_FLASH', bench_duke.bench_hot(200000))", timeout=30)

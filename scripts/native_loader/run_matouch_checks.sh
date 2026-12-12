@@ -67,14 +67,39 @@ remote_size() {
         2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | tail -1
 }
 
-push() {
-    local local_path="$1" remote_path="$2" expected actual attempt
-    expected=$(stat -c%s "$local_path")
-    for attempt in 1 2; do
-        if timeout 1200 python3 "$scratch/scripts/mpos_controller.py" push \
-                "$local_path" "$remote_path" --serial-port "$port" --no-reset; then
+wait_for_prompt() {
+    local deadline=$((SECONDS + 90))
+    while [ $SECONDS -lt $deadline ]; do
+        if timeout 15 $mpremote connect "$port" exec "print('READY')" \
+                2>/dev/null | grep -q READY; then
             return 0
         fi
+        sleep 3
+    done
+    echo "device did not come back to a REPL prompt" >&2
+    return 1
+}
+
+push() {
+    local local_path="$1" remote_path="$2" expected actual attempt stream_flag
+    expected=$(stat -c%s "$local_path")
+    # On the MaTouch the UART REPL shares stdin with the OS's asyncio REPL,
+    # which eats raw-REPL bytes at random offsets; stopping the tasks for the
+    # copy is the only reliable path (and a stop resets the board afterwards,
+    # hence the wait before the next step). Above 1 MiB the base64 copy no
+    # longer fits next to the target, so the file goes in parts (--stream,
+    # which implies --stop-tasks).
+    stream_flag=""
+    [ "$expected" -gt 1048576 ] && stream_flag="--stream"
+    wait_for_prompt || return 1
+    for attempt in 1 2; do
+        if timeout 1800 python3 "$scratch/scripts/mpos_controller.py" push \
+                "$local_path" "$remote_path" --serial-port "$port" --no-reset \
+                --stop-tasks $stream_flag; then
+            wait_for_prompt || true
+            return 0
+        fi
+        wait_for_prompt || true
         # The decode can finish after the CRC line is lost on the serial
         # link.  Accept the file when its size is exactly right.
         actual=$(remote_size "$remote_path" || true)
