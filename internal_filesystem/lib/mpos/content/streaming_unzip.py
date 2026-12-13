@@ -281,6 +281,25 @@ class StreamingUnzip:
             raise RuntimeError("truncated package: %s is incomplete" % (name,))
         self._state = "idle"
 
+    def abort(self):
+        """Discard a partial extraction.
+
+        Used when the transport has to replay a download from byte 0 (a server
+        that ignores ``Range``), so the caller throws this extractor away and
+        starts a new one over an emptied destination.
+        """
+        if self._file_fd is not None:
+            try:
+                self._file_fd.close()
+            except OSError:
+                pass
+            self._file_fd = None
+        self._abort_extent()
+        self._buf = bytearray()
+        self._current_header = None
+        self._skip_remaining = 0
+        self._state = "idle"
+
     def _abort_extent(self):
         writer = self._extent
         self._extent = None

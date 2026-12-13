@@ -101,7 +101,8 @@ class TestAppManagerStreamingInstall(unittest.TestCase):
 
         async def fake_download(url, outfile=None, total_size=None,
                                 progress_callback=None, chunk_callback=None,
-                                headers=None, speed_callback=None, redact_url=False):
+                                headers=None, speed_callback=None, redact_url=False,
+                                restart_callback=None):
             with open(source_mpk, "rb") as f:
                 while True:
                     data = f.read(512)
@@ -165,7 +166,8 @@ class TestAppManagerStreamingInstall(unittest.TestCase):
 
         async def fake_download(url, outfile=None, total_size=None,
                                 progress_callback=None, chunk_callback=None,
-                                headers=None, speed_callback=None, redact_url=False):
+                                headers=None, speed_callback=None, redact_url=False,
+                                restart_callback=None):
             with open("../tests/com.micropythonos.ziptest_largefirst.mpk", "rb") as f:
                 while True:
                     data = f.read(512)
@@ -195,7 +197,8 @@ class TestAppManagerStreamingInstall(unittest.TestCase):
 
         async def fake_download(url, outfile=None, total_size=None,
                                 progress_callback=None, chunk_callback=None,
-                                headers=None, speed_callback=None, redact_url=False):
+                                headers=None, speed_callback=None, redact_url=False,
+                                restart_callback=None):
             with open("../tests/com.micropythonos.ziptest_invalid_topdir.mpk", "rb") as f:
                 while True:
                     data = f.read(512)
@@ -230,7 +233,8 @@ class TestAppManagerStreamingInstall(unittest.TestCase):
 
         async def fake_download(url, outfile=None, total_size=None,
                                 progress_callback=None, chunk_callback=None,
-                                headers=None, speed_callback=None, redact_url=False):
+                                headers=None, speed_callback=None, redact_url=False,
+                                restart_callback=None):
             with open("../tests/com.micropythonos.ziptest_flat_new.mpk", "rb") as f:
                 while True:
                     data = f.read(512)
@@ -356,13 +360,15 @@ class TestAppManagerStagedInstall(unittest.TestCase):
         with open(self.STAGE_ROOT + "/" + self.APP_FULLNAME + ".direct", "w") as handle:
             handle.write("")
 
-    def _install(self, fixture, on_chunk=None, fail_after=None):
+    def _install(self, fixture, on_chunk=None, fail_after=None, restart_after=None):
         from mpos.net.download_manager import DownloadManager
 
         async def fake_download(url, outfile=None, total_size=None,
                                 progress_callback=None, chunk_callback=None,
-                                headers=None, speed_callback=None, redact_url=False):
+                                headers=None, speed_callback=None, redact_url=False,
+                                restart_callback=None):
             count = 0
+            replayed = False
             with open(fixture, "rb") as handle:
                 while True:
                     data = handle.read(512)
@@ -371,6 +377,14 @@ class TestAppManagerStagedInstall(unittest.TestCase):
                     count += 1
                     if fail_after is not None and count > fail_after:
                         raise RuntimeError("network down")
+                    if restart_after is not None and not replayed and count > restart_after:
+                        # The transport discards what it delivered and replays
+                        # the package from byte 0 (a server without Range).
+                        replayed = True
+                        await restart_callback()
+                        handle.seek(0)
+                        count = 0
+                        continue
                     if on_chunk is not None:
                         on_chunk()
                     if chunk_callback:
@@ -436,6 +450,27 @@ class TestAppManagerStagedInstall(unittest.TestCase):
         self._install_old()
         AppManager._should_stage_install = staticmethod(lambda dest, size: False)
         self._install("../tests/com.micropythonos.ziptest_flat_new.mpk")
+        self._assert_flat_tree()
+        self._assert_no_install_artifacts()
+
+    def test_install_restarts_after_the_server_ignores_range(self):
+        # The transport drops mid-package, asks to resume, and the server
+        # answers with the whole body from byte 0.  The install must discard
+        # the partial tree and unpack the replay, not fail (issue #427).
+        self._install(
+            "../tests/com.micropythonos.ziptest_flat_new.mpk",
+            restart_after=3,
+        )
+        self._assert_flat_tree()
+        self._assert_no_install_artifacts()
+
+    def test_in_place_install_restarts_after_the_server_ignores_range(self):
+        self._install_old()
+        AppManager._should_stage_install = staticmethod(lambda dest, size: False)
+        self._install(
+            "../tests/com.micropythonos.ziptest_flat_new.mpk",
+            restart_after=3,
+        )
         self._assert_flat_tree()
         self._assert_no_install_artifacts()
 
