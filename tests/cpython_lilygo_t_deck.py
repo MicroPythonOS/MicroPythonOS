@@ -286,6 +286,37 @@ class BoardFileTests(unittest.TestCase):
     def test_board_file_parses(self):
         ast.parse((ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text())
 
+    def test_display_buffers_leave_internal_ram_for_threads(self):
+        # Both display buffers are internal DMA RAM, as are thread stacks. Two 38400-byte
+        # buffers left too little for an app's 16 KB threads ("can't create thread").
+        tree = ast.parse((ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text())
+        names = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                try:
+                    names[node.targets[0].id] = eval(compile(ast.Expression(node.value), "board", "eval"), {}, dict(names))
+                except Exception:
+                    pass
+        self.assertLessEqual(names["BUFFER_SIZE"], 28800)
+        self.assertEqual(names["BUFFER_SIZE"] % (names["WIDTH"] * 2), 0)  # whole lines
+
+    def test_radio_chip_select_is_driven_by_the_spi_hardware(self):
+        # The display shares the radio's SPI bus. With hardware CS each radio command is
+        # one transfer the display cannot split; driver-driven CS (cs=-1) let a display
+        # flush land inside a command and wedge the radio.
+        tree = ast.parse((ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text())
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+        lora_device = next(
+            call for call in calls
+            if isinstance(call.func, ast.Attribute) and call.func.attr == "Device"
+            and any(k.arg == "freq" and ast.literal_eval(k.value) == 8000000 for k in call.keywords)
+        )
+        cs = next(k.value for k in lora_device.keywords if k.arg == "cs")
+        self.assertIsInstance(cs, ast.Name)
+        self.assertEqual(cs.id, "RADIO_CS")
+        radio = next(call for call in calls if isinstance(call.func, ast.Name) and call.func.id == "SX1262")
+        self.assertIsNone(ast.literal_eval(radio.args[4]))
+
     def test_detection_runs_before_t_watch_and_t_display_probes(self):
         source = (ROOT / "internal_filesystem/lib/mpos/main.py").read_text()
         t_deck = source.index('return "lilygo_t_deck"')

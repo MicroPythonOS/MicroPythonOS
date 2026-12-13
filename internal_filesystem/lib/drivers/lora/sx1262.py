@@ -2,6 +2,19 @@ from micropython import const  # NOQA
 import machine
 import time
 
+try:
+    from _thread import allocate_lock as _allocate_lock
+except ImportError:  # a port without threads: nothing to serialize
+    class _NoLock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def _allocate_lock():
+        return _NoLock()
+
 
 _SX126X_FREQUENCY_STEP_SIZE = 0.9536743164
 _SX126X_MAX_PACKET_LENGTH = const(255)
@@ -411,6 +424,15 @@ def yield_():
     time.sleep_ms(1)
 
 
+def _status_of(byte):
+    """The command error in a status byte the chip shifted out, or 0."""
+    if byte & 0b00001110 in (_SX126X_STATUS_CMD_TIMEOUT, _SX126X_STATUS_CMD_INVALID, _SX126X_STATUS_CMD_FAILED):
+        return byte & 0b00001110
+    if byte == 0x00 or byte == 0xFF:
+        return _SX126X_STATUS_SPI_FAILED
+    return 0
+
+
 
 
 class SX126X:
@@ -418,14 +440,22 @@ class SX126X:
     def __init__(self, spi_device, irq, rst, gpio, cs_pin):
         self._irq = irq
         self.spi = spi_device
+        # One command at a time: a second thread's command must wait for the first
+        # one's BUSY to clear, which the chip needs between commands.
+        self._spi_mutex = _allocate_lock()
 
         self._rx_buf = bytearray(_SX126X_MAX_PACKET_LENGTH)
         self._rx_mv = memoryview(self._rx_buf)
         self._tx_buf = bytearray(_SX126X_MAX_PACKET_LENGTH)
         self._tx_mv = memoryview(self._tx_buf)
 
-        self.cs = machine.Pin(cs_pin, mode=machine.Pin.OUT)
-        self.cs.value(1)          # CS inactive
+        # cs_pin None (or < 0): the SPI.Device was created with cs=<pin> and asserts
+        # CS itself for each transfer, so every command goes out as one transfer.
+        if cs_pin is None or cs_pin < 0:
+            self.cs = None
+        else:
+            self.cs = machine.Pin(cs_pin, mode=machine.Pin.OUT)
+            self.cs.value(1)          # CS inactive
         self.irq = machine.Pin(irq, mode=machine.Pin.IN)
         self.rst = machine.Pin(rst, mode=machine.Pin.OUT)
         self.gpio = machine.Pin(gpio, mode=machine.Pin.IN)
@@ -2023,7 +2053,36 @@ class SX126X:
     def SPIreadCommand(self, cmd, cmdLen, data, numBytes, waitForBusy=True):
         return self.SPItransfer(cmd, cmdLen, False, [], data, numBytes, waitForBusy)
 
-    def SPItransfer(
+    def _spi_exchange(self, cmd, cmdLen, write, dataOut, dataIn, numBytes):
+        # One transfer for the whole command: the SPI.Device asserts CS and holds
+        # the bus for it, so another device's transfer on a shared bus (a display
+        # flush) cannot land between this command's bytes.
+        n = cmdLen + numBytes + (0 if write else 1)
+        tx = bytearray(n)
+        for i in range(cmdLen):
+            tx[i] = cmd[i]
+        if write:
+            for i in range(numBytes):
+                tx[cmdLen + i] = dataOut[i]
+        rx = bytearray(n)
+        self.spi.write_readinto(tx, rx)
+        if write:
+            for i in range(numBytes):
+                status = _status_of(rx[cmdLen + i])
+                if status:
+                    return status
+            return 0
+        status = _status_of(rx[cmdLen])
+        if not status:
+            for i in range(numBytes):
+                dataIn[i] = rx[cmdLen + 1 + i]
+        return status
+
+    def SPItransfer(self, *args, **kwargs):
+        with self._spi_mutex:
+            return self._spi_transfer(*args, **kwargs)
+
+    def _spi_transfer(
         self,
         cmd,
         cmdLen,
@@ -2050,53 +2109,57 @@ class SX126X:
             if time.ticks_diff(time.ticks_ms(), start) >= timeout:
                 return _ERR_SPI_CMD_TIMEOUT
 
-        self.cs.value(0)
-
-        for i in range(cmdLen):
-            self.spi.write(bytes([cmd[i]]))
-
-        status = 0
-
-        if write:
-            for i in range(numBytes):
-                try:
-                    in_ = self.spi.read(1, dataOut[i])
-                except:
-                    in_ = self.spi.read(1, write=dataOut[i])
-
-                if (
-                    in_[0] & 0b00001110 == _SX126X_STATUS_CMD_TIMEOUT or
-                    in_[0] & 0b00001110 == _SX126X_STATUS_CMD_INVALID or
-                    in_[0] & 0b00001110 == _SX126X_STATUS_CMD_FAILED
-                ):
-                    status = in_[0] & 0b00001110
-                    break
-                elif in_[0] == 0x00 or in_[0] == 0xFF:
-                    status = _SX126X_STATUS_SPI_FAILED
-                    break
+        if self.cs is None:
+            status = self._spi_exchange(cmd, cmdLen, write, dataOut, dataIn, numBytes)
         else:
-
+            self.cs.value(0)
             try:
-                in_ = self.spi.read(1, _SX126X_CMD_NOP)
-            except:
-                in_ = self.spi.read(1, write=_SX126X_CMD_NOP)
+                for i in range(cmdLen):
+                    self.spi.write(bytes([cmd[i]]))
 
-            if (
-                in_[0] & 0b00001110 == _SX126X_STATUS_CMD_TIMEOUT or
-                in_[0] & 0b00001110 == _SX126X_STATUS_CMD_INVALID or
-                in_[0] & 0b00001110 == _SX126X_STATUS_CMD_FAILED
-            ):
-                status = in_[0] & 0b00001110
-            elif in_[0] == 0x00 or in_[0] == 0xFF:
-                status = _SX126X_STATUS_SPI_FAILED
-            else:
-                for i in range(numBytes):
+                status = 0
+
+                if write:
+                    for i in range(numBytes):
+                        try:
+                            in_ = self.spi.read(1, dataOut[i])
+                        except:
+                            in_ = self.spi.read(1, write=dataOut[i])
+
+                        if (
+                            in_[0] & 0b00001110 == _SX126X_STATUS_CMD_TIMEOUT or
+                            in_[0] & 0b00001110 == _SX126X_STATUS_CMD_INVALID or
+                            in_[0] & 0b00001110 == _SX126X_STATUS_CMD_FAILED
+                        ):
+                            status = in_[0] & 0b00001110
+                            break
+                        elif in_[0] == 0x00 or in_[0] == 0xFF:
+                            status = _SX126X_STATUS_SPI_FAILED
+                            break
+                else:
+
                     try:
-                        dataIn[i] = self.spi.read(1, _SX126X_CMD_NOP)[0]
+                        in_ = self.spi.read(1, _SX126X_CMD_NOP)
                     except:
-                        dataIn[i] = self.spi.read(1, write=_SX126X_CMD_NOP)[0]
+                        in_ = self.spi.read(1, write=_SX126X_CMD_NOP)
 
-        self.cs.value(1)
+                    if (
+                        in_[0] & 0b00001110 == _SX126X_STATUS_CMD_TIMEOUT or
+                        in_[0] & 0b00001110 == _SX126X_STATUS_CMD_INVALID or
+                        in_[0] & 0b00001110 == _SX126X_STATUS_CMD_FAILED
+                    ):
+                        status = in_[0] & 0b00001110
+                    elif in_[0] == 0x00 or in_[0] == 0xFF:
+                        status = _SX126X_STATUS_SPI_FAILED
+                    else:
+                        for i in range(numBytes):
+                            try:
+                                dataIn[i] = self.spi.read(1, _SX126X_CMD_NOP)[0]
+                            except:
+                                dataIn[i] = self.spi.read(1, write=_SX126X_CMD_NOP)[0]
+
+            finally:
+                self.cs.value(1)
 
         if waitForBusy:
             time.sleep_us(1)
