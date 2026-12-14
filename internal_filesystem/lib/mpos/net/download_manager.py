@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 _DEFAULT_CHUNK_SIZE = 4 * 1024
 _DEFAULT_TOTAL_SIZE = 100 * 1024  # 100KB default if Content-Length missing
 _MAX_RETRIES = 3  # Retry attempts per chunk
+_MAX_RESTARTS = 2  # Full replays from byte 0 when a server ignores Range
 _CHUNK_TIMEOUT_SECONDS = 10  # Timeout per chunk read
 _SPEED_UPDATE_INTERVAL_MS = 1000  # Update speed every 1 second
 
@@ -71,7 +72,8 @@ class DownloadManager:
     @classmethod
     def download_url(cls, url, outfile=None, total_size=None,
                     progress_callback=None, chunk_callback=None, headers=None,
-                    speed_callback=None, redact_url=False, size_callback=None):
+                    speed_callback=None, redact_url=False, size_callback=None,
+                    restart_callback=None):
         """Download a URL with flexible output modes (sync or async wrapper).
 
         This method automatically detects whether it's being called from an async context
@@ -87,6 +89,11 @@ class DownloadManager:
             speed_callback (coroutine, optional): async def callback(bytes_per_second: float)
             size_callback (coroutine, optional): async def callback(total_bytes: int or None)
                 called once the response's total size is known
+            restart_callback (coroutine, optional): async def callback() called when
+                a server ignores Range on a resumed transfer and the whole body is
+                about to be sent again. Only used with chunk_callback: it must throw
+                away the chunks delivered so far so the retry starts from byte 0.
+                Without it such a resume fails as before.
             redact_url (bool, optional): Opt in to redacting the URL in log
                 output and the response-headers dump. Set True whenever the
                 URL embeds an auth secret in its path or query string —
@@ -113,12 +120,14 @@ class DownloadManager:
                 # We're in an async context, return the coroutine
                 return cls._download_url_async(url, outfile, total_size,
                                               progress_callback, chunk_callback, headers,
-                                              speed_callback, redact_url, size_callback)
+                                              speed_callback, redact_url, size_callback,
+                                              restart_callback)
             except RuntimeError:
                 # No running event loop, run synchronously
                 return asyncio.run(cls._download_url_async(url, outfile, total_size,
                                                           progress_callback, chunk_callback, headers,
-                                                          speed_callback, redact_url, size_callback))
+                                                          speed_callback, redact_url, size_callback,
+                                                          restart_callback))
         except ImportError:
             # asyncio not available, shouldn't happen but handle gracefully
             raise ImportError("asyncio module not available")
@@ -150,7 +159,8 @@ class DownloadManager:
     @classmethod
     async def _download_url_async(cls, url, outfile=None, total_size=None,
                                  progress_callback=None, chunk_callback=None, headers=None,
-                                 speed_callback=None, redact_url=False, size_callback=None):
+                                 speed_callback=None, redact_url=False, size_callback=None,
+                                 restart_callback=None):
         """Download a URL with flexible output modes.
         
         Args:
@@ -161,6 +171,9 @@ class DownloadManager:
             chunk_callback (coroutine, optional): async def callback(chunk: bytes)
             headers (dict, optional): HTTP headers (e.g., {'Range': 'bytes=1000-'})
             speed_callback (coroutine, optional): async def callback(bytes_per_second: float)
+            restart_callback (coroutine, optional): async def callback() used with
+                chunk_callback when a resume is answered with 200 and the transfer
+                restarts from byte 0. See `download_url`.
             redact_url (bool, optional): When True, log a redacted URL
                 (scheme://host only) and suppress the response-headers dump.
                 See `download_url` for details and use cases.
@@ -214,6 +227,7 @@ class DownloadManager:
             # it does at a clean EOF. Without this check a truncated OTA image was
             # reported as a successful download.
             expected_size = None
+            size_known = total_size is not None  # caller supplied a size
             last_progress_pct = -1.0
             speed_bytes_since_last_update = 0
             speed_last_update_time = None
@@ -224,15 +238,17 @@ class DownloadManager:
                 pass  # time module not available
 
             reconnects_left = _MAX_RETRIES
+            restarts_left = _MAX_RESTARTS
             while True:
                 attempt_headers = dict(headers)
-                resuming = partial_size is not None
+                resuming = partial_size is not None and partial_size > 0
                 if resuming:
                     # Resume from where the stream dropped. A server that supports
                     # ranges replies 206; one that does not replies 200 (handled below).
                     attempt_headers['Range'] = 'bytes=%d-' % partial_size
 
                 reconnect_needed = False
+                restart_needed = False
                 async with session.get(url, headers=attempt_headers, ssl=sslctx, timeout=_CHUNK_TIMEOUT_SECONDS) as response:
                     if response.status < 200 or response.status >= 400:
                         logger.error("HTTP error %s", response.status)
@@ -240,9 +256,36 @@ class DownloadManager:
 
                     if resuming:
                         # A 206 is required to safely append; a 200 means the server
-                        # ignored Range and would resend from the start (can't resume).
+                        # ignored Range and is resending the whole file from byte 0.
                         if response.status != 206:
-                            raise OSError(-110, "Server does not support resume (HTTP %s)" % response.status)
+                            if caller_range is not None:
+                                # The caller named an offset into an existing image
+                                # (an OTA resume), so replaying from zero would
+                                # corrupt it. Keep the hard failure there.
+                                raise OSError(-110, "Server does not support resume (HTTP %s)" % response.status)
+                            if fd is not None:
+                                # Our own file: close it so the setup below reopens
+                                # and truncates it before the body is replayed.
+                                try:
+                                    fd.close()
+                                except OSError:
+                                    pass
+                                fd = None
+                            elif chunk_callback is not None:
+                                if restart_callback is None:
+                                    # The consumer cannot be rewound; appending a
+                                    # body that starts at byte 0 is not safe.
+                                    raise OSError(-110, "Server does not support resume (HTTP %s)" % response.status)
+                                await restart_callback()
+                            else:
+                                del chunks[:]
+                            logger.warning(
+                                "Server ignored Range at %s bytes (HTTP %s), restarting from 0",
+                                partial_size, response.status,
+                            )
+                            partial_size = 0
+                            last_progress_pct = -1.0
+                            restart_needed = True
                     else:
                         # ---- one-time setup, runs only on the first connection ----
                         # If the caller provided a Range header (e.g. resuming an OTA
@@ -261,8 +304,9 @@ class DownloadManager:
                             if __debug__: logger.debug("Response headers: %s", response.headers)
                         resume_offset = 0  # Starting byte offset (0 for new downloads, >0 for caller-resumed)
 
-                        if total_size is None:
+                        if not size_known:
                             # response.headers is a dict (after parsing) or None/list (before parsing)
+                            total_size = None
                             try:
                                 if isinstance(response.headers, dict):
                                     # Content-Range wins (caller-side resume): 'bytes 1323008-3485807/3485808'
@@ -272,26 +316,37 @@ class DownloadManager:
                                             range_part = content_range.split(' ')[1].split('/')[0]
                                             resume_offset = int(range_part.split('-')[0])
                                             total_size = int(content_range.split('/')[-1])
+                                            size_known = True
                                             if __debug__: logger.debug("Resuming from byte %s, total size: %s", resume_offset, total_size)
                                     # Fall back to Content-Length if Content-Range absent
                                     if total_size is None:
                                         content_length = response.headers.get('Content-Length')
                                         if content_length:
                                             total_size = int(content_length)
+                                            size_known = True
                                             if __debug__: logger.debug("Using Content-Length: %s", total_size)
                             except (AttributeError, TypeError, ValueError, IndexError) as e:
                                 logger.error("Could not parse Content-Range/Content-Length: %s", e)
-                            expected_size = total_size
-                            if total_size is None:
-                                logger.info("Unable to determine total_size, assuming %s bytes", _DEFAULT_TOTAL_SIZE)
-                                total_size = _DEFAULT_TOTAL_SIZE
-                        else:
-                            expected_size = total_size
+                        # expected_size stays None when no response or caller ever
+                        # named one: the read loop then cannot tell a short body
+                        # from a clean EOF (it must not guess with the fallback
+                        # size below, or a complete small body looks truncated).
+                        expected_size = total_size if size_known else None
+                        if total_size is None:
+                            logger.info("Unable to determine total_size, assuming %s bytes", _DEFAULT_TOTAL_SIZE)
+                            total_size = _DEFAULT_TOTAL_SIZE
                         if size_callback:
                             await size_callback(expected_size)
 
                         # Setup output
                         if outfile:
+                            if fd is not None:
+                                # A previous connection dropped before its first
+                                # chunk, so the file is open but empty.
+                                try:
+                                    fd.close()
+                                except OSError:
+                                    pass
                             fd = open(outfile, 'wb')
                             if not fd:
                                 logger.warning("Could not open %s for writing!", outfile)
@@ -301,7 +356,7 @@ class DownloadManager:
                         if __debug__: logger.debug("Downloading %s bytes in chunks of size %s", total_size, chunk_size)
 
                     # ---- read this connection until EOF or a read error ----
-                    while True:
+                    while not restart_needed:
                         try:
                             chunk_data = await TaskManager.wait_for(
                                 response.content.read(chunk_size),
@@ -371,16 +426,30 @@ class DownloadManager:
                                 speed_bytes_since_last_update = 0
                                 speed_last_update_time = current_time
 
-                # Connection ended without reaching EOF. Resume if we have budget.
-                if not reconnect_needed:
+                # Connection ended without reaching EOF, or the server ignored
+                # Range and the consumer was rewound for a fresh request. Retry
+                # if we have budget left.
+                if not reconnect_needed and not restart_needed:
                     break  # defensive: read loop only exits via return or reconnect
-                reconnects_left -= 1
-                if reconnects_left <= 0:
-                    logger.error("Failed to download chunk after retries")
-                    if fd:
-                        fd.close()
-                    raise OSError(-110, "Failed to download chunk after retries")
-                if __debug__: logger.warning("Connection lost at %s/%s bytes, resuming...", partial_size, total_size)
+                if restart_needed:
+                    # A replay from byte 0 is not a dropped connection, so it has
+                    # its own small budget; a server that ignores Range forever
+                    # must still end the download.
+                    restarts_left -= 1
+                    if restarts_left < 0:
+                        logger.error("Too many full restarts, giving up")
+                        if fd:
+                            fd.close()
+                        raise OSError(-110, "Server does not support resume (HTTP 200)")
+                    if __debug__: logger.warning("Restarting download from byte 0")
+                else:
+                    reconnects_left -= 1
+                    if reconnects_left <= 0:
+                        logger.error("Failed to download chunk after retries")
+                        if fd:
+                            fd.close()
+                        raise OSError(-110, "Failed to download chunk after retries")
+                    if __debug__: logger.warning("Connection lost at %s/%s bytes, resuming...", partial_size, total_size)
                 await TaskManager.sleep_ms(200)
         
         except Exception as e:

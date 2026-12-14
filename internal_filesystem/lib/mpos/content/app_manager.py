@@ -618,11 +618,14 @@ class AppManager:
 
         if __debug__: logger.debug("streaming download+install %s -> %s", download_url, target)
 
-        extractor = StreamingUnzip(
-            target,
-            expected_app_name=fullname,
-            free_space_limit=lambda req: AppManager._check_free_space(".", req),
-        )
+        def make_extractor():
+            return StreamingUnzip(
+                target,
+                expected_app_name=fullname,
+                free_space_limit=lambda req: AppManager._check_free_space(".", req),
+            )
+
+        extractor = make_extractor()
 
         async def _space_handler(length, align):
             return await extent_files.open_writer(
@@ -631,12 +634,22 @@ class AppManager:
         async def _chunk_callback(chunk):
             await extractor.feed_async(chunk, _space_handler)
 
+        async def _restart_callback():
+            # The server ignored Range and is sending the whole package again
+            # from byte 0.  Throw away what the first body extracted so the
+            # replay unpacks into an empty target.
+            nonlocal extractor
+            extractor.abort()
+            AppManager._remove_tree(target)
+            extractor = make_extractor()
+
         try:
             result = await DownloadManager.download_url(
                 download_url,
                 chunk_callback=_chunk_callback,
                 total_size=download_url_size,
                 progress_callback=progress_callback,
+                restart_callback=_restart_callback,
             )
         except Exception as e:
             logger.error("download exception for %s: %s", fullname, e)
