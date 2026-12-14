@@ -59,15 +59,16 @@ spi_bus = SPI.Bus(
 
 # Would be better to do this only when the LoRa app starts:
 try:
-    # cs=-1 disables hardware CS on the SPI.Device — the SX1262 driver manages
-    # CS manually via GPIO 45 (passed to SX1262() below as cs_pin). This is
-    # necessary because SPItransfer() must hold CS low across multiple
-    # spi.write()/read() calls for a single command frame. If SPI.Device handled
-    # CS automatically, it would toggle between each call, fragmenting the
-    # command. The BUSY wait was moved outside the CS-low span by PR #222.
-    # A full fix would batch all bytes into one spi.write_readinto() call,
-    # allowing hardware CS — but that requires a driver rewrite.
-    lora_spi_device = SPI.Device(spi_bus=spi_bus, freq=16000000, cs=-1, polarity=0, phase=0, firstbit=SPI.Device.MSB, bits=8)
+    # Hardware CS on GPIO 45: the SX1262 driver sends each command and its data
+    # as one spi.write_readinto() call, so the SPI hardware asserts CS for the
+    # whole frame. With CS driven from Python, a display refresh could still be
+    # scheduled between cs.value(0) and the transfer (and, before that change,
+    # between every byte of the command), shifting display bytes into the
+    # radio. The BUSY wait stays outside the CS span (PR #222).
+    # 8 MHz, not 16 MHz: a one-shot GetPacketType transfer misreads its payload
+    # at 16 MHz on this board (the byte-wise path was fine because every byte
+    # got its own transaction), which makes begin() fail in setSyncWord().
+    lora_spi_device = SPI.Device(spi_bus=spi_bus, freq=8000000, cs=45, polarity=0, phase=0, firstbit=SPI.Device.MSB, bits=8)
 except Exception as e:
     import sys
     sys.print_exception(e)
@@ -76,7 +77,7 @@ else:
     rf_sw = Pin(46, Pin.OUT)
     rf_sw.value(1)
     if __debug__: logger.debug("RF_SW set to HIGH") # Logic high level means enable receiver mode
-    sx = SX1262(lora_spi_device, 40, 11, 41, 45) # reset pin is actually driven by CH32 Expander but expects a value so set to 11 (IR receiver) here for now
+    sx = SX1262(lora_spi_device, 40, 11, 41, None) # reset pin is actually driven by CH32 Expander but expects a value so set to 11 (IR receiver) here for now
     from mpos import LoRaManager
     LoRaManager.radioChip = sx
 
