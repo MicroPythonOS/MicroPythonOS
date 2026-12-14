@@ -354,6 +354,18 @@ else
 	echo "tinyusb component not fetched yet; if the ESP32 build fetches it, the ISR patch is applied after that build and the firmware is built again."
 fi
 
+# ESP32-P4: esp_hosted queues a reply that arrives after its request timed
+# out, and the next request takes it as its own, so from then on every
+# request gets the reply of the one before it until the board restarts (seen
+# when Bluetooth asks the C6 for its version during a Wi-Fi scan). The
+# component is fetched at build time, like tinyusb above.
+_esp_hosted_dir="$codebasedir"/lvgl_micropython/lib/micropython/ports/esp32/managed_components/espressif__esp_hosted
+_esp_hosted_rpc="$_esp_hosted_dir"/host/drivers/rpc/core/rpc_core.c
+if [ -f "$_esp_hosted_rpc" ]; then
+	echo "Applying esp_hosted late RPC reply patch..."
+	apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch
+fi
+
 # Fast emoji rendering: bake a codepoint range filter into lv_imgfont so
 # non-emoji glyphs bail out in C without invoking the MicroPython path_cb.
 # Pre-existence check so MPOS still builds against older pinned
@@ -685,10 +697,21 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	# the patch isn't in the component now, apply it (apply_patch stops the
 	# build if it doesn't fit) and build again, so the firmware has it
 	# (#352). --force keeps patch from asking whether to apply it forward.
+	_build_again=0
 	if [ $build_status -eq 0 ] && [ -f "$_tinyusb_dwc2" ] &&
 		! patch -p1 --reverse --force --dry-run -d "$_tinyusb_dir" < "$codebasedir"/patches/tinyusb_isr_double_free.patch >/dev/null 2>&1; then
 		echo "Applying tinyusb ISR double-free patch to the fetched component and building again..."
 		apply_patch "$_tinyusb_dir" "$codebasedir"/patches/tinyusb_isr_double_free.patch
+		_build_again=1
+	fi
+	# Same for the esp_hosted component that the ESP32-P4 build fetches.
+	if [ $build_status -eq 0 ] && [ -f "$_esp_hosted_rpc" ] &&
+		! patch -p1 --reverse --force --dry-run -d "$_esp_hosted_dir" < "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch >/dev/null 2>&1; then
+		echo "Applying esp_hosted late RPC reply patch to the fetched component and building again..."
+		apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch
+		_build_again=1
+	fi
+	if [ $_build_again -eq 1 ]; then
 		esp32_make
 		build_status=$?
 	fi
