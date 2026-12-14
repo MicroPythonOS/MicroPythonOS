@@ -46,6 +46,20 @@ apply_patch() {
 		echo "Patch $2 already applied, skipping."
 	else
 		echo "FATAL: patch $2 does not apply in $1" >&2
+		# A checkout that built this target before still has the previous
+		# version of a patch that was updated in the repo, so neither direction
+		# matches. Name the files to restore, otherwise the failure reads as a
+		# broken patch file.
+		_patch_files=$(grep '^+++ b/' "$2" 2>/dev/null | sed 's|^+++ b/||' | tr '\n' ' ')
+		_patch_files=${_patch_files% }
+		if git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+			echo "If an older version of this patch is already applied there, restore the files it touches and build again (this discards local edits to them):" >&2
+			if [ -n "$_patch_files" ]; then
+				echo "  git -C $1 checkout -- $_patch_files" >&2
+			else
+				echo "  git -C $1 checkout -- ." >&2
+			fi
+		fi
 		exit 1
 	fi
 }
