@@ -75,6 +75,24 @@ After deploying, relay-reset so the device boots with the new files (the module 
 
 **USB/IP + relay reset:** the `/dev/ttyACM0` node can appear before USB enumeration finishes; opening serial too early wedges the usbip session (URB `-104` unlinks, reads return nothing). `_relay_reset` settles 8s after first seeing the node. Manual recovery: relay-cycle, wait ≥20s, poke with raw pyserial `\r\n` until `>>>`.
 
+### Flashing a firmware image (no bootloader, no buttons)
+
+CI and releases publish two artifacts per board: a full 16 MB `.bin` and an app-slot `.ota`. **Only the `.bin` needs esptool and the ROM downloader** (START+RESET on a native-USB badge). Every Python change — frozen `lib/`, board files, builtin apps — also lands in the `.ota`, which a running badge installs into the inactive slot itself:
+
+```bash
+python3 scripts/mpos_controller.py ota-install <url> \
+    --serial-port /dev/ttyACM0 --no-reset \
+    --wifi-ssid fri3d-badge --wifi-password badge2026
+```
+
+It joins WiFi if asked, drives the builtin app's `UpdateDownloader`, waits for the result, switches the boot partition and reboots; settings and the SD card are untouched. `--no-restart` writes the slot but stays on the current image. Verified on the fri3d 2026: `ota_0 -> ota_1 -> ota_0`, the same version (0.24.0) in both directions — the updater does not compare versions, so a CI build of the version already running is fine.
+
+- The `.ota` must fit the inactive partition **rounded up to 4 KB** (the updater pads the last block): the S3 slot is 3,670,016 bytes and a 3,650,016-byte image writes 3,653,632.
+- Serve the artifact yourself and check `Content-Length`/sha256 first: a stale `http.server` once offered a different `.ota` under the same name.
+- WiFi credentials are not persisted across the OTA reboot; pass them on every install.
+- The helper imports `osupdate_core.UpdateDownloader` from `builtin/apps/com.micropythonos.osupdate`. If the updater ever moves into the framework, update `ota_install()` with it.
+- Do not write the 16 MB `.bin` from the running OS: it contains the bootloader, the partition table, otadata and the running app slot. There is no safe order and no rollback.
+
 ### Code coverage (desktop only)
 
 **Build with coverage:** `./scripts/build_mpos.sh unix coverage` or `make build-mpos-unix-coverage`  
@@ -270,7 +288,7 @@ Drives MicroPythonOS from CPython. `backend='process'` (local PTY) or `backend='
 
 **Must call `mpos.start()` then wait ~8s before any other method.**
 
-Key methods: `exec()`, `eval()`, `startapp()`, `run_app_with_file()`, `run_test_file()`, `screenshot()`, `screenshot_image()`, `screenshot_pixels()`, `save_screenshot()`, `press(x,y)`, `press_key()`, `click_button()`, `find_widget()`, `press_widget()`, `wait_for_text()`, `expect_text()`, `get_visible_text()`, `get_widget_tree()`, `read_file()`, `write_file()`.
+Key methods: `exec()`, `eval()`, `startapp()`, `run_app_with_file()`, `run_test_file()`, `ota_install()`, `screenshot()`, `screenshot_image()`, `screenshot_pixels()`, `save_screenshot()`, `press(x,y)`, `press_key()`, `click_button()`, `find_widget()`, `press_widget()`, `wait_for_text()`, `expect_text()`, `get_visible_text()`, `get_widget_tree()`, `read_file()`, `write_file()`.
 
 - `exec()`/`exec_multiline()` use paste mode — equivalent, multi-line safe. Timeout supported.
 - `get_visible_text()`: `lv.screen_active()` only (NOT `lv.layer_top()` — misses popups/msgboxes).

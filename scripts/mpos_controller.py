@@ -2302,6 +2302,89 @@ class MPOSController:
             wait_render=wait_render,
         )
 
+    def ota_install(self, url, ssid=None, password=None, restart=True,
+                    timeout=600, progress=None):
+        """Install a .ota from *url* into the inactive slot, optionally reboot.
+
+        The updater lives in the builtin OSUpdate app: it writes the app image
+        to the partition that is not running and switches otadata, so a badge
+        needs no bootloader entry and keeps its settings and SD card. A full
+        16 MB ``.bin`` (partition table/bootloader) still needs esptool and
+        START+RESET. *progress* is called as ``progress(written, total)``.
+        Returns the updater's result dict.
+        """
+        if ssid:
+            self.exec(
+                "import network, time\n"
+                "w = network.WLAN(network.STA_IF)\n"
+                "w.active(True)\n"
+                "if not w.isconnected():\n"
+                "    w.connect({!r}, {!r})\n"
+                "    for _ in range(20):\n"
+                "        if w.isconnected():\n"
+                "            break\n"
+                "        time.sleep(1)\n".format(ssid, password)
+            )
+            if not self.eval("network.WLAN(network.STA_IF).isconnected()"):
+                raise OSError("WiFi did not connect; the OTA download needs a network")
+            time.sleep(0.5)
+        setup_out = self.exec(
+            "import sys, asyncio\n"
+            "if 'builtin/apps/com.micropythonos.osupdate' not in sys.path:\n"
+            "    sys.path.append('builtin/apps/com.micropythonos.osupdate')\n"
+            "import osupdate_core\n"
+            "class _MposOtaOnline:\n"
+            "    def is_online(self):\n"
+            "        return True\n"
+            "_mpos_ota_result = None\n"
+            "def _mpos_ota_start(url):\n"
+            "    global _mpos_ota_task\n"
+            "    async def _run():\n"
+            "        global _mpos_ota_result\n"
+            "        _mpos_ota_result = await _mpos_ota_updater.download_and_install(url)\n"
+            "    _mpos_ota_task = asyncio.create_task(_run())\n"
+            "_mpos_ota_updater = osupdate_core.UpdateDownloader("
+            "connectivity_manager=_MposOtaOnline())\n"
+            "_mpos_ota_start({!r})\n".format(url)
+        )
+        if b"Traceback" in setup_out:
+            raise RuntimeError("OTA setup failed: {}".format(setup_out.decode(errors="replace")))
+        for _ in range(10):
+            try:
+                if self.eval("_mpos_ota_updater is not None"):
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("OTA updater was not set up: {}".format(
+                setup_out.decode(errors="replace")))
+        deadline = time.time() + timeout
+        result = None
+        while time.time() < deadline:
+            time.sleep(1)
+            result = self.eval("_mpos_ota_result")
+            if result is not None:
+                break
+            if progress:
+                progress(
+                    self.eval("_mpos_ota_updater.bytes_written_so_far"),
+                    self.eval("_mpos_ota_updater.total_size_expected"),
+                )
+        if result is None:
+            raise TimeoutError("OTA install did not finish in {} s".format(timeout))
+        if not result.get("success"):
+            raise OSError("OTA install failed: {}".format(result.get("error") or result))
+        if restart:
+            try:
+                self.exec(
+                    "_mpos_ota_updater.set_boot_partition_and_restart()",
+                    timeout=5,
+                )
+            except Exception:
+                pass
+        return result
+
     def backscreen(self):
         return self.exec("import mpos.ui ; mpos.ui.back_screen()")
 
@@ -2393,7 +2476,7 @@ def main():
     parser = argparse.ArgumentParser(description="MicroPythonOS Controller")
     parser.add_argument(
         "action", nargs="?", default="exec",
-        help="Action: exec, eval, screenshot, startapp, freespace, backscreen, installapp, listapps, deleteapp, logcat, push, click, longpress, drag (default: exec)",
+        help="Action: exec, eval, screenshot, startapp, freespace, backscreen, installapp, listapps, deleteapp, logcat, push, ota-install, click, longpress, drag (default: exec)",
     )
     parser.add_argument("args", nargs="*", help="Arguments")
     parser.add_argument("--binary", help="Path to lvgl_micropy_unix binary")
@@ -2419,6 +2502,16 @@ def main():
              "decoding it: for a filesystem too small to hold the base64 text "
              "and the target at once (a 2.8 MB app package on a 9 MB "
              "filesystem). Implies --stop-tasks.",
+    )
+    parser.add_argument(
+        "--wifi-ssid", help="Join this WiFi network before an ota-install"
+    )
+    parser.add_argument(
+        "--wifi-password", default="", help="Password for --wifi-ssid"
+    )
+    parser.add_argument(
+        "--no-restart", action="store_true",
+        help="For ota-install: write the inactive slot but stay on this image"
     )
     args = parser.parse_args()
 
@@ -2493,6 +2586,29 @@ def main():
                                    stream=args.stream)
         print("Wrote {} ({} bytes)".format(remote, size))
         return 0
+    elif args.action == "ota-install":
+        if not args.args:
+            print("error: ota-install needs <url>", file=sys.stderr)
+            return 1
+        url = args.args[0]
+
+        def ota_progress(written, total):
+            if total:
+                print(
+                    "  {}% ({} / {})".format(written * 100 // total, written, total),
+                    flush=True,
+                )
+
+        with ctrl:
+            result = ctrl.ota_install(
+                url,
+                ssid=args.wifi_ssid,
+                password=args.wifi_password,
+                restart=not args.no_restart,
+                progress=ota_progress,
+            )
+        print(result)
+        return 0 if result.get("success") else 1
     elif args.action == "freespace":
         with ctrl:
             free = ctrl.check_free_space()
