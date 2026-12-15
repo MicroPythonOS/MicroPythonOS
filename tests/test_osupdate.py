@@ -1241,6 +1241,56 @@ class TestOSUpdateCheckForUpdateErrorHandling(unittest.TestCase):
         self.assertEqual(self.um.current_state, "waiting_wifi")
 
 
+class TestUpdateId(unittest.TestCase):
+    """Which osupdate_<id>.json a board asks for."""
+
+    HARDWARE_ID = "waveshare_esp32_p4_wifi6_touch_lcd_4_3"
+
+    def setUp(self):
+        import osupdate_core
+        from mpos import DeviceInfo
+        self.core = osupdate_core
+        self.device_info = DeviceInfo
+        self._hardware_id = DeviceInfo.hardware_id
+        self._p4_chip_revision = osupdate_core.p4_chip_revision
+        DeviceInfo.set_hardware_id(self.HARDWARE_ID)
+
+    def tearDown(self):
+        self.core.p4_chip_revision = self._p4_chip_revision
+        self.device_info.set_hardware_id(self._hardware_id)
+        self.core.UpdateManager._instance = None
+
+    def _id_on(self, revision):
+        self.core.p4_chip_revision = lambda: revision
+        return self.core.get_update_id()
+
+    def test_boards_without_a_p4_use_their_hardware_id(self):
+        self.assertEqual(self._id_on(None), self.HARDWARE_ID)
+
+    def test_p4_before_v3_uses_its_hardware_id(self):
+        self.assertEqual(self._id_on((0, 1)), self.HARDWARE_ID)
+        self.assertEqual(self._id_on((1, 3)), self.HARDWARE_ID)
+
+    def test_p4_v3_uses_the_rev3_image(self):
+        self.assertEqual(self._id_on((3, 0)), "esp32p4-rev3")
+        self.assertEqual(self._id_on((3, 2)), "esp32p4-rev3")
+
+    def test_update_check_asks_for_that_id(self):
+        self.core.p4_chip_revision = lambda: (3, 2)
+        self.core.UpdateManager._instance = None
+        manager = self.core.UpdateManager.get_instance()
+        manager.connectivity_manager = MockConnectivityManager(online=True)
+        asked = []
+
+        async def mock_fetch(update_id):
+            asked.append(update_id)
+            raise OSError(-202, "MBEDTLS_ERR_NET_UNKNOWN_HOST")
+        manager.update_checker.fetch_update_info = mock_fetch
+
+        run_async(manager.check_for_update())
+        self.assertEqual(asked, ["esp32p4-rev3"])
+
+
 class TestStartDownloadRetries(unittest.TestCase):
     """A server that keeps dropping the body must not retry forever."""
 

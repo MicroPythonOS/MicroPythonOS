@@ -15,6 +15,7 @@ from mpos import (
     Notification,
     Intent,
 )
+from mpos.platform import p4_chip_revision
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +278,20 @@ _UPDATE_MIRRORS = (
 )
 
 
+def get_update_id():
+    """The <id> of this board's osupdate_<id>.json: its hardware id, except on
+    an ESP32-P4 of chip revision v3.x.
+
+    Those boards have the same hardware id as the ones with an older chip, but
+    cannot start the image that file offers, so they ask for the esp32p4-rev3
+    image by name.
+    """
+    revision = p4_chip_revision()
+    if revision is not None and revision[0] >= 3:
+        return "esp32p4-rev3"
+    return DeviceInfo.hardware_id
+
+
 class UpdateChecker:
 
     def __init__(self, download_manager=None, json_module=None, rng=None):
@@ -488,9 +503,9 @@ class UpdateManager:
         self._check_in_progress = True
         try:
             self.set_state(UpdateState.CHECKING_UPDATE)
-            hwid = DeviceInfo.hardware_id
-            if __debug__: logger.debug("checking for updates (hwid=%s)", hwid)
-            update_info = await self.update_checker.fetch_update_info(hwid)
+            update_id = get_update_id()
+            if __debug__: logger.debug("checking for updates (id=%s)", update_id)
+            update_info = await self.update_checker.fetch_update_info(update_id)
             comparison = _get_version_comparison(
                 update_info["version"],
                 BuildInfo.version.release

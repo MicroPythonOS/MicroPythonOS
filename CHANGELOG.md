@@ -8,6 +8,9 @@ Board Support:
 - LilyGO T-Deck: the two display buffers are 28 800 bytes each instead of 38 400, which leaves 19 KB more internal RAM for app threads; a MeshCore app could not start its radio thread ("can't create thread").
 - Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
 
+Builtin Apps:
+- OSUpdate: an ESP32-P4 of chip revision v3.x is offered the `esp32p4-rev3` image instead of the `esp32p4` one, which that chip cannot start.
+
 Build:
 - ESP32-P4: the new `csicam` module and Espressif's esp_video 2.6.0 are built in (+169 KB, 452 KB of headroom left), and `machine.I2C` uses ESP-IDF's `i2c_master` driver (`MICROPY_HW_ESP_NEW_I2C_DRIVER`), because the camera sensor is controlled over the bus that touch and the audio codec use.
 - ESP32 targets are built with ESP-IDF v5.5.5 instead of v5.5.1, which ESP32-P4 chips of revision v3.x need. A MicroPython patch keeps Bluetooth working with it.
