@@ -15,6 +15,7 @@ Build:
 - ESP32-P4: the new `csicam` module and Espressif's esp_video 2.6.0 are built in (+169 KB, 452 KB of headroom left), and `machine.I2C` uses ESP-IDF's `i2c_master` driver (`MICROPY_HW_ESP_NEW_I2C_DRIVER`), because the camera sensor is controlled over the bus that touch and the audio codec use.
 - ESP32 targets are built with ESP-IDF v5.5.5 instead of v5.5.1, which ESP32-P4 chips of revision v3.x need. A MicroPython patch keeps Bluetooth working with it.
 - `esp32p4-rev3` target: an image for ESP32-P4 chip revision v3.x, which cannot run the `esp32p4` image. CI builds it as `MicroPythonOS_esp32p4-rev3_<version>.bin` and `.ota`.
+- Releases: the `esp32p4-rev3` image is published to the update server and the web installer, and a release without its files is stopped.
 - ESP32-S3: `btree` is not built (`MICROPY_PY_BTREE=0`), because the OS and its apps do not use it and the image has to fit the Fri3d badge's fixed 3.5 MiB app slot.
 
 Frameworks:

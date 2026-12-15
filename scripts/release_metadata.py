@@ -6,9 +6,10 @@ a local build tree, and the metadata is rewritten the way
 ../docs/docs/other/release-checklist.md describes:
 
   updates/  releases/<target>/MicroPythonOS_<target>_<version>.ota, plus
-            version/download_url/changelog in the three real
+            version/download_url/changelog in the four real
             osupdate_<target>.json files (every other board file is a symlink
-            to one of them).
+            to one of them; OSUpdate asks for osupdate_esp32p4-rev3.json by
+            that name on any ESP32-P4 of chip revision v3.x).
   install/  firmware_images/<target>/MicroPythonOS_<target>_<version>.bin,
             manifests/<target>/MicroPythonOS_<target>_<major.minor>.x.json,
             and index.html (current entries, old-release block, fallback).
@@ -43,7 +44,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
-TARGETS = ("esp32", "esp32s3", "esp32p4")
+TARGETS = ("esp32", "esp32s3", "esp32p4", "esp32p4-rev3")
+# The web installer cannot tell the two ESP32-P4 images apart (both manifests
+# have chipFamily ESP32-P4), so the page says which chip each one is for.
+P4_NOTE = ". Only for ESP32-P4 chip revisions v0.x and v1.x, not v3.x."
+P4_REV3_NOTE = ". Only for ESP32-P4 chip revision v3.x, not v0.x or v1.x."
 UPDATES_BASE_URL = "https://updates.micropythonos.com/releases"
 OLD_RELEASES_LABEL = '<div class="old-releases-label">'
 
@@ -204,6 +209,11 @@ def update_install_repo(install_dir, version, assets_dir):
                          ("MicroPythonOS_%s_%s.x.json" % (target, minor)))
         previous_manifest = (install_dir / "manifests" / target /
                              ("MicroPythonOS_%s_%s.x.json" % (target, previous)))
+        if target == "esp32p4-rev3" and not previous_manifest.exists():
+            # First release of this image: start from the esp32p4 manifest,
+            # which this loop has just written.
+            previous_manifest = (install_dir / "manifests" / "esp32p4" /
+                                 ("MicroPythonOS_esp32p4_%s.x.json" % minor))
         if manifest_path.exists():
             manifest = json.loads(manifest_path.read_text())
         else:
@@ -212,6 +222,7 @@ def update_install_repo(install_dir, version, assets_dir):
         for build in manifest["builds"]:
             for part in build["parts"]:
                 part["path"] = "/firmware_images/%s/%s" % (target, asset.name)
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         log("  install: %s" % manifest_path.relative_to(install_dir))
 
@@ -222,6 +233,8 @@ def update_install_repo(install_dir, version, assets_dir):
                               "MicroPythonOS_esp32_%s.x.json" % minor)
         index = index.replace("MicroPythonOS_esp32p4_%s.x.json" % previous,
                               "MicroPythonOS_esp32p4_%s.x.json" % minor)
+        index = index.replace("MicroPythonOS_esp32p4-rev3_%s.x.json" % previous,
+                              "MicroPythonOS_esp32p4-rev3_%s.x.json" % minor)
 
     marker = index.find(OLD_RELEASES_LABEL)
     if marker < 0:
@@ -232,6 +245,18 @@ def update_install_repo(install_dir, version, assets_dir):
     current_version = current_version.group(1)
     head, tail = index[:marker], index[marker:]
     head = head.replace("version %s" % current_version, "version %s" % version)
+    if "/MicroPythonOS_esp32p4-rev3_" not in head:
+        p4_entry = head.find("/MicroPythonOS_esp32p4_%s.x.json" % minor)
+        if p4_entry < 0:
+            raise ReleaseError("cannot find the current ESP32-P4 entry in index.html")
+        entry_end = head.index("</label>\n", p4_entry) + len("</label>\n")
+        head = head[:entry_end] + (
+            '                         <label><input type="radio" name="device" '
+            'value="/manifests/esp32p4-rev3/MicroPythonOS_esp32p4-rev3_%s.x.json" onchange="updateManifest()">\n'
+            "                            <p>Unified build for all supported ESP32-P4 devices: "
+            "version %s%s</p>\n"
+            "                        </label>\n"
+        ) % (minor, version, P4_REV3_NOTE) + head[entry_end:]
 
     if minor != previous and ("MicroPythonOS_esp32s3_%s.x.json" % previous) not in tail:
         block = (
@@ -248,10 +273,19 @@ def update_install_repo(install_dir, version, assets_dir):
             '\t\t\t\t <label><input type="radio" name="device" '
             'value="/manifests/esp32p4/MicroPythonOS_esp32p4_%s.x.json" onchange="updateManifest()">\n'
             "\t\t\t\t    <p>Unified build for all supported ESP32-P4 devices: "
-            "version %s</p>\n"
+            "version %s%s</p>\n"
             "\t\t\t\t</label>\n"
         ) % (previous, current_version, previous, current_version,
-             previous, current_version)
+             previous, current_version, P4_NOTE)
+        if (install_dir / "manifests" / "esp32p4-rev3" /
+                ("MicroPythonOS_esp32p4-rev3_%s.x.json" % previous)).exists():
+            block += (
+                '\t\t\t\t <label><input type="radio" name="device" '
+                'value="/manifests/esp32p4-rev3/MicroPythonOS_esp32p4-rev3_%s.x.json" onchange="updateManifest()">\n'
+                "\t\t\t\t    <p>Unified build for all supported ESP32-P4 devices: "
+                "version %s%s</p>\n"
+                "\t\t\t\t</label>\n"
+            ) % (previous, current_version, P4_REV3_NOTE)
         block = block.rstrip("\n")
         label_end = tail.find("</div>", tail.find(OLD_RELEASES_LABEL)) + len("</div>")
         tail = tail[:label_end] + "\n" + block + tail[label_end:]
