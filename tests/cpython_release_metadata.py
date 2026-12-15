@@ -84,6 +84,33 @@ def write_assets(assets_dir, version):
         (assets_dir / name).write_text(name)
 
 
+class ReleaseWithoutRev3Tests(unittest.TestCase):
+    """0.24.0 and older have no esp32p4-rev3 files."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.assets_dir = Path(self._tmp.name) / "assets"
+        sizes = {name: len(name) for name in release_metadata.needed_assets("1.2.0")
+                 if "rev3" not in name}
+        self.addCleanup(setattr, release_metadata, "release_assets",
+                        release_metadata.release_assets)
+        release_metadata.release_assets = lambda version: sizes
+
+    def test_download_names_the_missing_files_and_fetches_nothing(self):
+        with self.assertRaises(release_metadata.ReleaseError) as raised:
+            release_metadata.download_assets("1.2.0", self.assets_dir)
+        self.assertIn("MicroPythonOS_esp32p4-rev3_1.2.0.bin", str(raised.exception))
+        self.assertIn("MicroPythonOS_esp32p4-rev3_1.2.0.ota", str(raised.exception))
+        self.assertFalse(self.assets_dir.exists())
+
+    def test_a_local_file_does_not_stand_in_for_a_missing_asset(self):
+        write_assets(self.assets_dir, "1.2.0")
+        with self.assertRaises(release_metadata.ReleaseError) as raised:
+            release_metadata.verify_assets(self.assets_dir, "1.2.0")
+        self.assertIn("MicroPythonOS_esp32p4-rev3_1.2.0.bin", str(raised.exception))
+
+
 class UpdateUpdatesRepoTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

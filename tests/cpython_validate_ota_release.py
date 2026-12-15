@@ -5,11 +5,15 @@ Usage:
     python3 tests/cpython_validate_ota_release.py
 """
 
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -107,6 +111,35 @@ class TestUpdateMetadata(unittest.TestCase):
     def test_rejects_non_ota_url(self):
         with self.assertRaises(ota.ValidationError):
             ota.validate_update_metadata(self._data(download_url="https://example.com/x.bin"), "0.21.0")
+
+
+class TestReadUpdateId(unittest.TestCase):
+    """The device says which update file it asks for."""
+
+    def read(self, **osupdate_core):
+        """Run the snippet meant for the device against stand-in modules."""
+        modules = {
+            "mpos": types.SimpleNamespace(
+                DeviceInfo=types.SimpleNamespace(get_hardware_id=lambda: "some_board")),
+            "osupdate_core": types.SimpleNamespace(**osupdate_core),
+        }
+
+        def exec_on_device(controller, code, **kwargs):
+            output = io.StringIO()
+            with mock.patch.dict(sys.modules, modules), \
+                    mock.patch.object(sys, "path", list(sys.path)), \
+                    contextlib.redirect_stdout(output):
+                exec(code, {})
+            return output.getvalue()
+
+        with mock.patch.object(ota, "exec_text", exec_on_device):
+            return ota.read_update_id(None)
+
+    def test_asks_osupdate(self):
+        self.assertEqual(self.read(get_update_id=lambda: "esp32p4-rev3"), "esp32p4-rev3")
+
+    def test_older_releases_use_the_hardware_id(self):
+        self.assertEqual(self.read(), "some_board")
 
 
 class TestOutputParsing(unittest.TestCase):

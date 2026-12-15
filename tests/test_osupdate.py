@@ -1280,6 +1280,8 @@ class TestUpdateId(unittest.TestCase):
         self.core.UpdateManager._instance = None
         manager = self.core.UpdateManager.get_instance()
         manager.connectivity_manager = MockConnectivityManager(online=True)
+        manager._notify_update_available = lambda: None
+        manager._clear_update_available_notification = lambda: None
         asked = []
 
         async def mock_fetch(update_id):

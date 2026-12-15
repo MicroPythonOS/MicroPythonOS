@@ -6,10 +6,10 @@ a local build tree, and the metadata is rewritten the way
 ../docs/docs/other/release-checklist.md describes:
 
   updates/  releases/<target>/MicroPythonOS_<target>_<version>.ota, plus
-            version/download_url/changelog in the four real
-            osupdate_<target>.json files (every other board file is a symlink
-            to one of them; OSUpdate asks for osupdate_esp32p4-rev3.json by
-            that name on any ESP32-P4 of chip revision v3.x).
+            version/download_url/changelog in the four
+            osupdate_<target>.json files (most board files are symlinks to
+            one of them; OSUpdate asks for osupdate_esp32p4-rev3.json by that
+            name on any ESP32-P4 of chip revision v3.x).
   install/  firmware_images/<target>/MicroPythonOS_<target>_<version>.bin,
             manifests/<target>/MicroPythonOS_<target>_<major.minor>.x.json,
             and index.html (current entries, old-release block, fallback).
@@ -100,12 +100,19 @@ def needed_assets(version, include_install=True, include_updates=True,
     return names
 
 
+def require_published(version, names, sizes):
+    missing = [name for name in names if name not in sizes]
+    if missing:
+        raise ReleaseError("the %s release has no %s" % (version, ", ".join(missing)))
+
+
 def download_assets(version, destination, include_install=True,
                     include_updates=True, include_web=False):
-    destination.mkdir(parents=True, exist_ok=True)
     sizes = release_assets(version)
-    for name in needed_assets(version, include_install, include_updates,
-                              include_web):
+    names = needed_assets(version, include_install, include_updates, include_web)
+    require_published(version, names, sizes)
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in names:
         path = destination / name
         if path.is_file() and path.stat().st_size == sizes.get(name):
             continue
@@ -127,8 +134,10 @@ def verify_assets(assets_dir, version, include_install=True,
         sizes = release_assets(version)
     except (subprocess.CalledProcessError, FileNotFoundError):
         sizes = {}
-    for name in needed_assets(version, include_install, include_updates,
-                              include_web):
+    names = needed_assets(version, include_install, include_updates, include_web)
+    if sizes:
+        require_published(version, names, sizes)
+    for name in names:
         path = assets_dir / name
         if not path.is_file():
             raise ReleaseError("missing release asset: %s" % path)
