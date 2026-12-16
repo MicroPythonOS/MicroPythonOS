@@ -362,6 +362,25 @@ def read_hardware_id(controller):
     return parse_marker(exec_text(controller, code, marker="MPOSHARDWARE=", retries=3), "MPOSHARDWARE=")
 
 
+def read_update_id(controller):
+    """The <id> of the osupdate_<id>.json the device asks for.
+
+    OSUpdate decides: on an ESP32-P4 of chip revision v3.x it is not the
+    hardware id. Releases up to 0.24.0 always use the hardware id.
+    """
+    code = (
+        "import sys\n"
+        "path = 'builtin/apps/com.micropythonos.osupdate'\n"
+        "if path not in sys.path:\n"
+        "    sys.path.insert(0, path)\n"
+        "import osupdate_core\n"
+        "from mpos import DeviceInfo\n"
+        "get_id = getattr(osupdate_core, 'get_update_id', DeviceInfo.get_hardware_id)\n"
+        "print('MPOSUPDATEID=' + get_id())"
+    )
+    return parse_marker(exec_text(controller, code, marker="MPOSUPDATEID=", retries=3), "MPOSUPDATEID=")
+
+
 def save_wifi_and_reboot(controller, ssid, password):
     code = (
         "from mpos import WifiService\n"
@@ -707,8 +726,8 @@ def verify_boot(controller, report, label, expected_version, expected_partition)
     return partition
 
 
-def fetch_update_metadata(base_url, hardware_id, expected_version):
-    url = "{}/osupdate_{}.json".format(base_url.rstrip("/"), hardware_id)
+def fetch_update_metadata(base_url, update_id, expected_version):
+    url = "{}/osupdate_{}.json".format(base_url.rstrip("/"), update_id)
     request = urllib.request.Request(url, headers={"User-Agent": "MicroPythonOS-OTA-Validation"})
     with urllib.request.urlopen(request, timeout=30) as response:
         data = json.loads(response.read())
@@ -821,7 +840,8 @@ def run(args):
         hardware_id = read_hardware_id(controller)
         report.check("hardware_id", bool(hardware_id), str(hardware_id))
 
-        src, download_url = fetch_update_metadata(args.updates_url, hardware_id, args.target_version)
+        update_id = read_update_id(controller)
+        src, download_url = fetch_update_metadata(args.updates_url, update_id, args.target_version)
         report.check("updates.metadata", True, src + " -> " + download_url)
 
         save_wifi_and_reboot(controller, args.wifi_ssid, args.wifi_password)

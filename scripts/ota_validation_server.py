@@ -68,7 +68,8 @@ def main(argv=None):
     parser.add_argument("--version", required=True, help="release version to advertise")
     parser.add_argument("--ota-url", required=True, help="download URL of the .ota image")
     parser.add_argument("--hardware-id", action="append", default=[],
-                        help="hardware_id to serve (repeatable or comma-separated)")
+                        help="hardware_id to serve (repeatable or comma-separated); "
+                             "esp32p4-rev3 for an ESP32-P4 of chip revision v3.x")
     parser.add_argument("--changelog", default="Release validation build.",
                         help="changelog text shown by OSUpdate")
     parser.add_argument("--changelog-file", default=None,

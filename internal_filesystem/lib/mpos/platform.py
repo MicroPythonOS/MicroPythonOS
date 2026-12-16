@@ -60,6 +60,27 @@ def soc():
     return None
 
 
+# EFUSE_RD_MAC_SYS_2_REG, at the same address in both of ESP-IDF's register
+# maps for the chip (soc/esp32p4/register/hw_ver1 and hw_ver3).
+_P4_EFUSE_MAC_SYS_2 = 0x5012D04C
+
+
+def _p4_revision(word):
+    return ((word >> 23 & 1) << 2 | (word >> 4 & 3), word & 15)
+
+
+def p4_chip_revision():
+    """An ESP32-P4's chip revision as ``(major, minor)``, or None on any other host.
+
+    v1.x and v3.x chips cannot run the same firmware image, and nothing in
+    MicroPython tells them apart: ``sys.implementation`` is the same on both.
+    """
+    if soc() != "esp32p4":
+        return None
+    import machine
+    return _p4_revision(machine.mem32[_P4_EFUSE_MAC_SYS_2])
+
+
 def natmod_arch():
     """The native-module architecture key (``x64``, ``xtensawin``), or None.
 
