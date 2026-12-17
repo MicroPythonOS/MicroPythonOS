@@ -25,6 +25,7 @@ Frameworks:
 - CameraSettingsActivity: Erase, Cancel and Save are in a bar below the tabs, so they are on screen on every tab without scrolling.
 - DownloadManager: when a resumed transfer gets the whole file back (HTTP 200 from a server without `Range` support, such as BadgeHub), the download restarts from byte 0 instead of failing, so one dropped connection no longer aborts an AppStore install. An `osupdate` resume still fails, because replaying an OTA image from the start would corrupt it.
 - LoRaManager: a board can set the radio's TCXO voltage (`tcxoVoltage`, 3.0 V unless the board says otherwise); LoRa Chat uses it, so its radio tunes on the T-Deck (1.8 V).
+- MposKeyboard: typing and backspace work at the cursor, so a tap in the middle of a text edits it there instead of at the end, and the cursor stays visible while the keyboard is open.
 - `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
 - SX1262 LoRa driver: with `cs_pin=None` (the SPI.Device created with `cs=<pin>`) each command goes out as one SPI transfer, so a display flush on a shared bus can no longer land between its bytes; commands from two threads now wait for each other. The T-Deck uses this: its radio answered status 0x00 and transmits failed (`ERR_SPI_CMD_FAILED`) while the screen was redrawing. Boards that pass a CS pin keep driving it from the driver.
 
