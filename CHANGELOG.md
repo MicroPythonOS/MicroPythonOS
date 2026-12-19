@@ -27,6 +27,7 @@ Frameworks:
 - LoRaManager: a board can set the radio's TCXO voltage (`tcxoVoltage`, 3.0 V unless the board says otherwise); LoRa Chat uses it, so its radio tunes on the T-Deck (1.8 V).
 - `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
 - SX1262 LoRa driver: with `cs_pin=None` (the SPI.Device created with `cs=<pin>`) each command goes out as one SPI transfer, so a display flush on a shared bus can no longer land between its bytes; commands from two threads now wait for each other. The T-Deck uses this: its radio answered status 0x00 and transmits failed (`ERR_SPI_CMD_FAILED`) while the screen was redrawing. Boards that pass a CS pin keep driving it from the driver.
+- Navigation: going back from an app keeps the app's screen visible while the previous screen slides in, instead of half a second of blank background.
 
 Platform:
 - ESP32: `bluetooth.BLE().active(True)` raises `OSError` instead of resetting the board when ESP-IDF cannot start NimBLE: `ENOMEM` when the Bluetooth controller cannot get its internal RAM, `EIO` for other failures, such as host buffers that do not fit (seen on the Waveshare ESP32-S3-Touch-LCD-2 with Lightning Piggy running). Backport of MicroPython b3d88cf210, widened to ESP-IDF's positive error codes such as `ESP_ERR_NO_MEM`.
@@ -35,6 +36,9 @@ Platform:
 - ESP32-P4: a board that goes back to a pre-5.5.5 image (an older release, or a bootloader rollback) fails every TLS handshake until it is power-cycled: ESP-IDF 5.5.5 powers the ECC block down, and a software reset keeps that state.
 - ESP32-P4: Bluetooth starts when the ESP32-C6 co-processor runs esp_hosted 2.5.2 or newer. That firmware keeps the C6's Bluetooth controller off until the host turns it on, which MicroPython never did, so `bluetooth.BLE().active(True)` timed out with `OSError(ETIMEDOUT)`. A patch now turns the controller on when Bluetooth starts and off again in `active(False)`. Older C6 firmware, which starts the controller by itself, is left alone; it does not answer the version check, so there every `active(True)` waits up to 1 s for it. Only an answered version is kept, so a C6 that is busy when Bluetooth starts is asked again next time.
 - ESP32-P4: Wi-Fi keeps working after a reply from the ESP32-C6 arrives late, for example when Bluetooth starts during a Wi-Fi scan. esp_hosted gave every later request the reply of the request before it, so scans failed and the Wi-Fi status was wrong until a restart. A patch drops such late replies.
+- ESP32-P4: the firmware runs from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), so the MIPI-DSI display no longer blinks while the flash is written. This uses about 3.5 MiB of the 32 MiB PSRAM.
+- LVGL: an allocation the heap cannot satisfy now gives LVGL NULL, as any C allocator does, instead of raising MemoryError from inside LVGL's C code. An image too large to decode is skipped; before, the display stopped redrawing for good and the next widget change hung.
+- LVGL: `lv.image.cache_drop(src)` drops a decoded image and its cached header from LVGL's image cache, so an app can free that memory right away; `None` drops every image. `lv.image.header_cache_drop(src)` drops only the header.
 
 Testing:
 - `scripts/native_loader/`: the MaTouch matrix runs end-to-end unattended — a push stops the OS tasks for the copy, and REPL commands are sent in small chunks with a retry, so the board's shared UART REPL no longer drops them.
@@ -61,13 +65,9 @@ Frameworks:
 - `KeyHolds` (native games): each input source is released on its own, so a touch band and a physical button can hold the same action at once; lifting a thumb no longer cancels a trigger that is still down.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
 - `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
-- Navigation: going back from an app keeps the app's screen visible while the previous screen slides in, instead of half a second of blank background.
 
 Platform:
-- ESP32-P4: the firmware runs from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), so the MIPI-DSI display no longer blinks while the flash is written. This uses about 3.5 MiB of the 32 MiB PSRAM.
 - ESP32-S3/P4: native modules can execute from PSRAM through page-list MMU mappings, with internal-exec fallback. Original ESP32 and no-PSRAM builds keep the internal-only path.
-- LVGL: an allocation the heap cannot satisfy now gives LVGL NULL, as any C allocator does, instead of raising MemoryError from inside LVGL's C code. An image too large to decode is skipped; before, the display stopped redrawing for good and the next widget change hung.
-- LVGL: `lv.image.cache_drop(src)` drops a decoded image and its cached header from LVGL's image cache, so an app can free that memory right away; `None` drops every image. `lv.image.header_cache_drop(src)` drops only the header.
 - Xtensa natmod linker: section-symbol GOT entries are keyed per object and `R_XTENSA_32` addends are honoured, fixing silent corruption in multi-object modules.
 
 Testing:
