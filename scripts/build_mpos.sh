@@ -378,6 +378,11 @@ _esp_hosted_rpc="$_esp_hosted_dir"/host/drivers/rpc/core/rpc_core.c
 if [ -f "$_esp_hosted_rpc" ]; then
 	echo "Applying esp_hosted late RPC reply patch..."
 	apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch
+	# Also: without internal RAM for a Wi-Fi packet or a request to the C6,
+	# it writes to NULL, loses step with the C6 or waits forever. Apply this
+	# one second, both patches change rpc_core.c.
+	echo "Applying esp_hosted no DMA memory patch..."
+	apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_no_dma_memory.patch
 fi
 
 # Fast emoji rendering: bake a codepoint range filter into lv_imgfont so
@@ -723,6 +728,12 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		! patch -p1 --reverse --force --dry-run -d "$_esp_hosted_dir" < "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch >/dev/null 2>&1; then
 		echo "Applying esp_hosted late RPC reply patch to the fetched component and building again..."
 		apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch
+		_build_again=1
+	fi
+	if [ $build_status -eq 0 ] && [ -f "$_esp_hosted_rpc" ] &&
+		! patch -p1 --reverse --force --dry-run -d "$_esp_hosted_dir" < "$codebasedir"/patches/esp_hosted_no_dma_memory.patch >/dev/null 2>&1; then
+		echo "Applying esp_hosted no DMA memory patch to the fetched component and building again..."
+		apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_no_dma_memory.patch
 		_build_again=1
 	fi
 	if [ $_build_again -eq 1 ]; then
