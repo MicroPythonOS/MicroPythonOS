@@ -318,11 +318,14 @@ class ClientSession:
                 "\r\n".join(f"{k}: {v}" for k, v in headers.items()) + "\r\n",
                 data,
             )
-        if not is_handshake:
-            await writer.awrite(query)
-            return reader
+        if timeout is not None:
+            await asyncio.wait_for(writer.awrite(query), timeout)
         else:
             await writer.awrite(query)
+
+        if not is_handshake:
+            return reader
+        else:
             return reader, writer
 
     def request(self, method, url, data=None, json=None, ssl=None, params=None, headers=None, timeout=None):
