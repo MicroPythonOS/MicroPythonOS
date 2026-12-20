@@ -529,6 +529,11 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	echo "Applying MicroPython ESP32-S3 no-btree patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32s3_no_btree.patch
 
+	# A blocking machine.I2S write held the GIL until its audio had played, up
+	# to half a second at a time, so the screen froze while a sound played.
+	echo "Applying MicroPython I2S write without GIL patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32_i2s_write_without_gil.patch
+
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
 	otasupport="--ota"
