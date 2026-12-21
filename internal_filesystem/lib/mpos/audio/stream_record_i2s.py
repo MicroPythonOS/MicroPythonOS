@@ -157,12 +157,9 @@ class RecordStream:
                     # Start MCLK on mck pin if provided (required for I2S codecs such as ES8311)
                     if 'mck' in self.i2s_pins:
                         try:
-                            from machine import Pin, PWM
-                            mck_pin = Pin(self.i2s_pins['mck'], Pin.OUT)
-                            self._mck_pwm = PWM(mck_pin)
+                            from mpos.audio import mclk
                             mck_freq = self.sample_rate * 256
-                            self._mck_pwm.freq(mck_freq)
-                            self._mck_pwm.duty_u16(32768)  # 50% duty cycle
+                            self._mck_pwm = mclk.start(self.i2s_pins['mck'], mck_freq)
                             if __debug__: logger.debug("MCLK PWM started at %s Hz", mck_freq)
                         except Exception as e:
                             logger.error("MCLK PWM init failed: %s", e)
