@@ -156,6 +156,20 @@ class DownloadManager:
         except Exception:
             return "...REDACTED..."
 
+    @staticmethod
+    def _tls_context():
+        """Return the ssl context for an HTTPS request.
+
+        No CA certificates are loaded, so the server's chain cannot be checked:
+        CERT_REQUIRED fails with MBEDTLS_ERR_SSL_CA_CHAIN_REQUIRED, and
+        CERT_OPTIONAL spends about a second on the check on an ESP32-S3 and
+        then ignores that it failed.
+        """
+        import ssl
+        sslctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        sslctx.verify_mode = ssl.CERT_NONE
+        return sslctx
+
     @classmethod
     async def _download_url_async(cls, url, outfile=None, total_size=None,
                                  progress_callback=None, chunk_callback=None, headers=None,
@@ -201,9 +215,7 @@ class DownloadManager:
         session = aiohttp.ClientSession()
         sslctx = None # for http
         if url.lower().startswith("https"):
-            import ssl
-            sslctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            sslctx.verify_mode = ssl.CERT_OPTIONAL # CERT_REQUIRED might fail because MBEDTLS_ERR_SSL_CA_CHAIN_REQUIRED
+            sslctx = cls._tls_context()
 
         if __debug__: logger.debug("Downloading %s", log_url)
         
@@ -516,9 +528,7 @@ class DownloadManager:
         session = aiohttp.ClientSession()
         sslctx = None
         if url.lower().startswith("https"):
-            import ssl
-            sslctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            sslctx.verify_mode = ssl.CERT_OPTIONAL
+            sslctx = cls._tls_context()
 
         headers = cls._merge_headers(headers)
 
