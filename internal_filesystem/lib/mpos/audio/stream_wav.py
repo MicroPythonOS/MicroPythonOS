@@ -3,13 +3,15 @@
 # Uses synchronous playback in a separate thread for non-blocking operation.
 
 import asyncio
+import errno
+import gc
 import logging
 import machine
 import micropython
 import os
 import sys
 import time
-from mpos.audio import adpcm_ima
+from mpos.audio import adpcm_ima, playback_turn
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +215,7 @@ class WAVStream:
         self._paused = False
         self._seek_ms = None
         self._i2s = None
+        self._i2s_ibuf = None  # size of the I2S buffer that was opened
         self._mck_pwm = None
         self._web_audio = False
         self.runs_async = False
@@ -418,6 +421,18 @@ class WAVStream:
             return original_rate, 1
         upsample_factor = (minimal_rate + original_rate - 1) // original_rate
         return original_rate * upsample_factor, upsample_factor
+
+    # The I2S buffer comes from the internal RAM, of which a board has little
+    # left when a network app runs, so a clip gets no more than it needs.
+    _I2S_BUFFER_MS = 250
+    _I2S_BUFFER_MIN = 8192
+    _I2S_BUFFER_MAX = 8192 * 4
+
+    @classmethod
+    def compute_i2s_buffer_size(cls, playback_rate, channels):
+        """Bytes of 16-bit audio to buffer: 250 ms, within the limits above."""
+        size = playback_rate * channels * 2 * cls._I2S_BUFFER_MS // 1000
+        return min(max(size, cls._I2S_BUFFER_MIN), cls._I2S_BUFFER_MAX)
 
     @staticmethod
     def compute_drain_ms(played_ms, elapsed_ms):
@@ -826,7 +841,7 @@ class WAVStream:
                 # This influences how long it takes for the audio to start; low values: more responsive, high values: slow start but smoother
                 # ibuf = playback_rate # doesnt account for stereo vs mono...
                 #ibuf = 8192 * 1 # more jitters when playing audio and doing other things like updating the UI
-                ibuf =  8192 * 4 # good balance between smooth audio and still responsive to volume changes
+                ibuf = self.compute_i2s_buffer_size(playback_rate, channels)
                 #ibuf = 8192 * 8 # 64KiB seems to help for reducing stutter while playing music + QuasiBird
 
                 if __debug__: logger.debug("%s Hz, %s-bit, %s-ch", original_rate, bits_per_sample, channels)
@@ -849,11 +864,13 @@ class WAVStream:
                     return
 
                 # Initialize I2S (always 16-bit output), or reuse a warm one.
+                self._i2s_ibuf = ibuf
                 try:
                     self._open_or_reuse_i2s(playback_rate, channels, ibuf, self.warm_ms > 0)
                 except Exception as e:
                     logger.error("I2S init failed: %s", e)
                     return
+                ibuf = self._i2s_ibuf
 
                 if __debug__: logger.debug("Playing %s bytes (volume %s%%)", data_size, self.volume)
 
@@ -888,6 +905,7 @@ class WAVStream:
                                 total_original = seeked
                                 continue
                         if self._paused:
+                            playback_turn.idle()
                             time.sleep_ms(10)
                             continue
                         chunk, to_read = self._read_decode_chunk(f, total_original)
@@ -900,15 +918,7 @@ class WAVStream:
                                 self._i2s.shift(buf=chunk, bits=16, shift=-volume_shift)
 
                         if self._i2s:
-                            remaining = memoryview(chunk)
-                            while remaining:
-                                written = self._i2s.write(remaining)
-                                if written is None:
-                                    written = len(remaining)
-                                if written <= 0:
-                                    time.sleep_ms(1)
-                                    continue
-                                remaining = remaining[written:]
+                            self._write_i2s(memoryview(chunk))
                         else:
                             num_samples = len(chunk) // (2 * channels)
                             time.sleep(num_samples / playback_rate)
@@ -925,6 +935,7 @@ class WAVStream:
                     if original_rate > 0:
                         played_ms += self._progress_samples * 1000 // original_rate
 
+                playback_turn.idle()
                 if self._i2s and self._keep_running:
                     # Wait for queued audio to finish playing: sleep until the
                     # wall clock catches up with the duration that was queued.
@@ -969,6 +980,7 @@ class WAVStream:
             WAVStream._warm_busy = True
             WAVStream._cancel_warm_timer()
             self._i2s = warm["i2s"]
+            self._i2s_ibuf = warm["ibuf"]
             self._mck_pwm = warm["mck"]
             if __debug__: logger.debug("Reusing warm I2S/MCLK")
         else:
@@ -977,6 +989,7 @@ class WAVStream:
             self._open_i2s_output(playback_rate, i2s_format, ibuf, keep_warm)
             if keep_warm and self._i2s:
                 WAVStream._warm = {"i2s": self._i2s, "mck": self._mck_pwm,
+                                   "ibuf": self._i2s_ibuf,
                                    "rate": playback_rate, "fmt": i2s_format,
                                    "pins": pins_key, "on_close": self.on_close}
                 WAVStream._warm_busy = True
@@ -1030,16 +1043,14 @@ class WAVStream:
         if not keep_warm:
             self._call_on_open()
         if self.i2s_pins.get("sck"):
-            self._i2s = machine.I2S(
-                0,
+            self._i2s = self._create_i2s(
                 sck=machine.Pin(self.i2s_pins['sck'], machine.Pin.OUT),
                 ws=machine.Pin(self.i2s_pins['ws'], machine.Pin.OUT),
                 sd=machine.Pin(self.i2s_pins['sd'], machine.Pin.OUT),
                 mode=machine.I2S.TX, bits=16, format=i2s_format,
                 rate=playback_rate, ibuf=ibuf)
         else:
-            self._i2s = machine.I2S(
-                0,
+            self._i2s = self._create_i2s(
                 ws=machine.Pin(self.i2s_pins['ws'], machine.Pin.OUT),
                 sd=machine.Pin(self.i2s_pins['sd'], machine.Pin.OUT),
                 mode=machine.I2S.TX, bits=16, format=i2s_format,
@@ -1052,6 +1063,41 @@ class WAVStream:
             time.sleep_ms(8)
             self._call_on_open()
             time.sleep_ms(10)
+
+    def _write_i2s(self, remaining):
+        """Write a memoryview of samples; this takes about as long as they play."""
+        while remaining:
+            playback_turn.idle()
+            written = self._i2s.write(remaining)
+            playback_turn.preparing()
+            if written is None:
+                written = len(remaining)
+            if written <= 0:
+                time.sleep_ms(1)
+                continue
+            remaining = remaining[written:]
+
+    def _create_i2s(self, ibuf, **kwargs):
+        """machine.I2S, with a smaller buffer if the internal RAM is too full:
+        that may stutter while the board is busy, but it is not silent."""
+        collected = False
+        while True:
+            try:
+                i2s = machine.I2S(0, ibuf=ibuf, **kwargs)
+                self._i2s_ibuf = ibuf
+                return i2s
+            except OSError as e:
+                if not e.args or e.args[0] != errno.ENOMEM:
+                    raise
+                if not collected:
+                    # Closed TLS connections keep internal RAM until then.
+                    gc.collect()
+                    collected = True
+                elif ibuf > self._I2S_BUFFER_MIN:
+                    ibuf = max(ibuf // 2, self._I2S_BUFFER_MIN)
+                    logger.warning("internal RAM is low, using a %s byte I2S buffer", ibuf)
+                else:
+                    raise
 
     def _call_on_open(self):
         if self.on_open:
