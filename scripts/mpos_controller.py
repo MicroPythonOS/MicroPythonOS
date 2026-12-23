@@ -1988,13 +1988,20 @@ for s in t:
         with open(test_path) as f:
             test_content = f.read()
 
-        # Collect and stage fixtures the test refers to via ../tests/<asset>.
-        fixture_names = set(re.findall(r"\.\./tests/([^\"]+\.(?:mpk|ttf))", test_content))
+        # Collect and stage fixtures the test refers to via ../tests/<path>.
+        fixture_files = []
+        fixture_dirs = []
+        for name in sorted(set(re.findall(r"\.\./tests/([^\"'\s]+)", test_content))):
+            host_path = os.path.join(host_test_dir, name)
+            if os.path.isfile(host_path):
+                fixture_files.append(name)
+            elif os.path.isdir(host_path):
+                fixture_dirs.append(name)
         for helper in re.findall(r"^from (\w+) import", test_content, re.M):
             helper_path = os.path.join(host_test_dir, helper + ".py")
             if os.path.exists(helper_path):
-                fixture_names.add(helper + ".py")
-        if fixture_names:
+                fixture_files.append(helper + ".py")
+        if fixture_files or fixture_dirs:
             subprocess.run(
                 _mpremote_cmd(
                     self.port, "exec",
@@ -2002,7 +2009,7 @@ for s in t:
                 ),
                 capture_output=True, timeout=20,
             )
-            for name in sorted(fixture_names):
+            for name in sorted(set(fixture_files)):
                 host_fixture = os.path.join(host_test_dir, name)
                 if not os.path.exists(host_fixture):
                     continue
@@ -2011,8 +2018,30 @@ for s in t:
                                   host_fixture, ":tests/{}".format(name)),
                     capture_output=True, timeout=60,
                 )
+            for dirname in sorted(set(fixture_dirs)):
+                host_dir = os.path.join(host_test_dir, dirname)
+                make = ["import os"]
+                prefix = "tests"
+                for part in dirname.strip("/").split("/"):
+                    prefix += "/" + part
+                    make.append("try:\n os.mkdir(%r)\nexcept OSError:\n pass" % prefix)
+                subprocess.run(
+                    _mpremote_cmd(self.port, "exec", "\n".join(make)),
+                    capture_output=True, timeout=30,
+                )
+                for root, _dirs, files in os.walk(host_dir):
+                    rel_root = os.path.relpath(root, host_test_dir).replace(os.sep, "/")
+                    for filename in sorted(files):
+                        subprocess.run(
+                            _mpremote_cmd(
+                                self.port, "cp",
+                                os.path.join(root, filename),
+                                ":tests/{}/{}".format(rel_root, filename)),
+                            capture_output=True, timeout=60,
+                        )
+        if "../tests/" in test_content:
             # Device fixtures live under /tests, not ../tests — rewrite the
-            # path so M:../tests/x.ttf resolves to the staged /tests/x.ttf.
+            # path so ../tests/<path> resolves to the staged tests/<path>.
             test_content = test_content.replace("../tests/", "tests/")
 
         # Stage the test on the device as _runner_test.py, then run only a

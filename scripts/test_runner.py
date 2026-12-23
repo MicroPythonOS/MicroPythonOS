@@ -1020,6 +1020,25 @@ def _install_test_unittest(port=None):
         pass
 
 
+def _prepare_device_test_dirs(port=None):
+    """Create the temporary and fixture directories the tests write into."""
+    try:
+        subprocess.run(
+            _mpremote_cmd(
+                port, "exec",
+                "import os\n"
+                "for path in ('/tmp', '/tests'):\n"
+                "    try:\n"
+                "        os.mkdir(path)\n"
+                "    except OSError:\n"
+                "        pass",
+            ),
+            capture_output=True, timeout=30,
+        )
+    except Exception:
+        pass
+
+
 def _install_test_apps(port=None):
     install_script = os.path.join(REPO_ROOT, "scripts", "install_test_apps.sh")
     if not os.path.isfile(install_script):
@@ -1173,6 +1192,7 @@ def main():
         os.environ["MPOS_TEST_PORT"] = "/dev/ttyACM0"
 
     if args.ondevice:
+        _prepare_device_test_dirs(args.port)
         _install_test_unittest(args.port)
     if args.ondevice and not args.no_install_test_apps:
         _install_test_apps(args.port)

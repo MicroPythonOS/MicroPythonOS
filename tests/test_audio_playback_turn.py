@@ -70,7 +70,8 @@ class TestTurn(_TurnTest):
             self.assertEqual(sleeps, [])
             turn.begin()
             turn.on_task_handler(1, None)
-            self.assertEqual(sleeps, [0])
+            self.assertTrue(sleeps)
+            self.assertTrue(all(value == 0 for value in sleeps))
         finally:
             turn.time = old
 

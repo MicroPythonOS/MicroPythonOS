@@ -9,6 +9,7 @@ ESC goes back, HOME opens the drawer), so these tests check that one press is
 one navigation step - the rule the badge keypad drivers follow.
 """
 
+import sys
 import unittest
 
 import lvgl as lv
@@ -30,6 +31,8 @@ class _Data:
 class _KeyboardTestCase(unittest.TestCase):
 
     def setUp(self):
+        if sys.platform == "esp32":
+            self.skipTest("needs the desktop SDL keyboard driver")
         self.keyboard = MposSDLKeyboard()
         # The driver schedules a follow-up read; these tests drive it by hand.
         self.keyboard._schedule_read = lambda: None
