@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+0.25.0
+======
+
 Board Support:
 - Fri3d 2026: the LoRa radio's chip select is driven by the SPI hardware and its bus runs at 8 MHz (one-shot transfers misread at 16 MHz), so a display refresh can no longer be shifted into the radio between the bytes of a command.
 - LilyGO T-Deck / T-Deck Plus: new board, detected automatically. Display (320x240 landscape, 80 MHz SPI), GT911 touch, the I2C keyboard and the trackball (roll moves the focus, click is Enter, a long click goes back), speaker, ES7210 microphone, TF card, battery level, SX1262 LoRa and the Plus's GPS (38400 baud).
