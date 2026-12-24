@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Frameworks:
+- Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
+
 0.25.0
 ======
 
