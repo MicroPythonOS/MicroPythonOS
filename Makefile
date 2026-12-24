@@ -64,6 +64,10 @@ test-d-shell-host: ## Run D-Shell host regressions without hardware
 test-lilygo-t-deck-host: ## Run LilyGO T-Deck host regressions without hardware
 	python3 tests/cpython_lilygo_t_deck.py
 
+.PHONY: test-board-detection-host
+test-board-detection-host: ## Run board detection host regressions without hardware
+	python3 tests/cpython_board_detection.py
+
 .PHONY: test-sx1262-host
 test-sx1262-host: ## Run SX1262 LoRa driver host regressions without hardware
 	python3 tests/cpython_sx1262.py
