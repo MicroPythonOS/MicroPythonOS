@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Board Support:
+- Waveshare ESP32-S3-Touch-LCD-3.5: no more click before a sound. The audio codec's master clock keeps running, because the codec clicks when it starts again after a pause.
+
 0.25.0
 ======
 

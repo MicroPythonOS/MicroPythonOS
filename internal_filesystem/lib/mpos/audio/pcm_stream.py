@@ -23,6 +23,7 @@ import logging
 
 import machine
 
+from mpos.audio import mclk
 from mpos.audio.stream_buzzer import open_sink as open_buzzer_sink
 
 logger = logging.getLogger(__name__)
@@ -55,9 +56,7 @@ class PcmSink:
         if "mck" in pins:
             # A codec's master clock, as the WAV stream drives it: a 256x
             # carrier at 50% duty.
-            self._mck = machine.PWM(machine.Pin(pins["mck"], machine.Pin.OUT))
-            self._mck.freq(self.rate * 256)
-            self._mck.duty_u16(32768)
+            self._mck = mclk.start(pins["mck"], self.rate * 256)
         self._i2s = machine.I2S(
             0,
             sck=machine.Pin(pins["sck"], machine.Pin.OUT),
