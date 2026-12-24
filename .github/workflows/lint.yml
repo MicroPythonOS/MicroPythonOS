@@ -36,5 +36,8 @@ jobs:
 
       - name: Run LilyGO T-Deck host regressions
         run: make test-lilygo-t-deck-host
+
+      - name: Run board detection host tests
+        run: make test-board-detection-host
       - name: Run SX1262 LoRa driver host regressions
         run: make test-sx1262-host

@@ -83,6 +83,14 @@ class DetectionTests(unittest.TestCase):
         released = {e[1] for e in events if e[0] == "pin" and e[2] == 0 and e[1] in (8, 18)}
         self.assertEqual(released, {8, 18})
 
+    def test_stuck_line_is_not_t_deck(self):
+        # A camera that survived a reset holds GPIO18 low on the Waveshare 3.5":
+        # every address then seems to answer.
+        found, events = self.detect([list(range(0x08, 0x78))] * 10)
+        self.assertFalse(found)
+        self.assertEqual(sum(1 for e in events if e[0] == "scan"), 1)
+        self.assertIn(("init", 10, 0), events)
+
 
 class FakeKeypadDriver:
     PRESSED = 1
