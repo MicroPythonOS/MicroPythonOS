@@ -10,8 +10,8 @@ import sys
 import unittest
 
 import mpos.time
+from mpos import task_manager
 from mpos.net import wifi_service
-from mpos.task_manager import TaskManager
 from mpos.time_zone import TimeZone
 
 
@@ -32,7 +32,7 @@ class FakeNtptime:
             raise result
 
 
-class FakeWifiService:
+class FakeWifiService(wifi_service.WifiService):
     """is_connected() answers from a list, and stays at its last answer."""
 
     states = [True]
@@ -41,6 +41,14 @@ class FakeWifiService:
     def is_connected():
         states = FakeWifiService.states
         return states.pop(0) if len(states) > 1 else states[0]
+
+
+def fake_task_manager(**methods):
+    """A TaskManager for mpos.time only: the running system keeps the real one."""
+    fake = type("FakeTaskManager", (task_manager.TaskManager,), {})
+    for name, function in methods.items():
+        setattr(fake, name, staticmethod(function))
+    return fake
 
 
 def timed_out():
@@ -54,8 +62,7 @@ class TimeSyncTestCase(unittest.TestCase):
             sys.modules.get("ntptime"),
             wifi_service.WifiService,
             wifi_service.HAS_NETWORK_MODULE,
-            TaskManager.__dict__["sleep"],
-            TaskManager.create_supervised_task,
+            task_manager.TaskManager,
             TimeZone.timezone_preference,
             mpos.time._synced,
         )
@@ -69,18 +76,17 @@ class TimeSyncTestCase(unittest.TestCase):
             if len(self.slept) > 20:
                 raise RuntimeError("still trying after 20 waits")
 
-        TaskManager.sleep = staticmethod(sleep)
+        task_manager.TaskManager = fake_task_manager(sleep=sleep)
 
     def tearDown(self):
-        ntptime, wifi, has_network, sleep, supervised, timezone, synced = self._saved
+        ntptime, wifi, has_network, tasks, timezone, synced = self._saved
         if ntptime is None:
             sys.modules.pop("ntptime", None)
         else:
             sys.modules["ntptime"] = ntptime
         wifi_service.WifiService = wifi
         wifi_service.HAS_NETWORK_MODULE = has_network
-        TaskManager.sleep = sleep
-        TaskManager.create_supervised_task = supervised
+        task_manager.TaskManager = tasks
         TimeZone.timezone_preference = timezone
         mpos.time._synced = synced
 
@@ -150,7 +156,7 @@ class TestRetryTimeSync(TimeSyncTestCase):
             self.slept.append(seconds)
             mpos.time.sync_time()
 
-        TaskManager.sleep = staticmethod(sleep)
+        task_manager.TaskManager = fake_task_manager(sleep=sleep)
         asyncio.run(mpos.time.retry_time_sync())
         self.assertEqual(self.slept, [2])
         self.assertEqual(len(ntp.timeouts), 1)
@@ -202,7 +208,7 @@ class TestTimeSyncBootService(TimeSyncTestCase):
         from mpos.app.system_services import TimeSyncBootService
         started = []
         wifi_service.HAS_NETWORK_MODULE = has_network
-        TaskManager.create_supervised_task = lambda factory: started.append(factory)
+        task_manager.TaskManager = fake_task_manager(create_supervised_task=started.append)
         TimeSyncBootService().onStart(None)
         return started
 
