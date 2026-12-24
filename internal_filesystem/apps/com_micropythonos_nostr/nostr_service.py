@@ -286,6 +286,13 @@ def _pubkey_to_hex(pubkey_or_npub):
     return pubkey_or_npub
 
 
+def _msat_to_sats(msat):
+    sats, rest = divmod(int(msat), 1000)
+    if rest > 500 or (rest == 500 and sats & 1):
+        sats += 1
+    return sats
+
+
 class NostrManager:
 
     _instance = None
@@ -1615,7 +1622,7 @@ class NostrManager:
             if result:
                 self._last_nwc_error = None
                 if result.get("balance") is not None:
-                    new_balance = round(int(result["balance"]) / 1000)
+                    new_balance = _msat_to_sats(result["balance"])
                     logger.info("NostrManager: NWC balance: %s", new_balance)
                     if self._polls_since_last_event > 0:
                         if __debug__:
