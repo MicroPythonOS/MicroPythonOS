@@ -121,16 +121,19 @@ class InputActivity(Activity):
             initial_value = ""
 
         font = AppearanceManager.system_font()
+        inset = DisplayMetrics.pct_of_width(2)
         input_screen = lv.obj()
         input_screen.set_style_text_font(font, lv.PART.MAIN)
         input_screen.set_style_pad_all(0, lv.PART.MAIN)
+        input_screen.set_style_pad_row(max(4, DisplayMetrics.min_dimension() // 40), lv.PART.MAIN)
         input_screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
 
         top_cont = lv.obj(input_screen)
         top_cont.set_width(lv.pct(100))
         top_cont.set_style_border_width(0, lv.PART.MAIN)
         top_cont.set_height(lv.SIZE_CONTENT)
-        top_cont.set_style_pad_all(0, lv.PART.MAIN)
+        top_cont.set_style_pad_hor(inset, lv.PART.MAIN)
+        top_cont.set_style_pad_ver(inset // 2, lv.PART.MAIN)
         top_cont.set_flex_flow(lv.FLEX_FLOW.ROW)
         top_cont.set_style_flex_main_place(lv.FLEX_ALIGN.SPACE_BETWEEN, lv.PART.MAIN)
         top_cont.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
@@ -149,6 +152,8 @@ class InputActivity(Activity):
             self.radio_container.set_width(lv.pct(100))
             self.radio_container.set_height(lv.SIZE_CONTENT)
             self.radio_container.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+            self.radio_container.set_style_pad_all(inset, lv.PART.MAIN)
+            self.radio_container.set_style_pad_row(2, lv.PART.MAIN)
             self.radio_container.add_event_cb(self.radio_event_handler, lv.EVENT.VALUE_CHANGED, None)
             # `allow_deselect` is an opt-in for inputs where "nothing
             # selected" is a legitimate value.
@@ -253,13 +258,14 @@ class InputActivity(Activity):
             note_label.set_long_mode(lv.label.LONG_MODE.WRAP)
             note_label.set_width(lv.pct(95))
             note_label.set_style_text_opa(lv.OPA._80, lv.PART.MAIN)
-            note_label.set_style_pad_top(DisplayMetrics.pct_of_width(3), lv.PART.MAIN)
+            note_label.set_style_margin_left(inset, lv.PART.MAIN)
 
         # Button container
         btn_cont = lv.obj(input_screen)
         btn_cont.set_width(lv.pct(100))
         btn_cont.set_style_border_width(0, lv.PART.MAIN)
         btn_cont.set_height(lv.SIZE_CONTENT)
+        btn_cont.set_style_pad_ver(inset, lv.PART.MAIN)
         btn_cont.set_flex_flow(lv.FLEX_FLOW.ROW)
         btn_cont.set_style_flex_main_place(lv.FLEX_ALIGN.SPACE_BETWEEN, lv.PART.MAIN)
         # Cancel button

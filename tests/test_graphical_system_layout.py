@@ -2,7 +2,7 @@ import unittest
 
 import lvgl as lv
 from mpos import AppManager, AppearanceManager, DisplayMetrics, wait_for_render
-from mpos.ui import topmenu
+from mpos.ui import screen_stack, topmenu
 
 
 class TestSystemLayout(unittest.TestCase):
@@ -35,6 +35,26 @@ class TestSystemLayout(unittest.TestCase):
                 self.assertTrue(button.get_x() + button.get_width() <= button.get_parent().get_content_width())
         finally:
             topmenu.close_drawer(animate=False)
+
+    def test_font_picker(self):
+        AppManager.start_app("com.micropythonos.settings")
+        wait_for_render(20)
+        settings = screen_stack[-1][0]
+        try:
+            pref = next(s for s in settings.settings if s["key"] == "system_font_size")
+            settings.startSettingActivity(pref)
+            wait_for_render(20)
+            picker = screen_stack[-1][0]
+            try:
+                options = picker.radio_container
+                self.assertEqual(options.get_child_count(), 3)
+                for i in range(3):
+                    self.assertEqual(options.get_child(i).get_width(), options.get_content_width())
+            finally:
+                picker.cancel_input()
+        finally:
+            wait_for_render(20)
+            settings.finish()
 
     def test_font_size(self):
         saved = DisplayMetrics.width(), DisplayMetrics.height()
