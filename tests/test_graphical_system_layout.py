@@ -39,8 +39,16 @@ class TestSystemLayout(unittest.TestCase):
     def test_font_picker(self):
         AppManager.start_app("com.micropythonos.settings")
         wait_for_render(20)
-        settings = screen_stack[-1][0]
+        main = settings = screen_stack[-1][0]
         try:
+            # The Appearance submenu, when installed, owns the font picker.
+            for row in main.settings:
+                if row["key"] == "appearance":
+                    main.startSettingActivity(row)
+                    wait_for_render(20)
+                    settings = screen_stack[-1][0]
+                    self.assertTrue(settings is not main)
+                    break
             pref = next(s for s in settings.settings if s["key"] == "system_font_size")
             settings.startSettingActivity(pref)
             wait_for_render(20)
@@ -54,7 +62,10 @@ class TestSystemLayout(unittest.TestCase):
                 picker.cancel_input()
         finally:
             wait_for_render(20)
-            settings.finish()
+            if settings is not main:
+                settings.finish()
+                wait_for_render(20)
+            main.finish()
 
     def test_font_size(self):
         saved = DisplayMetrics.width(), DisplayMetrics.height()
