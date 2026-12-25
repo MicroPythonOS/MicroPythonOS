@@ -87,6 +87,8 @@ class SettingsActivity(Activity):
             logger.error("SettingsActivity cannot render without prefs")
             return
 
+        heading = mpos.ui.AppearanceManager.system_font(heading=True)
+        body = mpos.ui.AppearanceManager.system_font()
         for setting in self.settings:
             if "should_show" in setting:
                 should_show = setting["should_show"]
@@ -100,14 +102,17 @@ class SettingsActivity(Activity):
             setting_cont.set_height(lv.SIZE_CONTENT)
             setting_cont.set_style_border_width(1, lv.PART.MAIN)
             setting_cont.set_style_pad_all(mpos.ui.DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
+            setting_cont.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+            setting_cont.set_style_pad_row(2, lv.PART.MAIN)
+            setting_cont.remove_flag(lv.obj.FLAG.SCROLLABLE)
             setting_cont.add_flag(lv.obj.FLAG.CLICKABLE)
             setting["cont"] = setting_cont  # Store container reference for visibility control
 
             # Title label (bold, larger)
             title = lv.label(setting_cont)
             title.set_text(setting["title"])
-            title.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
-            title.set_pos(0, 0)
+            title.set_style_text_font(heading, lv.PART.MAIN)
+            title.set_width(lv.pct(100))
 
             # Value label (smaller, below title)
             value = lv.label(setting_cont)
@@ -117,9 +122,9 @@ class SettingsActivity(Activity):
                 stored_value = self.prefs.get_string(setting["key"])
                 value_text = _row_value_text(setting, stored_value)
             value.set_text(value_text)
-            value.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
-            value.set_style_text_color(lv.color_hex(0x666666), lv.PART.MAIN)
-            value.set_pos(0, 20)
+            value.set_style_text_font(body, lv.PART.MAIN)
+            value.set_style_text_opa(lv.OPA._80, lv.PART.MAIN)
+            value.set_width(lv.pct(100))
             setting["value_label"] = value  # Store reference for updating
             setting_cont.add_event_cb(lambda e, s=setting: self.startSettingActivity(s), lv.EVENT.CLICKED, None)
             mpos.ui.add_focus_border(setting_cont)
