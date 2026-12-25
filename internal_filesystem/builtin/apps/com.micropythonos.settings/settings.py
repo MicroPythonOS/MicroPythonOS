@@ -41,7 +41,7 @@ class Settings(SettingsActivity):
         theme_colors = [
             ("Amethyst", "9966cc"),
             ("Aqua Blue", "00ffff"),
-            ("Bitcoin Orange", "f0a010"),
+            ("Bitcoin Orange", AppearanceManager.DEFAULT_PRIMARY_COLOR),
             ("Burnt Orange", "cc5500"),
             ("Charcoal Gray", "36454f"),
             ("Coral Red", "ff7f50"),
@@ -51,6 +51,7 @@ class Settings(SettingsActivity):
             ("Forest Green", "228b22"),
             ("Goldenrod", "daa520"),
             ("Indigo", "4b0082"),
+            ("Lightning Piggy", AppearanceManager.LIGHTNING_PIGGY_PINK),
             ("Lime", "00ff00"),
             ("Matrix Green", "03a062"),
             ("Midnight Blue", "191970"),
@@ -97,10 +98,10 @@ class Settings(SettingsActivity):
             },
             # Basic settings, alphabetically:
             {"title": "Haptic feedback", "key": "haptic_feedback", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "off", "should_show": InputManager.has_haptic_feedback()},
-            {"title": "Light/Dark Theme", "key": "theme_light_dark", "ui": "radiobuttons", "ui_options":  [("Light", "light"), ("Dark", "dark")], "changed_callback": self.theme_changed},
+            {"title": "Light/Dark Theme", "key": "theme_light_dark", "ui": "radiobuttons", "ui_options":  [("Light", "light"), ("Dark", "dark")], "default_value": "light", "changed_callback": self.theme_changed},
             {"title": "Notification", "key": "notification_sound", "ui": "radiobuttons", "ui_options": NOTIFICATION_SOUND_OPTIONS, "default_value": DEFAULT_NOTIFICATION_SOUND, "selected_callback": NotificationManager.preview_sound},
             {"title": "Startup sound", "key": "startup_sound", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "on", "should_show": AudioManager.find_output_by_kind("buzzer")},
-            {"title": "Theme Color", "key": "theme_primary_color", "placeholder": "HTML hex color, like: EC048C", "ui": "dropdown", "ui_options": theme_colors, "changed_callback": self.theme_changed, "default_value": AppearanceManager.DEFAULT_PRIMARY_COLOR},
+            {"title": "Theme Color", "key": "theme_primary_color", "note": "Bitcoin Orange pairs orange with yellow. Lightning Piggy pairs pink with purple. Both follow Light/Dark Theme.", "ui": "dropdown", "ui_options": theme_colors, "changed_callback": self.theme_changed, "default_value": AppearanceManager.DEFAULT_PRIMARY_COLOR},
             {"title": "Timezone", "key": "timezone", "ui": "dropdown", "ui_options": [(tz, tz) for tz in TimeZone.get_timezones()], "changed_callback": lambda *args: TimeZone.refresh_timezone_preference()},
             {"title": "Number Format", "key": "number_format", "ui": "dropdown", "ui_options": NumberFormat.get_format_options(), "changed_callback": lambda *args: NumberFormat.refresh_preference(), "default_value": "comma_dot"},
             # Advanced settings, alphabetically:

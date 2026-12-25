@@ -2,6 +2,7 @@ import logging
 import lvgl as lv
 
 from ..app.activity import Activity
+from .appearance_manager import AppearanceManager
 from .camera_activity import CameraActivity
 from .display_metrics import DisplayMetrics
 from .widget_animator import WidgetAnimator
@@ -260,7 +261,6 @@ class InputActivity(Activity):
         # Cancel button
         cancel_btn = lv.button(btn_cont)
         cancel_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
-        cancel_btn.set_style_opa(lv.OPA._70, lv.PART.MAIN)
         cancel_label = lv.label(cancel_btn)
         cancel_label.set_text("Cancel")
         cancel_label.center()
@@ -268,6 +268,7 @@ class InputActivity(Activity):
         # Save button
         save_btn = lv.button(btn_cont)
         save_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
+        AppearanceManager.style_actions(save_btn, cancel_btn)
         save_label = lv.label(save_btn)
         save_label.set_text("Save")
         save_label.center()

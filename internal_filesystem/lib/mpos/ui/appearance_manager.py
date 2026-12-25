@@ -9,6 +9,7 @@ class AppearanceManager:
     # These are constants that define the layout of the UI
     NOTIFICATION_BAR_HEIGHT = 24  # Height of the notification bar in pixels
     DEFAULT_PRIMARY_COLOR = "f0a010"
+    LIGHTNING_PIGGY_PINK = "ff388a"
     
     # ========== Private Class Variables ==========
     # State variables shared across all "instances" (there is only one logical instance)
@@ -69,6 +70,13 @@ class AppearanceManager:
         except Exception as e:
             logger.error("Converting color setting '%s' failed: %s", color_string, e)
 
+        # Keep the existing hex preference and yellow accent for Bitcoin
+        # Orange and the single-colour choices. The Piggy palette pairs
+        # clock pink with a brighter purple against dark surfaces.
+        cls._accent_color = None
+        if color_string == cls.LIGHTNING_PIGGY_PINK:
+            cls._accent_color = lv.color_hex(0xBB87FF if theme_dark_bool else 0x641ADF)
+
         # Initialize LVGL theme with loaded settings
         # Get the display driver from the active screen
         screen = lv.screen_active()
@@ -76,7 +84,7 @@ class AppearanceManager:
         lv.theme_default_init(
             disp,
             primary_color,
-            lv.color_hex(0xFBDC05),  # Accent color (yellow)
+            cls._accent_color or lv.color_hex(0xFBDC05),
             theme_dark_bool,
             lv.font_montserrat_12
         )
@@ -114,6 +122,16 @@ class AppearanceManager:
     @classmethod
     def get_primary_color(cls):
         return cls._primary_color
+
+    @classmethod
+    def style_actions(cls, primary, secondary):
+        """Use a palette's secondary colour for the alternate action."""
+        if cls._accent_color is None:
+            secondary.set_style_opa(lv.OPA._70, lv.PART.MAIN)
+            return
+        secondary.set_style_bg_color(cls._accent_color, lv.PART.MAIN)
+        secondary.set_style_text_color(lv.color_white() if cls._is_light_mode else lv.color_black(), lv.PART.MAIN)
+        primary.set_style_text_color(lv.color_black(), lv.PART.MAIN)
 
     @classmethod
     def set_primary_color(cls, color, prefs=None):
