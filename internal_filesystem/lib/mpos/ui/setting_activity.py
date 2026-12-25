@@ -1,3 +1,4 @@
+from ..i18n import tr
 import logging
 import lvgl as lv
 
@@ -73,7 +74,7 @@ class SettingActivity(Activity):
         value_label = self.setting.get("value_label")
         if value_label:
             if not new_value:
-                value_label.set_text("(not set)")
+                value_label.set_text(tr("(not set)"))
             else:
                 display = new_value
                 ui_options = self.setting.get("ui_options")

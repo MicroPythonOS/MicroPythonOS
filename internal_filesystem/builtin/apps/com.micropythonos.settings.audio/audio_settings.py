@@ -1,3 +1,4 @@
+from mpos.i18n import tr
 from mpos import AudioManager, Intent, SettingsActivity, SharedPreferences
 
 # The piezo disc only reproduces a narrow band around its resonance (~3-4 kHz),
@@ -20,11 +21,11 @@ BUZZER_GAIN_OPTIONS = [
 # multiples move the switching noise further up at the cost of duty resolution.
 BUZZER_CARRIER_OPTIONS = [
     ("Auto (sample rate)", "0"),
-    ("2x sample rate", "2"),
-    ("3x sample rate", "3"),
-    ("4x sample rate", "4"),
-    ("6x sample rate", "6"),
-    ("8x sample rate", "8"),
+    (tr("{}x sample rate").format(2), "2"),
+    (tr("{}x sample rate").format(3), "3"),
+    (tr("{}x sample rate").format(4), "4"),
+    (tr("{}x sample rate").format(6), "6"),
+    (tr("{}x sample rate").format(8), "8"),
 ]
 
 # First-order high-pass before the overdrive, which pushes the 1-3 kHz part of
@@ -108,11 +109,11 @@ class AudioSettings(SettingsActivity):
 
         input_options = [(device.name, device.name) for device in inputs]
         if not input_options:
-            input_options = [("No input devices", "")]
+            input_options = [(tr("No input devices"), "")]
 
         output_options = [(device.name, device.name) for device in outputs]
         if not output_options:
-            output_options = [("No output devices", "")]
+            output_options = [(tr("No output devices"), "")]
 
         default_input = AudioManager.get_default_input()
         default_output = AudioManager.get_default_output()

@@ -1,3 +1,5 @@
+from mpos.ui.font_manager import FontManager
+from mpos.i18n import tr
 import lvgl as lv
 
 from mpos import Activity, DisplayMetrics, Intent, SettingsActivity, SharedPreferences, WifiService
@@ -32,11 +34,11 @@ class HotspotSettings(Activity):
         screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
 
         header = lv.label(screen)
-        header.set_text("Hotspot")
-        header.set_style_text_font(lv.font_montserrat_20, lv.PART.MAIN)
+        header.set_text(tr("Hotspot"))
+        header.set_style_text_font(FontManager.getFont(size=20), lv.PART.MAIN)
 
         self.status_label = lv.label(screen)
-        self.status_label.set_style_text_font(lv.font_montserrat_14, lv.PART.MAIN)
+        self.status_label.set_style_text_font(FontManager.getFont(size=14), lv.PART.MAIN)
         self.status_label.set_long_mode(lv.label.LONG_MODE.WRAP)
         self.status_label.set_width(lv.pct(100))
 
@@ -58,7 +60,7 @@ class HotspotSettings(Activity):
         self.settings_button.set_size(lv.pct(45), lv.SIZE_CONTENT)
         self.settings_button.add_event_cb(self.open_settings, lv.EVENT.CLICKED, None)
         settings_label = lv.label(self.settings_button)
-        settings_label.set_text("Settings")
+        settings_label.set_text(tr("Settings"))
         settings_label.center()
 
         self.setContentView(screen)
@@ -69,16 +71,18 @@ class HotspotSettings(Activity):
 
     def refresh_status(self):
         is_running = WifiService.is_hotspot_enabled()
-        state_text = "Running" if is_running else "Stopped"
+        state_text = tr("Running") if is_running else tr("Stopped")
         self.prefs.load()
         self.ui_prefs.load()
         ssid = self.ui_prefs.get_string("ssid", self.DEFAULTS["ssid"])
         authmode = self.ui_prefs.get_string("authmode", self.DEFAULTS["authmode"])
         security_text = self._format_security_label(authmode)
         self.status_label.set_text(
-            f"Status: {state_text}\nHotspot name: {ssid}\nSecurity: {security_text}"
+            tr("Status: {}").format(state_text) + "\n" +
+            tr("Hotspot name: {}").format(ssid) + "\n" +
+            tr("Security: {}").format(tr(security_text))
         )
-        button_text = "Stop" if is_running else "Start"
+        button_text = tr("Stop") if is_running else tr("Start")
         self.action_label.set_text(button_text)
         self.action_label.center()
 

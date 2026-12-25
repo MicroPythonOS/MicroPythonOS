@@ -4,6 +4,7 @@ import math
 import time
 
 from mpos import AppearanceManager, AppManager, Activity, DeviceInfo, DisplayMetrics, add_focus_highlight
+from mpos.i18n import app_name as display_name
 from mpos.ui.focus import enable_focus_borders
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ class Launcher(Activity):
         for app in AppManager.get_app_list():
             if "Launcher" in app.categories:
                 continue
-            current_apps.append((app.name, app.installed_path))
+            current_apps.append((display_name(app), app.installed_path))
 
         # Compare with the cached list – if identical we skip UI rebuild
         start = time.ticks_ms()
@@ -89,7 +90,7 @@ class Launcher(Activity):
                 # Ignore launchers and MPOS settings (except wifi)
                 continue
 
-            app_name = app.name
+            app_name = display_name(app)
             app_dir_fullpath = app.installed_path
 
             # ----- container ------------------------------------------------

@@ -1,3 +1,4 @@
+from mpos.i18n import tr
 import logging
 
 import lvgl as lv
@@ -48,14 +49,14 @@ class WiFiSettings(Activity):
         self.add_network_button.align(lv.ALIGN.BOTTOM_LEFT, 0, 0)
         self.add_network_button.add_event_cb(self.add_network_callback, lv.EVENT.CLICKED, None)
         self.add_network_button_label = lv.label(self.add_network_button)
-        self.add_network_button_label.set_text("Add network")
+        self.add_network_button_label.set_text(tr("Add network"))
         self.add_network_button_label.center()
         self.scan_button = lv.button(main_screen)
         self.scan_button.set_size(lv.SIZE_CONTENT, lv.pct(15))
         self.scan_button.align(lv.ALIGN.BOTTOM_RIGHT, 0, 0)
         self.scan_button.add_event_cb(self.scan_cb, lv.EVENT.CLICKED, None)
         self.scan_button_label = lv.label(self.scan_button)
-        self.scan_button_label.set_text(self.scan_button_scan_text)
+        self.scan_button_label.set_text(tr(self.scan_button_scan_text))
         self.scan_button_label.center()
         self.setContentView(main_screen)
 
@@ -70,7 +71,7 @@ class WiFiSettings(Activity):
             if not WifiService.is_busy():
                 self.start_scan_networks()
             else:
-                self.show_error(self.wifi_busy_text)
+                self.show_error(tr(self.wifi_busy_text))
 
     def show_error(self, message):
         # Schedule UI updates because different thread
@@ -88,16 +89,16 @@ class WiFiSettings(Activity):
         try:
             ssids = WifiService.scan_networks()
             if ssids is None:
-                self.show_error(self.wifi_busy_text)
+                self.show_error(tr(self.wifi_busy_text))
             else:
                 self.scanned_ssids = ssids
                 if __debug__: logger.debug("found networks: %s", self.scanned_ssids)
         except Exception as e:
             logger.warning("scan failed: %s", e)
-            self.show_error("Wi-Fi scan failed")
+            self.show_error(tr("Wi-Fi scan failed"))
         # scan done - WifiService.scan_networks() manages wifi_busy flag internally
         self.busy_scanning = False
-        self.update_ui_threadsafe_if_foreground(self.scan_button_label.set_text, self.scan_button_scan_text)
+        self.update_ui_threadsafe_if_foreground(self.scan_button_label.set_text, tr(self.scan_button_scan_text))
         self.update_ui_threadsafe_if_foreground(self.scan_button.remove_state, lv.STATE.DISABLED)
         self.update_ui_threadsafe_if_foreground(self.refresh_list)
 
@@ -107,7 +108,7 @@ class WiFiSettings(Activity):
             return
         self.busy_scanning = True
         self.scan_button.add_state(lv.STATE.DISABLED)
-        self.scan_button_label.set_text(self.scan_button_scanning_text)
+        self.scan_button_label.set_text(tr(self.scan_button_scanning_text))
         _thread.stack_size(TaskManager.good_stack_size())
         _thread.start_new_thread(self.scan_networks_thread, ())
 
@@ -140,7 +141,7 @@ class WiFiSettings(Activity):
                 status = "saved"
             
             label = lv.label(button)
-            label.set_text(status)
+            label.set_text(tr(status))
             label.align(lv.ALIGN.RIGHT_MID, 0, 0)
 
     def add_network_callback(self, event):
@@ -191,7 +192,7 @@ class WiFiSettings(Activity):
         # printed to serial/REPL on every connect attempt.
         if __debug__: logger.debug("attempting to connect to SSID '%s'", ssid)
         self.scan_button.add_state(lv.STATE.DISABLED)
-        self.scan_button_label.set_text("Connecting...")
+        self.scan_button_label.set_text(tr("Connecting..."))
         if self.busy_connecting:
             if __debug__: logger.debug("not connecting, already busy")
         else:
@@ -206,7 +207,7 @@ class WiFiSettings(Activity):
             connected = WifiService.attempt_connecting(ssid, password)
             if connected is None:
                 result = None
-                self.show_error(self.wifi_busy_text)
+                self.show_error(tr(self.wifi_busy_text))
             elif connected:
                 result = "connected"
             else:
@@ -214,7 +215,7 @@ class WiFiSettings(Activity):
         except Exception as e:
             logger.warning("connection error: %s", e)
             result = f"{e}"
-            self.show_error(f"Connecting to {ssid} failed!")
+            self.show_error(tr("Connecting to {} failed!").format(ssid))
         
         if __debug__: logger.debug("connecting to %s got result: %s", ssid, result)
         if result is not None:
@@ -224,7 +225,7 @@ class WiFiSettings(Activity):
         # Note: Time sync is handled by WifiService.attempt_connecting()
         
         self.busy_connecting = False
-        self.update_ui_threadsafe_if_foreground(self.scan_button_label.set_text, self.scan_button_scan_text)
+        self.update_ui_threadsafe_if_foreground(self.scan_button_label.set_text, tr(self.scan_button_scan_text))
         self.update_ui_threadsafe_if_foreground(self.scan_button.remove_state, lv.STATE.DISABLED)
         self.update_ui_threadsafe_if_foreground(self.refresh_list)
 
@@ -257,14 +258,14 @@ class EditNetwork(Activity):
         if self.selected_ssid is None:
             if __debug__: logger.debug("no SSID selected, user must fill it out")
             label = lv.label(password_page)
-            label.set_text(f"Network name:")
+            label.set_text(tr("Network name:"))
             self.ssid_ta = lv.textarea(password_page)
             self.ssid_ta.set_text_selection(True)
             self.ssid_ta.set_width(lv.pct(100))
             self.ssid_ta.set_style_margin_left(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
             self.ssid_ta.set_style_margin_right(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
             self.ssid_ta.set_one_line(True)
-            self.ssid_ta.set_placeholder_text("Enter the SSID")
+            self.ssid_ta.set_placeholder_text(tr("Enter the SSID"))
             self.keyboard = MposKeyboard(password_page)
             self.keyboard.set_textarea(self.ssid_ta)
             self.keyboard.add_flag(lv.obj.FLAG.HIDDEN)
@@ -272,9 +273,9 @@ class EditNetwork(Activity):
         # Password:
         label = lv.label(password_page)
         if self.selected_ssid is None:
-            label.set_text("Password:")
+            label.set_text(tr("Password:"))
         else:
-            label.set_text(f"Password for '{self.selected_ssid}':")
+            label.set_text(tr("Password for '{}':").format(self.selected_ssid))
         self.password_ta = lv.textarea(password_page)
         self.password_ta.set_text_selection(True)
         self.password_ta.set_width(lv.pct(100))
@@ -283,7 +284,7 @@ class EditNetwork(Activity):
         self.password_ta.set_one_line(True)
         if known_password:
             self.password_ta.set_text(known_password)
-        self.password_ta.set_placeholder_text("Password")
+        self.password_ta.set_placeholder_text(tr("Password"))
         self.keyboard = MposKeyboard(password_page)
         self.keyboard.set_textarea(self.password_ta)
         self.keyboard.add_flag(lv.obj.FLAG.HIDDEN)
@@ -300,7 +301,7 @@ class EditNetwork(Activity):
         self.hidden_cb.set_text("")
         self.hidden_cb.align(lv.ALIGN.LEFT_MID, 0, 0)
         label = lv.label(hidden_cont)
-        label.set_text("Hidden network (always try connecting)")
+        label.set_text(tr("Hidden network (always try connecting)"))
         label.set_long_mode(lv.label.LONG_MODE.WRAP)
         label.set_width(lv.pct(85))
         label.align_to(self.hidden_cb, lv.ALIGN.OUT_RIGHT_MID, 0, 0)
@@ -327,10 +328,10 @@ class EditNetwork(Activity):
         label = lv.label(self.forget_button)
         label.center()
         if self.selected_ssid:
-            label.set_text(self.action_button_label_forget)
+            label.set_text(tr(self.action_button_label_forget))
         else:
             if CameraManager.has_camera():
-                label.set_text(self.action_button_label_scanqr)
+                label.set_text(tr(self.action_button_label_scanqr))
             else:
                 self.forget_button.add_flag(lv.obj.FLAG.HIDDEN)
         # Close button
@@ -340,14 +341,14 @@ class EditNetwork(Activity):
         self.cancel_button.set_style_margin_bottom(5, lv.PART.MAIN)
         self.cancel_button.add_event_cb(lambda *args: self.finish(), lv.EVENT.CLICKED, None)
         label = lv.label(self.cancel_button)
-        label.set_text("Close")
+        label.set_text(tr("Close"))
         label.center()
         # Connect button
         self.connect_button = lv.button(buttons)
         self.connect_button.align(lv.ALIGN.RIGHT_MID, 0, 0)
         self.connect_button.add_event_cb(self.connect_cb, lv.EVENT.CLICKED, None)
         label = lv.label(self.connect_button)
-        label.set_text("Connect")
+        label.set_text(tr("Connect"))
         label.center()
 
         self.setContentView(password_page)
@@ -383,7 +384,7 @@ class EditNetwork(Activity):
             return
         action = label.get_text()
         if __debug__: logger.debug("%s button clicked", action)
-        if action == self.action_button_label_forget:
+        if action == tr(self.action_button_label_forget):
             if __debug__: logger.debug("closing Activity")
             self.setResult(True, {"ssid": self.selected_ssid, "forget": True})
             self.finish()
