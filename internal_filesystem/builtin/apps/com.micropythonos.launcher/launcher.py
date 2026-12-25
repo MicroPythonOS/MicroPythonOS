@@ -22,7 +22,7 @@ class Launcher(Activity):
         self._splash_screen = None          # temporary splash screen shown before app launch
         self._screen = None                 # the launcher's own screen object
         self._k10 = False
-        self._font_size = None
+        self._layout = None
 
     def onCreate(self):
         if __debug__: logger.debug("onCreate")
@@ -63,7 +63,8 @@ class Launcher(Activity):
         rebuild_needed = True
 
         font_size = AppearanceManager.system_font_size()
-        if (self._font_size == font_size and self._last_app_list is not None and
+        layout = (DisplayMetrics.width(), DisplayMetrics.height(), font_size)
+        if (self._layout == layout and self._last_app_list is not None and
             len(self._last_app_list) == len(current_apps)):
             # element-wise compare (name, path)
             if all(a == b for a, b in zip(self._last_app_list, current_apps)):
@@ -82,8 +83,8 @@ class Launcher(Activity):
         self._app_cont_map = {}
 
         # Grid parameters
-        icon_size = 64
-        self._font_size = font_size
+        icon_size = 80 if DisplayMetrics.min_dimension() >= 600 else 64
+        self._layout = layout
         font = AppearanceManager.system_font()
         gap = screen.get_style_pad_row(lv.PART.MAIN)
         available = DisplayMetrics.width() - 2 * gap
@@ -121,6 +122,9 @@ class Launcher(Activity):
                 image.set_src(lv.SYMBOL.IMAGE)
             image.align(lv.ALIGN.TOP_MID, 0, 0)
             image.set_size(icon_size, icon_size)
+            if app.icon_data and icon_size > 64:
+                # The launcher assets are 64 px. A larger widget alone adds padding.
+                image.set_scale(icon_size * 256 // 64)
 
             # ----- label ---------------------------------------------------
             label = lv.label(app_cont)

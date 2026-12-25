@@ -67,6 +67,30 @@ class TestSystemLayout(unittest.TestCase):
                 wait_for_render(20)
             main.finish()
 
+    def test_icon_scaling(self):
+        saved = DisplayMetrics.width(), DisplayMetrics.height()
+        try:
+            # Exercise the same drawer after returning to a compact display.
+            for width, height, size, scale in ((1024, 600, 80, 320), (800, 480, 64, 256), (320, 240, 64, 256)):
+                DisplayMetrics.set_resolution(width, height)
+                topmenu.refresh_layout()
+                AppManager.restart_launcher()
+                wait_for_render(20)
+                tile = lv.screen_active().get_child(0)
+                icon = lv.image.__cast__(tile.get_child(0))
+                self.assertEqual(icon.get_width(), size)
+                self.assertEqual(icon.get_scale(), scale)
+                self.assertTrue(tile.get_child(1).get_y() > icon.get_y() + size)
+                for button in topmenu._drawer_focusables[-5:]:
+                    symbol = button.get_child(0)
+                    self.assertEqual(symbol.get_style_transform_scale_x(lv.PART.MAIN), scale)
+                    self.assertEqual(symbol.get_style_transform_scale_y(lv.PART.MAIN), scale)
+        finally:
+            DisplayMetrics.set_resolution(*saved)
+            topmenu.refresh_layout()
+            AppManager.restart_launcher()
+            wait_for_render(20)
+
     def test_font_size(self):
         saved = DisplayMetrics.width(), DisplayMetrics.height()
         try:

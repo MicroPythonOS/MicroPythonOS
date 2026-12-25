@@ -726,9 +726,15 @@ def refresh_layout():
     available = DisplayMetrics.width() - 2 * inset - 5 * (len(buttons) + 1)
     button_size = min(side // 5, available // len(buttons))
     symbol_font = FontManager.getFont(min(28, button_size // 2))
+    # Built-in symbol fonts stop at 28 px. Enlarge only the centred glyphs.
+    symbol_scale = 320 if side >= 600 else 256
     for button in buttons:
         button.set_size(button_size, button_size)
         button.set_style_text_font(symbol_font, lv.PART.MAIN)
+        symbol = button.get_child(0)
+        symbol.set_style_transform_pivot_x(lv.pct(50), lv.PART.MAIN)
+        symbol.set_style_transform_pivot_y(lv.pct(50), lv.PART.MAIN)
+        symbol.set_style_transform_scale(symbol_scale, lv.PART.MAIN)
     _refresh_notification_widgets()
 
 
