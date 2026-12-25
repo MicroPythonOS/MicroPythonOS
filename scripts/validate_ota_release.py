@@ -191,6 +191,8 @@ def find_release_text(texts, prefix="Release version:"):
 def find_partition_text(texts):
     """Return the partition label rendered by the About app, if present."""
     for text in texts:
+        if text.startswith("Running partition:"):
+            return text.split(":", 1)[1].strip()
         if text.startswith("Partition.RUNNING:"):
             match = re.search(r"label=([^,>\s]+)", text)
             if match:
@@ -569,7 +571,9 @@ def scroll_to_partition_info(controller):
         controller,
         "import lvgl as lv\n"
         "from mpos.ui.testing import find_label_with_text, wait_for_render\n"
-        "label = find_label_with_text(lv.screen_active(), 'Partition.RUNNING')\n"
+        "label = find_label_with_text(lv.screen_active(), 'Running partition:')\n"
+        "if label is None:\n"
+        "    label = find_label_with_text(lv.screen_active(), 'Partition.RUNNING')\n"
         "if label is not None:\n"
         "    label.scroll_to_view_recursive(True)\n"
         "    wait_for_render(iterations=40)\n"
