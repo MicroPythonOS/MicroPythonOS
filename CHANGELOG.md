@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Platform:
+- Desktop: polling 5 or more sockets together with an object that has no file descriptor, such as a TLS connection, no longer crashes the process. When MicroPython's `select.poll()` enlarged its list of file descriptors, such an object got an invalid pointer. ESP32 boards don't have this code.
+
 0.25.0
 ======
 
