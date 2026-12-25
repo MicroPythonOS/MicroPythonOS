@@ -587,13 +587,14 @@ def create_drawer():
     launcher_label.set_text(lv.SYMBOL.HOME)
     launcher_label.center()
     def launcher_event(e):
+        global _pre_drawer_focused
         if __debug__: logger.debug("Launch button pressed!")
-        def _on_drawer_hidden():
-            _drawer_panel.on_hidden = None
+        try:
             AppManager.refresh_apps()
+            _pre_drawer_focused = None
             AppManager.restart_launcher()
-        _drawer_panel.on_hidden = _on_drawer_hidden
-        close_drawer(True)
+        finally:
+            close_drawer(to_launcher=True)
     launcher_btn.add_event_cb(launcher_event, lv.EVENT.CLICKED, None)
     launcher_btn.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     _register_focus_callbacks(launcher_btn)

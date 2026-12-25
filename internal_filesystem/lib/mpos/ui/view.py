@@ -4,7 +4,7 @@ import sys
 
 from .font_manager import FontManager
 from .input_manager import InputManager
-from .topmenu import open_bar, close_drawer
+from . import topmenu
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ def setContentView(new_activity, new_screen):
     # 0: a zero-duration load activates the screen at once, so a progress
     # repaint during a blocking start lands on it instead of the old screen.
     transition_ms = getattr(new_activity, "screen_transition_ms", 500)
-    if transition_ms:
+    if transition_ms and not (auto_del and topmenu.drawer_open):
         lv.screen_load_anim(
             new_screen, lv.SCREEN_LOAD_ANIM.OVER_LEFT, transition_ms, 0, auto_del)
     else:
@@ -270,7 +270,7 @@ def finish_current_activity():
         prev_activity.onResume(prev_screen)
 
     if len(screen_stack) == 1:
-        open_bar()
+        topmenu.open_bar()
         # Only the launcher is left. Drop the app fonts from the cache, so
         # the GC can reclaim them. A font that app code still holds stays
         # alive until that code is gone too.
@@ -287,9 +287,8 @@ def back_screen():
             cb()
         return False
 
-    from . import topmenu
     if topmenu.drawer_open:
-        close_drawer()
+        topmenu.close_drawer()
         return True
 
     if len(screen_stack) <= 1:
