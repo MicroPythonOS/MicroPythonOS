@@ -44,7 +44,7 @@ class Launcher(Activity):
         main_screen.set_style_pad_column(0, lv.PART.MAIN)
         main_screen.set_style_pad_row(gap, lv.PART.MAIN)
         main_screen.set_flex_flow(lv.FLEX_FLOW.ROW_WRAP)
-        main_screen.set_flex_align(lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
+        main_screen.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
         self._screen = main_screen
         self.setContentView(main_screen)
 
@@ -89,7 +89,10 @@ class Launcher(Activity):
         gap = screen.get_style_pad_row(lv.PART.MAIN)
         available = DisplayMetrics.width() - 2 * gap
         columns = max(1, available // max(icon_size + 4, font_size * 6))
-        iconcont_width = available // columns
+        # Centre the grid once so a short last row starts in column one.
+        iconcont_width, remainder = divmod(available, columns)
+        screen.set_style_pad_left(gap + remainder // 2, lv.PART.MAIN)
+        screen.set_style_pad_right(gap + remainder - remainder // 2, lv.PART.MAIN)
         label_height = 2 * font.get_line_height() + 2
         iconcont_height = icon_size + gap // 2 + label_height
 
