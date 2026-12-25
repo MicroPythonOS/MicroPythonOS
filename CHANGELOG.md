@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Frameworks:
+- Navigation: the Home button frees the images of the screens it closes. Before, every press kept the launcher's previous icons in LVGL's image cache, about 180 KB with 15 apps installed, until the cache was full (3.6 MB).
+
 0.25.0
 ======
 
