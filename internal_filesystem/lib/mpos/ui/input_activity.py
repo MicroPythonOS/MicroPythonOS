@@ -167,7 +167,7 @@ class InputActivity(Activity):
             self.dropdown.set_width(lv.pct(100))
             options_with_newlines = ""
             for option in ui_options:
-                if option[0] != option[1]:
+                if option[0] != option[1] and self.setting.get("show_option_values", True):
                     options_with_newlines += ("%s (%s)\n" % (option[0], option[1]))
                 else: # don't show identical options
                     options_with_newlines += ("%s\n" % option[0])

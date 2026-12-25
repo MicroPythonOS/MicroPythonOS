@@ -1,5 +1,6 @@
 
 import logging
+import lvgl as lv
 
 from mpos import Activity, AppearanceManager, AppManager, AudioManager, InputManager, Intent, NumberFormat, SettingsActivity, TimeZone, USBManager
 from mpos.notification_manager import DEFAULT_NOTIFICATION_SOUND, NOTIFICATION_SOUND_OPTIONS, NotificationManager
@@ -34,10 +35,11 @@ class LaunchAudioSettings(Activity):
         AppManager.start_app("com.micropythonos.settings.audio")
 
 
-class Settings(SettingsActivity):
+class AppearanceSettings(SettingsActivity):
+    """Edit display preferences through the parent Settings instance."""
 
-    """Override getIntent to provide prefs and settings via Intent extras"""
-    def getIntent(self):
+    def onCreate(self):
+        intent = self.getIntent()
         theme_colors = [
             ("Amethyst", "9966cc"),
             ("Aqua Blue", "00ffff"),
@@ -64,6 +66,38 @@ class Settings(SettingsActivity):
             ("Turquoise", "40e0d0"),
             ("Vivid Violet", "9f00ff")
         ]
+        rows = [
+            {"title": "Mode", "key": "theme_light_dark", "ui": "radiobuttons",
+             "ui_options": [("Light", "light"), ("Dark", "dark")], "default_value": "light",
+             "changed_callback": self.theme_changed},
+            {"title": "Theme", "key": "theme_primary_color", "ui": "dropdown",
+             "ui_options": theme_colors, "show_option_values": False,
+             "default_value": AppearanceManager.DEFAULT_PRIMARY_COLOR,
+             "changed_callback": self.theme_changed},
+        ]
+        rows.extend(intent.extras["setting"].get("settings", ()))
+        intent.putExtra("settings", rows)
+        super().onCreate()
+
+    def onResume(self, screen):
+        super().onResume(screen)
+        self._tint_values()
+
+    def _tint_values(self):
+        for row in self.settings:
+            label = row.get("value_label")
+            if label is not None:
+                label.set_style_text_color(lv.color_hex(0x505568 if AppearanceManager.is_light_mode() else 0xD4D4E0), 0)
+
+    def theme_changed(self, new_value):
+        AppearanceManager.init(self.prefs)
+        self._tint_values()
+
+
+class Settings(SettingsActivity):
+
+    """Override getIntent to provide prefs and settings via Intent extras"""
+    def getIntent(self):
         intent = Intent()
         from mpos import SharedPreferences
         intent.putExtra("prefs", SharedPreferences(self.appFullName))
@@ -90,6 +124,13 @@ class Settings(SettingsActivity):
                 "placeholder": "WebREPL, password, port etc",
             },
             {
+                "title": "Appearance",
+                "key": "appearance",
+                "ui": "activity",
+                "activity_class": AppearanceSettings,
+                "placeholder": "Mode and theme",
+            },
+            {
                 "title": "Audio",
                 "key": "audio_settings",
                 "ui": "activity",
@@ -98,10 +139,8 @@ class Settings(SettingsActivity):
             },
             # Basic settings, alphabetically:
             {"title": "Haptic feedback", "key": "haptic_feedback", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "off", "should_show": InputManager.has_haptic_feedback()},
-            {"title": "Light/Dark Theme", "key": "theme_light_dark", "ui": "radiobuttons", "ui_options":  [("Light", "light"), ("Dark", "dark")], "default_value": "light", "changed_callback": self.theme_changed},
             {"title": "Notification", "key": "notification_sound", "ui": "radiobuttons", "ui_options": NOTIFICATION_SOUND_OPTIONS, "default_value": DEFAULT_NOTIFICATION_SOUND, "selected_callback": NotificationManager.preview_sound},
             {"title": "Startup sound", "key": "startup_sound", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "on", "should_show": AudioManager.find_output_by_kind("buzzer")},
-            {"title": "Theme Color", "key": "theme_primary_color", "note": "Bitcoin Orange pairs orange with yellow. Lightning Piggy pairs pink with purple. Both follow Light/Dark Theme.", "ui": "dropdown", "ui_options": theme_colors, "changed_callback": self.theme_changed, "default_value": AppearanceManager.DEFAULT_PRIMARY_COLOR},
             {"title": "Timezone", "key": "timezone", "ui": "dropdown", "ui_options": [(tz, tz) for tz in TimeZone.get_timezones()], "changed_callback": lambda *args: TimeZone.refresh_timezone_preference()},
             {"title": "Number Format", "key": "number_format", "ui": "dropdown", "ui_options": NumberFormat.get_format_options(), "changed_callback": lambda *args: NumberFormat.refresh_preference(), "default_value": "comma_dot"},
             # Advanced settings, alphabetically:
@@ -123,8 +162,17 @@ class Settings(SettingsActivity):
             {"title": "Format sdcard FAT32", "key": "format_sdcard_fat32", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("No, do not format", "no"), ("Yes, format sdcard as FAT32", "yes")], "changed_callback": self.format_sdcard_fat32},
             # This is currently only in the drawer but would make sense to have it here for completeness:
             #{"title": "Display Brightness", "key": "display_brightness", "placeholder": "A value from 0 to 100."},
-            # Maybe also add font size (but ideally then all fonts should scale up/down)
             ])
+        # Include the font control on builds that provide it. Move the
+        # existing row intact so its choices and callbacks stay in sync.
+        rows = intent.extras["settings"]
+        for row in rows:
+            if row["key"] == "system_font_size":
+                appearance = next(item for item in rows if item["key"] == "appearance")
+                appearance["settings"] = [row]
+                appearance["placeholder"] = "Mode, theme and font size"
+                rows.remove(row)
+                break
         return intent
 
     # Change handlers:
@@ -180,7 +228,3 @@ class Settings(SettingsActivity):
         from mpos import SDCardManager
         SDCardManager.format()
         SDCardManager.mount()
-
-    def theme_changed(self, new_value):
-        from mpos import AppearanceManager
-        AppearanceManager.init(self.prefs)
