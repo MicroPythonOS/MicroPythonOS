@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Frameworks:
+- WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.
+
 0.25.0
 ======
 
