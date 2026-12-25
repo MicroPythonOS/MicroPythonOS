@@ -43,7 +43,7 @@ class TestIMUCalibrationUI(unittest.TestCase):
 
         # Wait for Settings main screen to appear
         self.assertTrue(
-            wait_for_text("Check IMU Calibration", timeout=10),
+            wait_for_text("Advanced", timeout=10),
             "Settings main screen did not load within timeout"
         )
         print("Settings app opened\n")
@@ -53,21 +53,22 @@ class TestIMUCalibrationUI(unittest.TestCase):
         print()
 
         # Check if we're on the main Settings screen
-        on_settings_main = (find_text_on_screen("Calibrate IMU") and
-                            find_text_on_screen("Check IMU Calibration") and
-                            find_text_on_screen("Theme Color"))
+        on_settings_main = find_text_on_screen("Number Format") and find_text_on_screen("Wi-Fi")
 
         if not on_settings_main:
             print("Step 3: Not on Settings main screen, clicking Back or Cancel to return...")
             self.assertTrue(click_button("Back") or click_button("Cancel"),
                             "Could not click 'Back' or 'Cancel' button")
             self.assertTrue(
-                wait_for_text("Check IMU Calibration", timeout=10),
+                wait_for_text("Advanced", timeout=10),
                 "Did not return to Settings main screen within timeout"
             )
             print("Current screen content:")
             print_screen_labels(lv.screen_active())
             print()
+
+        self.assertTrue(click_label("Advanced"))
+        self.assertTrue(wait_for_text("Check IMU Calibration", timeout=10))
 
         # Step 4: Click "Check IMU Calibration"
         print("Step 4: Clicking 'Check IMU Calibration' menu item...")
