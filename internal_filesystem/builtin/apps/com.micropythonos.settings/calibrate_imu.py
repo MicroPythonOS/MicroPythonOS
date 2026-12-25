@@ -1,8 +1,10 @@
+from mpos.ui.font_manager import FontManager
+from mpos.i18n import tr
 """Calibrate IMU Activity.
 
 Guides user through IMU calibration process:
 1. Show calibration instructions
-2. Check stationarity when user clicks "Calibrate Now"
+2. Check stationarity when user clicks tr("Calibrate Now")
 3. Perform calibration
 4. Show results
 """
@@ -47,20 +49,20 @@ class CalibrateIMUActivity(Activity):
 
         # Title
         self.title_label = lv.label(screen)
-        self.title_label.set_text("IMU Calibration")
-        self.title_label.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        self.title_label.set_text(tr("IMU Calibration"))
+        self.title_label.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
 
         # Status label
         self.status_label = lv.label(screen)
-        self.status_label.set_text("Initializing...")
-        self.status_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        self.status_label.set_text(tr("Initializing..."))
+        self.status_label.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
         self.status_label.set_long_mode(lv.label.LONG_MODE.WRAP)
         self.status_label.set_width(lv.pct(100))
 
         # Detail label (for additional info)
         self.detail_label = lv.label(screen)
         self.detail_label.set_text("")
-        self.detail_label.set_style_text_font(lv.font_montserrat_10, lv.PART.MAIN)
+        self.detail_label.set_style_text_font(FontManager.getFont(size=10), lv.PART.MAIN)
         self.detail_label.set_style_text_color(lv.color_hex(0x888888), lv.PART.MAIN)
         self.detail_label.set_long_mode(lv.label.LONG_MODE.WRAP)
         self.detail_label.set_width(lv.pct(90))
@@ -77,7 +79,7 @@ class CalibrateIMUActivity(Activity):
         self.action_button = lv.button(btn_cont)
         self.action_button.set_size(lv.pct(45), lv.SIZE_CONTENT)
         self.action_button_label = lv.label(self.action_button)
-        self.action_button_label.set_text("Start")
+        self.action_button_label.set_text(tr("Start"))
         self.action_button_label.center()
         self.action_button.add_event_cb(self.action_button_clicked, lv.EVENT.CLICKED, None)
 
@@ -85,7 +87,7 @@ class CalibrateIMUActivity(Activity):
         self.cancel_button = lv.button(btn_cont)
         self.cancel_button.set_size(lv.pct(45), lv.SIZE_CONTENT)
         cancel_label = lv.label(self.cancel_button)
-        cancel_label.set_text("Cancel")
+        cancel_label.set_text(tr("Cancel"))
         cancel_label.center()
         self.cancel_button.add_event_cb(lambda e: self.finish(), lv.EVENT.CLICKED, None)
 
@@ -97,7 +99,7 @@ class CalibrateIMUActivity(Activity):
         # Check if IMU is available
         if not self.is_desktop and not SensorManager.is_available():
             self.set_state(CalibrationState.ERROR)
-            self.status_label.set_text("IMU not available on this device")
+            self.status_label.set_text(tr("IMU not available on this device"))
             self.action_button.add_state(lv.STATE.DISABLED)
             return
 
@@ -115,27 +117,27 @@ class CalibrateIMUActivity(Activity):
     def update_ui_for_state(self):
         """Update UI based on current state."""
         if self.current_state == CalibrationState.READY:
-            self.status_label.set_text("Place device on flat, stable surface\n\nKeep device completely still during calibration")
-            self.detail_label.set_text("Calibration will take ~1 seconds\nUI will freeze during calibration")
-            self.action_button_label.set_text("Calibrate Now")
+            self.status_label.set_text(tr("Place device on flat, stable surface\n\nKeep device completely still during calibration"))
+            self.detail_label.set_text(tr("Calibration will take ~1 seconds\nUI will freeze during calibration"))
+            self.action_button_label.set_text(tr("Calibrate Now"))
             self.action_button.remove_state(lv.STATE.DISABLED)
             self.cancel_button.remove_flag(lv.obj.FLAG.HIDDEN)
 
         elif self.current_state == CalibrationState.CALIBRATING:
-            self.status_label.set_text("Calibrating IMU...")
-            self.detail_label.set_text("Do not move device!")
+            self.status_label.set_text(tr("Calibrating IMU..."))
+            self.detail_label.set_text(tr("Do not move device!"))
             self.action_button.add_state(lv.STATE.DISABLED)
             self.cancel_button.add_flag(lv.obj.FLAG.HIDDEN)
 
         elif self.current_state == CalibrationState.COMPLETE:
             # Status text will be set by calibration results
-            self.action_button_label.set_text("Done")
+            self.action_button_label.set_text(tr("Done"))
             self.action_button.remove_state(lv.STATE.DISABLED)
             self.cancel_button.add_flag(lv.obj.FLAG.HIDDEN)
 
         elif self.current_state == CalibrationState.ERROR:
             # Status text will be set by error handler
-            self.action_button_label.set_text("Retry")
+            self.action_button_label.set_text(tr("Retry"))
             self.action_button.remove_state(lv.STATE.DISABLED)
             self.cancel_button.add_flag(lv.obj.FLAG.HIDDEN)
 
@@ -191,7 +193,7 @@ class CalibrateIMUActivity(Activity):
                     gyro_offsets = None
 
             # Step 3: Show results
-            result_msg = "Calibration successful!"
+            result_msg = tr("Calibration successful!")
             if accel_offsets:
                 result_msg += f"\n\nAccel offsets: X:{accel_offsets[0]:.3f} Y:{accel_offsets[1]:.3f} Z:{accel_offsets[2]:.3f}"
             if gyro_offsets:
@@ -206,11 +208,11 @@ class CalibrateIMUActivity(Activity):
     def show_calibration_complete(self, result_msg):
         """Show calibration completion message."""
         self.status_label.set_text(result_msg)
-        self.detail_label.set_text("Calibration saved to storage.")
+        self.detail_label.set_text(tr("Calibration saved to storage."))
         self.set_state(CalibrationState.COMPLETE)
 
     def handle_calibration_error(self, error_msg):
         """Handle error during calibration."""
         self.set_state(CalibrationState.ERROR)
-        self.status_label.set_text(f"Calibration failed:\n\n{error_msg}")
+        self.status_label.set_text(tr("Calibration failed:") + "\n\n" + error_msg)
         self.detail_label.set_text("")

@@ -1,3 +1,4 @@
+from ..i18n import tr
 import lvgl as lv
 import sys
 import logging
@@ -16,11 +17,11 @@ def _format_exception(e):
 
 def show_app_error_dialog(app_fullname, exception, is_lifecycle=False):
     if is_lifecycle:
-        title = "Warning"
-        message = 'App "' + str(app_fullname) + '" threw an exception. It might be glitchy. Maybe there\'s an update that fixes it?'
+        title = tr("Warning")
+        message = tr('App "{}" threw an exception. It might be glitchy. Maybe there\'s an update that fixes it?').format(app_fullname)
     else:
-        title = "Error"
-        message = 'Could not load app "' + str(app_fullname) + '". Maybe there\'s an update that fixes it?'
+        title = tr("Error")
+        message = tr('Could not load app "{}". Maybe there\'s an update that fixes it?').format(app_fullname)
 
     detail = _format_exception(exception)
     logger.warning(detail)
@@ -33,7 +34,7 @@ def show_app_error_dialog(app_fullname, exception, is_lifecycle=False):
         detail_label = mbox.add_text(detail)
         detail_label.add_flag(lv.obj.FLAG.HIDDEN)
 
-        show_btn = mbox.add_footer_button("Show Details")
+        show_btn = mbox.add_footer_button(tr("Show Details"))
 
         def on_show_click(e):
             btn = e.get_target_obj()
@@ -43,7 +44,7 @@ def show_app_error_dialog(app_fullname, exception, is_lifecycle=False):
                     child = btn.get_child(i)
                     try:
                         if hasattr(child, "set_text"):
-                            child.set_text("Hide Details")
+                            child.set_text(tr("Hide Details"))
                     except Exception:
                         pass
             else:
@@ -52,11 +53,11 @@ def show_app_error_dialog(app_fullname, exception, is_lifecycle=False):
                     child = btn.get_child(i)
                     try:
                         if hasattr(child, "set_text"):
-                            child.set_text("Show Details")
+                            child.set_text(tr("Show Details"))
                     except Exception:
                         pass
 
         show_btn.add_event_cb(on_show_click, lv.EVENT.CLICKED, None)
 
-    close_btn = mbox.add_footer_button("Close")
+    close_btn = mbox.add_footer_button(tr("Close"))
     close_btn.add_event_cb(lambda e: mbox.close(), lv.EVENT.CLICKED, None)

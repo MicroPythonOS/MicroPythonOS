@@ -1,3 +1,5 @@
+from mpos.ui.font_manager import FontManager
+from mpos.i18n import tr
 """Check IMU Calibration Activity.
 
 Shows current IMU calibration quality with real-time sensor values,
@@ -50,8 +52,8 @@ class CheckIMUCalibrationActivity(Activity):
 
         # Status label
         self.status_label = lv.label(screen)
-        self.status_label.set_text("Checking...")
-        self.status_label.set_style_text_font(lv.font_montserrat_14, lv.PART.MAIN)
+        self.status_label.set_text(tr("Checking..."))
+        self.status_label.set_style_text_font(FontManager.getFont(size=14), lv.PART.MAIN)
 
         # Separator
         sep1 = lv.obj(screen)
@@ -60,8 +62,8 @@ class CheckIMUCalibrationActivity(Activity):
 
         # Quality score (large, prominent)
         self.quality_score_label = lv.label(screen)
-        self.quality_score_label.set_text("Quality: --")
-        self.quality_score_label.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        self.quality_score_label.set_text(tr("Quality: {}").format("--"))
+        self.quality_score_label.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
 
         data_cont = lv.obj(screen)
         data_cont.set_width(lv.pct(100))
@@ -82,12 +84,12 @@ class CheckIMUCalibrationActivity(Activity):
 
         accel_title = lv.label(acc_cont)
         accel_title.set_text("Accel. (m/s^2)")
-        accel_title.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        accel_title.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
 
         for axis in ['X', 'Y', 'Z']:
             label = lv.label(acc_cont)
             label.set_text(f"{axis}: --")
-            label.set_style_text_font(lv.font_montserrat_10, lv.PART.MAIN)
+            label.set_style_text_font(FontManager.getFont(size=10), lv.PART.MAIN)
             self.accel_labels.append(label)
 
         # Gyroscope section
@@ -100,18 +102,18 @@ class CheckIMUCalibrationActivity(Activity):
 
         gyro_title = lv.label(gyro_cont)
         gyro_title.set_text("Gyro (deg/s)")
-        gyro_title.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        gyro_title.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
 
         for axis in ['X', 'Y', 'Z']:
             label = lv.label(gyro_cont)
             label.set_text(f"{axis}: --")
-            label.set_style_text_font(lv.font_montserrat_10, lv.PART.MAIN)
+            label.set_style_text_font(FontManager.getFont(size=10), lv.PART.MAIN)
             self.gyro_labels.append(label)
 
         # Issues label
         self.issues_label = lv.label(screen)
-        self.issues_label.set_text("Issues: None")
-        self.issues_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        self.issues_label.set_text(tr("Issues: None"))
+        self.issues_label.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
         self.issues_label.set_style_text_color(lv.color_hex(0xFF6666), lv.PART.MAIN)
         self.issues_label.set_long_mode(lv.label.LONG_MODE.WRAP)
         self.issues_label.set_width(lv.pct(95))
@@ -129,7 +131,7 @@ class CheckIMUCalibrationActivity(Activity):
         back_btn = lv.button(btn_cont)
         back_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         back_label = lv.label(back_btn)
-        back_label.set_text("Back")
+        back_label.set_text(tr("Back"))
         back_label.center()
         back_btn.add_event_cb(lambda e: self.finish(), lv.EVENT.CLICKED, None)
 
@@ -137,13 +139,13 @@ class CheckIMUCalibrationActivity(Activity):
         calibrate_btn = lv.button(btn_cont)
         calibrate_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         calibrate_label = lv.label(calibrate_btn)
-        calibrate_label.set_text("Calibrate")
+        calibrate_label.set_text(tr("Calibrate"))
         calibrate_label.center()
         calibrate_btn.add_event_cb(self.start_calibration, lv.EVENT.CLICKED, None)
 
         # Check if IMU is available
         if not self.is_desktop and not SensorManager.is_available():
-            self.status_label.set_text("IMU not available on this device")
+            self.status_label.set_text(tr("IMU not available on this device"))
             self.quality_score_label.set_text("N/A")
             return
 
@@ -173,13 +175,13 @@ class CheckIMUCalibrationActivity(Activity):
                 quality = SensorManager.check_calibration_quality(samples=5)
 
             if quality is None:
-                self.status_label.set_text("Error reading IMU")
+                self.status_label.set_text(tr("Error reading IMU"))
                 return
 
             # Update quality score
             score = quality['quality_score']
             rating = quality['quality_rating']
-            self.quality_score_label.set_text(f"Quality: {rating} ({score*100:.0f}%)")
+            self.quality_score_label.set_text(tr("Quality: {}").format(tr(rating)) + f" ({score*100:.0f}%)")
 
             # Color based on rating
             if rating == "Good":
@@ -207,12 +209,12 @@ class CheckIMUCalibrationActivity(Activity):
             # Update issues
             issues = quality['issues']
             if issues:
-                issues_text = "Issues:\n" + "\n".join(f"- {issue}" for issue in issues)
+                issues_text = tr("Issues:") + "\n" + "\n".join(f"- {issue}" for issue in issues)
             else:
-                issues_text = "Issues: None - calibration looks good!"
+                issues_text = tr("Issues: None - calibration looks good!")
             self.issues_label.set_text(issues_text)
 
-            self.status_label.set_text("Real-time monitoring (place on flat surface)")
+            self.status_label.set_text(tr("Real-time monitoring (place on flat surface)"))
         except Exception:
             # If widgets were deleted (activity closed), stop updating silently
             self.updating = False
