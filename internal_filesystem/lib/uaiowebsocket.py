@@ -58,6 +58,9 @@ class WebSocketTimeoutException(WebSocketException):
 # tight loop (each attempt spawns a DNS _thread; the ESP32 pool is tiny) (#191).
 _RECONNECT_MAX_S = 300
 
+# How long close() waits for the server to answer the close frame.
+_CLOSE_WAIT_MS = 1000
+
 def _next_backoff(current, connected_ok, min_s, max_s=_RECONNECT_MAX_S):
     """Reset to min after a live connection closed, else grow toward max."""
     if connected_ok:
@@ -148,6 +151,7 @@ class WebSocketApp:
         self.last_ping_tm = 0
         self.last_pong_tm = 0
         self.has_errored = False
+        self._main_tasks = []
         self._loop = asyncio.get_event_loop()
 
     def send(self, data, opcode=ABNF.OPCODE_TEXT):
@@ -170,7 +174,20 @@ class WebSocketApp:
         """Close the WebSocket connection."""
         _log_debug("Close requested")
         self.running = False
-        asyncio.create_task(self._close_async())
+        asyncio.create_task(self._stop(self._main_tasks))
+
+    async def _stop(self, tasks):
+        """Close politely, then end what is left: a server that never answers
+        would keep the task and its socket forever."""
+        if self.ws and not self.ws.ws.closed:
+            closing = asyncio.create_task(self._close_async())
+            wait_ms = _CLOSE_WAIT_MS
+            while wait_ms > 0 and not all(task.done() for task in tasks):
+                await asyncio.sleep_ms(50)
+                wait_ms -= 50
+            closing.cancel()
+        for task in tasks:
+            task.cancel()
 
     async def _close_async(self):
         """Async close implementation."""
@@ -262,7 +279,8 @@ class WebSocketApp:
         try:
             logger.info("websocket run_forever creating _async_main task")
             #self._loop.run_until_complete(self._async_main()) # this doesn't always finish!
-            asyncio.create_task(self._async_main(reconnect=reconnect))
+            self._main_tasks = [task for task in self._main_tasks if not task.done()]
+            self._main_tasks.append(asyncio.create_task(self._async_main(reconnect=reconnect)))
         except KeyboardInterrupt:
             _log_debug("run_forever got KeyboardInterrupt")
             self.close()
@@ -299,6 +317,28 @@ class WebSocketApp:
         except Exception as e:
             logger.error("websocket create_task(_process_callbacks_async()) exception: %s", e)
 
+        try:
+            await self._connect_until_closed(reconnect_interval)
+        except asyncio.CancelledError:
+            _log_debug("Cancelled")
+
+        # Cleanup
+        _log_debug("Initiating cleanup")
+        #_run_callback(self.on_close, self, None, None)
+        # await asyncio.sleep(0.1) # need to wait for _process_callbacks_async to call on_close, but how much is enough?
+        if self.on_close:
+            self.on_close(self, None, None) # don't use _run_callback() but do it immediately
+        self.running = False
+        callback_task.cancel()  # Stop callback task
+        try:
+            await callback_task
+        except asyncio.CancelledError:
+            _log_debug("Callback task cancelled")
+        await self._close_async()
+        _log_debug("_async_main completed")
+
+    async def _connect_until_closed(self, reconnect_interval):
+        """Connect, and connect again after a failure, until close()."""
         # Exponential backoff seeded from reconnect_interval. Waiting before
         # EVERY reconnect (not just after an exception) closes the tight loop
         # where a relay that accepts then drops the socket returns without
@@ -337,21 +377,6 @@ class WebSocketApp:
             await asyncio.sleep(backoff)
             if self.on_reconnect:
                 _run_callback(self.on_reconnect, self)
-
-        # Cleanup
-        _log_debug("Initiating cleanup")
-        #_run_callback(self.on_close, self, None, None)
-        # await asyncio.sleep(0.1) # need to wait for _process_callbacks_async to call on_close, but how much is enough?
-        if self.on_close:
-            self.on_close(self, None, None) # don't use _run_callback() but do it immediately
-        self.running = False
-        callback_task.cancel()  # Stop callback task
-        try:
-            await callback_task
-        except asyncio.CancelledError:
-            _log_debug("Callback task cancelled")
-        await self._close_async()
-        _log_debug("_async_main completed")
 
     async def _connect_and_run(self):
         """Connect and handle WebSocket messages."""

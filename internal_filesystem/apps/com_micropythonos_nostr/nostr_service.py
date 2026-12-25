@@ -1272,6 +1272,10 @@ class NostrManager:
             logger.info("NostrManager: %s", msg)
             if self._error_cb:
                 self._error_cb(msg)
+            try:
+                await self.relay_manager.close_connections()
+            except Exception as e:
+                logger.warning("NostrManager: error closing connections: %s", e)
             # Reset lifecycle state so start() can be retried when we come
             # back online.
             self.connected = False
