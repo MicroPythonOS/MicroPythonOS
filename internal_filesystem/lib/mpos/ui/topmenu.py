@@ -103,21 +103,70 @@ def _notification_pressed(event, notification_id):
     NotificationManager.trigger(notification_id)
 
 
+def _notification_image(card, source, size):
+    image = lv.image(card)
+    try:
+        header = lv.image_header_t()
+        image.decoder_get_info(source, header)
+        if header.w and header.h:
+            image.set_src(source)
+            image.set_size(size, size)
+            image.set_scale(max(1, round(size * 256 / max(header.w, header.h))))
+            return image
+    except Exception:
+        pass
+    image.delete()
+    return None
+
+
+def _notification_icon(card, notification, size):
+    icon = notification.icon
+    if isinstance(icon, str) and icon and not _icon_is_image_path(icon):
+        symbol = icon
+    else:
+        if _icon_is_image_path(icon) or isinstance(icon, lv.image_dsc_t):
+            image = _notification_image(card, icon, size)
+            if image is not None:
+                return image
+
+        sender = notification.app_fullname
+        if isinstance(sender, str) and sender:
+            app = AppManager.get(sender)
+            if app and app.icon_data:
+                source = lv.image_dsc_t({"data_size": len(app.icon_data), "data": app.icon_data})
+                image = _notification_image(card, source, size)
+                if image is not None:
+                    return image
+        symbol = lv.SYMBOL.BELL
+
+    font = FontManager.getFont(min(28, size * 2 // 3))
+    label = lv.label(card)
+    label.set_size(size, size)
+    label.set_style_text_align(lv.TEXT_ALIGN.CENTER, lv.PART.MAIN)
+    label.set_style_text_font(font, lv.PART.MAIN)
+    label.set_style_pad_top(max(0, (size - font.get_line_height()) // 2), lv.PART.MAIN)
+    label.set_text(symbol)
+    return label
+
+
 def _build_drawer_notification_item(parent, notification):
+    icon_size = max(24, min(64, DisplayMetrics.min_dimension() // 7))
     card = lv.obj(parent)
     card.set_width(lv.pct(100))
-    card.set_height(DisplayMetrics.pct_of_height(20))
+    card.set_height(lv.SIZE_CONTENT)
+    card.set_style_min_height(44, lv.PART.MAIN)
     card.remove_flag(lv.obj.FLAG.SCROLLABLE)
     card.set_style_radius(0, lv.PART.MAIN)
     card.set_style_border_width(0, lv.PART.MAIN)
     card.set_style_bg_color(lv.color_hex(0x000000), lv.PART.MAIN)
     card.set_style_bg_opa(lv.OPA._10, lv.PART.MAIN)
-    card.set_style_pad_all(5, lv.PART.MAIN)
-    card.set_style_pad_column(5, lv.PART.MAIN)
+    padding = max(5, DisplayMetrics.min_dimension() // 40)
+    card.set_style_pad_all(padding, lv.PART.MAIN)
+    card.set_style_pad_column(padding, lv.PART.MAIN)
     card.set_layout(lv.LAYOUT.FLEX)
     card.set_flex_flow(lv.FLEX_FLOW.ROW)
 
-    #card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.START)
+    card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
     card.add_flag(lv.obj.FLAG.CLICKABLE)
     card.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     card.add_event_cb(
@@ -127,31 +176,12 @@ def _build_drawer_notification_item(parent, notification):
     )
     _register_focus_callbacks(card)
 
-    icon = notification.icon
-    icon_size = DisplayMetrics.pct_of_width(12)
-
-    if _icon_is_image_path(icon) or (icon is not None and not isinstance(icon, str)):
-        try:
-            icon_widget = lv.image(card)
-            icon_widget.set_src(icon)
-            icon_widget.set_size(icon_size, icon_size)
-            icon_widget.set_style_pad_all(0, lv.PART.MAIN)
-            icon_widget.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-            header = lv.image_header_t()
-            icon_widget.decoder_get_info(icon, header)
-            if header.w > 0 and header.h > 0:
-                scale_factor_w = round(icon_size * 256 / header.w)
-                scale_factor_h = round(icon_size * 256 / header.h)
-                icon_widget.set_scale(min(scale_factor_w, scale_factor_h))
-        except Exception:
-            icon = None
-    if isinstance(icon, str) and not _icon_is_image_path(icon):
-        icon_label = lv.label(card)
-        icon_label.set_text(icon)
-        icon_label.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-        icon_label.remove_flag(lv.obj.FLAG.SCROLLABLE)
+    icon = _notification_icon(card, notification, icon_size)
+    icon.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
+    icon.remove_flag(lv.obj.FLAG.SCROLLABLE)
 
     content_col = lv.obj(card)
+    content_col.set_height(lv.SIZE_CONTENT)
     content_col.remove_flag(lv.obj.FLAG.SCROLLABLE)
     content_col.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     content_col.set_style_border_width(0, lv.PART.MAIN)
