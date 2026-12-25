@@ -4,7 +4,7 @@ import sys
 
 from .font_manager import FontManager
 from .input_manager import InputManager
-from .topmenu import open_bar, close_drawer
+from . import topmenu
 
 logger = logging.getLogger(__name__)
 
@@ -140,11 +140,15 @@ def setContentView(new_activity, new_screen):
     # repaint during a blocking start lands on it instead of the old screen.
     transition_ms = getattr(new_activity, "screen_transition_ms", 500)
     if transition_ms:
-        lv.screen_load_anim(
-            new_screen, lv.SCREEN_LOAD_ANIM.OVER_LEFT, transition_ms, 0, auto_del)
+        animation = lv.SCREEN_LOAD_ANIM.OVER_LEFT
     else:
-        lv.screen_load_anim(
-            new_screen, lv.SCREEN_LOAD_ANIM.NONE, 0, 0, auto_del)
+        animation = lv.SCREEN_LOAD_ANIM.NONE
+    # The drawer already animates the return Home. A second slide would
+    # reveal the abandoned app underneath it as the drawer lifts.
+    if auto_del and topmenu.drawer_open:
+        animation = lv.SCREEN_LOAD_ANIM.NONE
+        transition_ms = 0
+    lv.screen_load_anim(new_screen, animation, transition_ms or 0, 0, auto_del)
     _drop_keys_pressed_on_the_previous_screen()
     if new_activity:
         try:
@@ -270,7 +274,7 @@ def finish_current_activity():
         prev_activity.onResume(prev_screen)
 
     if len(screen_stack) == 1:
-        open_bar()
+        topmenu.open_bar()
         # Only the launcher is left. Drop the app fonts from the cache, so
         # the GC can reclaim them. A font that app code still holds stays
         # alive until that code is gone too.
@@ -287,9 +291,8 @@ def back_screen():
             cb()
         return False
 
-    from . import topmenu
     if topmenu.drawer_open:
-        close_drawer()
+        topmenu.close_drawer()
         return True
 
     if len(screen_stack) <= 1:
