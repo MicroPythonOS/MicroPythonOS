@@ -139,12 +139,16 @@ def setContentView(new_activity, new_screen):
     # 0: a zero-duration load activates the screen at once, so a progress
     # repaint during a blocking start lands on it instead of the old screen.
     transition_ms = getattr(new_activity, "screen_transition_ms", 500)
-    if transition_ms and not (auto_del and topmenu.drawer_open):
-        lv.screen_load_anim(
-            new_screen, lv.SCREEN_LOAD_ANIM.OVER_LEFT, transition_ms, 0, auto_del)
+    if transition_ms:
+        animation = lv.SCREEN_LOAD_ANIM.OVER_LEFT
     else:
-        lv.screen_load_anim(
-            new_screen, lv.SCREEN_LOAD_ANIM.NONE, 0, 0, auto_del)
+        animation = lv.SCREEN_LOAD_ANIM.NONE
+    # The drawer already animates the return Home. A second slide would
+    # reveal the abandoned app underneath it as the drawer lifts.
+    if auto_del and topmenu.drawer_open:
+        animation = lv.SCREEN_LOAD_ANIM.NONE
+        transition_ms = 0
+    lv.screen_load_anim(new_screen, animation, transition_ms or 0, 0, auto_del)
     _drop_keys_pressed_on_the_previous_screen()
     if new_activity:
         try:
