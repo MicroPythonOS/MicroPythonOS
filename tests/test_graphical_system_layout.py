@@ -1,0 +1,48 @@
+import unittest
+
+import lvgl as lv
+from mpos import AppManager, AppearanceManager, DisplayMetrics, wait_for_render
+from mpos.ui import topmenu
+
+
+class TestSystemLayout(unittest.TestCase):
+    def setUp(self):
+        AppManager.restart_launcher()
+        wait_for_render(20)
+
+    def test_grid(self):
+        screen = lv.screen_active()
+        first = screen.get_child(0)
+        right = first
+        for i in range(screen.get_child_count()):
+            tile = screen.get_child(i)
+            if tile.get_y() == first.get_y():
+                right = tile
+            icon = tile.get_child(0)
+            label = tile.get_child(1)
+            self.assertTrue(label.get_y() > icon.get_y() + icon.get_height())
+            self.assertTrue(label.get_y() + label.get_height() <= tile.get_height())
+        self.assertTrue(abs(first.get_x() - (screen.get_content_width() - right.get_x() - right.get_width())) <= 1)
+
+    def test_drawer(self):
+        topmenu.open_drawer()
+        try:
+            wait_for_render(20)
+            row = topmenu._drawer_slider.get_parent()
+            self.assertEqual(row.get_child(0).get_text(), "Brightness")
+            self.assertTrue(topmenu.drawer.get_style_pad_left(lv.PART.MAIN) > 2)
+            for button in topmenu._drawer_focusables[1:]:
+                self.assertTrue(button.get_x() + button.get_width() <= button.get_parent().get_content_width())
+        finally:
+            topmenu.close_drawer(animate=False)
+
+    def test_font_size(self):
+        saved = DisplayMetrics.width(), DisplayMetrics.height()
+        try:
+            for width, height, size in ((320, 240, 12), (240, 320, 12), (480, 320, 16), (800, 480, 20), (1024, 600, 24)):
+                DisplayMetrics.set_resolution(width, height)
+                self.assertEqual(AppearanceManager.system_font_size("auto"), size)
+                self.assertTrue(AppearanceManager.system_font_size("large") > size)
+                self.assertTrue(AppearanceManager.system_font_size("small") < size)
+        finally:
+            DisplayMetrics.set_resolution(*saved)

@@ -1,6 +1,10 @@
 Future release (next version)
 =====
 
+Builtin Apps:
+- Home, notifications and Settings adapt to the display size. Choose a smaller or larger font under Settings > Font size.
+- Home reserves two lines for app names. The notification drawer labels the brightness slider and uses larger quick controls.
+
 0.25.0
 ======
 

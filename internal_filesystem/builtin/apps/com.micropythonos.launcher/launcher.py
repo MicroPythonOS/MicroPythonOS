@@ -1,6 +1,5 @@
 import logging
 import lvgl as lv
-import math
 import time
 
 from mpos import AppearanceManager, AppManager, Activity, DeviceInfo, DisplayMetrics, add_focus_highlight
@@ -23,6 +22,7 @@ class Launcher(Activity):
         self._splash_screen = None          # temporary splash screen shown before app launch
         self._screen = None                 # the launcher's own screen object
         self._k10 = False
+        self._font_size = None
 
     def onCreate(self):
         if __debug__: logger.debug("onCreate")
@@ -37,10 +37,14 @@ class Launcher(Activity):
         main_screen = lv.obj()
         main_screen.set_style_border_width(0, lv.PART.MAIN)
         main_screen.set_style_radius(0, lv.PART.MAIN)
-        main_screen.set_pos(0, AppearanceManager.NOTIFICATION_BAR_HEIGHT)
-        main_screen.set_style_pad_hor(0, lv.PART.MAIN)
-        main_screen.set_style_pad_ver(AppearanceManager.NOTIFICATION_BAR_HEIGHT, lv.PART.MAIN)
+        gap = max(4, DisplayMetrics.min_dimension() // 40)
+        main_screen.set_style_pad_top(AppearanceManager.NOTIFICATION_BAR_HEIGHT + gap, lv.PART.MAIN)
+        main_screen.set_style_pad_bottom(gap, lv.PART.MAIN)
+        main_screen.set_style_pad_hor(gap, lv.PART.MAIN)
+        main_screen.set_style_pad_column(0, lv.PART.MAIN)
+        main_screen.set_style_pad_row(gap, lv.PART.MAIN)
         main_screen.set_flex_flow(lv.FLEX_FLOW.ROW_WRAP)
+        main_screen.set_flex_align(lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
         self._screen = main_screen
         self.setContentView(main_screen)
 
@@ -58,7 +62,8 @@ class Launcher(Activity):
         start = time.ticks_ms()
         rebuild_needed = True
 
-        if (self._last_app_list is not None and
+        font_size = AppearanceManager.system_font_size()
+        if (self._font_size == font_size and self._last_app_list is not None and
             len(self._last_app_list) == len(current_apps)):
             # element-wise compare (name, path)
             if all(a == b for a, b in zip(self._last_app_list, current_apps)):
@@ -78,11 +83,14 @@ class Launcher(Activity):
 
         # Grid parameters
         icon_size = 64
-        label_height = 24
-        width_margin = 25
-        icons_fit_width = math.floor((DisplayMetrics.width()-width_margin) / icon_size)
-        iconcont_width = int((DisplayMetrics.width()-width_margin) / icons_fit_width)
-        iconcont_height = icon_size + label_height
+        self._font_size = font_size
+        font = AppearanceManager.system_font()
+        gap = screen.get_style_pad_row(lv.PART.MAIN)
+        available = DisplayMetrics.width() - 2 * gap
+        columns = max(1, available // max(icon_size + 4, font_size * 6))
+        iconcont_width = available // columns
+        label_height = 2 * font.get_line_height() + 2
+        iconcont_height = icon_size + gap // 2 + label_height
 
         for app in AppManager.get_app_list():
             if "Launcher" in app.categories or (app.fullname != "com.micropythonos.settings.wifi" and app.fullname.startswith("com.micropythonos.settings.")):
@@ -99,6 +107,7 @@ class Launcher(Activity):
             app_cont.set_style_pad_all(0, lv.PART.MAIN)
             app_cont.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
             app_cont.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
+            app_cont.remove_flag(lv.obj.FLAG.SCROLLABLE)
             app_cont.add_flag(lv.obj.FLAG.CLICKABLE)
 
             # ----- icon ----------------------------------------------------
@@ -116,8 +125,10 @@ class Launcher(Activity):
             # ----- label ---------------------------------------------------
             label = lv.label(app_cont)
             label.set_text(app_name)
-            label.set_long_mode(lv.label.LONG_MODE.WRAP)
-            label.set_width(iconcont_width)
+            label.set_style_text_font(font, lv.PART.MAIN)
+            label.set_style_text_line_space(2, lv.PART.MAIN)
+            label.set_long_mode(lv.label.LONG_MODE.DOTS)
+            label.set_size(iconcont_width - gap, label_height)
             label.align(lv.ALIGN.BOTTOM_MID, 0, 0)
             label.set_style_text_align(lv.TEXT_ALIGN.CENTER, lv.PART.MAIN)
 
