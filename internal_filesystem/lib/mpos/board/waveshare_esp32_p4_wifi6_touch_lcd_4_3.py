@@ -28,6 +28,7 @@ import i2c
 import lcd_bus
 import lvgl as lv
 import machine
+from micropython import const
 import mpos.ui
 from drivers.display.st7701_dsi import ST7701_DSI
 import drivers.indev.gt911 as gt911
@@ -38,6 +39,9 @@ LCD_HEIGHT = 800
 LCD_ROTATION = 270   # 270 or 90: landscape (which way is up; 90 is upside down in the enclosure), 0: native portrait
 LCD_RST = 27
 LCD_BL = 26          # backlight enable, PWM dimmable, ACTIVE LOW (the BSP drives its LEDC channel inverted)
+
+DISPLAY_REFRESH_MS = const(16)
+TOUCH_POLL_MS = const(8)
 
 I2C_HOST = 0
 I2C_SDA = 7
@@ -109,6 +113,7 @@ mpos.ui.main_display = ST7701_DSI(
               180: lv.DISPLAY_ROTATION._180, 270: lv.DISPLAY_ROTATION._270}[LCD_ROTATION],
 )  # triggers lv.init()
 mpos.ui.main_display.init()
+lv.display_get_default().get_refr_timer().set_period(DISPLAY_REFRESH_MS)
 if __debug__: logger.debug("ST7701 panel ID: %s", mpos.ui.main_display.panel_id)
 
 mpos.ui.main_display.set_backlight = _set_backlight
@@ -135,6 +140,7 @@ try:
     touch_dev = i2c.I2C.Device(bus=i2c_bus, dev_id=touch_addr, reg_bits=gt911.BITS)
     indev = gt911.GT911(touch_dev)
     InputManager.register_indev(indev)
+    indev._indev_drv.get_read_timer().set_period(TOUCH_POLL_MS)
 except Exception as e:
     logger.error("GT911 init failed: %s" % (e))
 

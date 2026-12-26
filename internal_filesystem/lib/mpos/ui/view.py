@@ -15,6 +15,7 @@ screen_stack = []
 # screen load frees it through LVGL's auto_del.
 _orphan_screen = None
 
+_DEFAULT_TRANSITION_MS = 0
 _SLIDE_PICTURE_HEADROOM = 64 * 1024
 _slide_pictures = []
 
@@ -138,7 +139,7 @@ def setContentView(new_activity, new_screen):
     # Most activities slide in. One that paints its own start-up sets this to
     # 0: a zero-duration load activates the screen at once, so a progress
     # repaint during a blocking start lands on it instead of the old screen.
-    transition_ms = getattr(new_activity, "screen_transition_ms", 500)
+    transition_ms = getattr(new_activity, "screen_transition_ms", _DEFAULT_TRANSITION_MS)
     if transition_ms:
         lv.screen_load_anim(
             new_screen, lv.SCREEN_LOAD_ANIM.OVER_LEFT, transition_ms, 0, auto_del)
@@ -232,9 +233,10 @@ def finish_current_activity():
 
     close_top_layer_msgboxes()
 
-    closing_screen = screen_stack[-1][1]
+    closing_activity, closing_screen, _, _ = screen_stack[-1]
+    transition_ms = getattr(closing_activity, "screen_transition_ms", _DEFAULT_TRANSITION_MS)
     picture = None
-    if closing_screen and closing_screen == lv.screen_active():
+    if transition_ms and closing_screen and closing_screen == lv.screen_active():
         try:
             picture = _snapshot_for_slide(closing_screen)
         except Exception as e:
@@ -253,7 +255,8 @@ def finish_current_activity():
     if __debug__: logger.debug("finish_current_activity got %s, %s, %s, %s", prev_activity, prev_screen, prev_focusgroup, prev_focused)
     # auto_del below deletes the screen just popped, so it is no longer orphaned.
     _orphan_screen = None
-    lv.screen_load_anim(prev_screen, lv.SCREEN_LOAD_ANIM.OVER_RIGHT, 500, 0, True)
+    animation = lv.SCREEN_LOAD_ANIM.OVER_RIGHT if transition_ms else lv.SCREEN_LOAD_ANIM.NONE
+    lv.screen_load_anim(prev_screen, animation, transition_ms or 0, 0, True)
     _drop_keys_pressed_on_the_previous_screen()
 
     default_group = lv.group_get_default()

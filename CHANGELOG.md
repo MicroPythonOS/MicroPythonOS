@@ -1,6 +1,12 @@
 Future release (next version)
 =====
 
+Builtin Apps:
+- Home displays the app icon immediately and starts loading without a fixed half-second wait. App navigation, the status bar and the notification drawer no longer slide by default.
+
+Board Support:
+- The Waveshare ESP32-P4 4.3-inch display checks for touches every 8 ms and refreshes changed content every 16 ms. GT911 polling reuses idle buffers.
+
 0.25.0
 ======
 

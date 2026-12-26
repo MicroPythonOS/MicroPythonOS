@@ -61,9 +61,7 @@ class FakeGT911:
         self._touch_points = []
         self._multi_touch_active = False
         self._indev_drv = FakeIndevDrv()
-        self._GT911__x = 0
-        self._GT911__y = 0
-        self._GT911__last_state = 0
+        self._last_coords = (self.RELEASED, 0, 0)
 
     def _read_reg(self, reg, num_bytes=None, buf=None):
         status, points = self.reports[0]
@@ -88,6 +86,37 @@ class FakeGT911:
 
 
 class TestGT911MultiTouch(unittest.TestCase):
+    def test_idle_polls_reuse_last_report_until_release(self):
+        fake = FakeGT911()
+        fake.reports = [(0x81, [(None, 50, 60)]), (0, [])]
+        pressed = gt911.GT911._get_coords(fake)
+        self.assertEqual(pressed, (fake.PRESSED, 50, 60))
+        self.assertTrue(gt911.GT911._get_coords(fake) is pressed)
+        fake.reports = [(0x80, [])]
+        released = gt911.GT911._get_coords(fake)
+        self.assertEqual(released, (fake.RELEASED, 50, 60))
+        fake.reports = [(0, [])]
+        self.assertTrue(gt911.GT911._get_coords(fake) is released)
+
+    def test_idle_after_multitouch_does_not_repeat_a_press(self):
+        fake = FakeGT911()
+        fake.reports = [
+            (0x81, [(None, 50, 60)]),
+            (0x82, [(None, 50, 60), (None, 70, 90)]),
+            (0, []),
+        ]
+        self.assertEqual(gt911.GT911._get_coords(fake), (fake.PRESSED, 50, 60))
+        self.assertTrue(gt911.GT911._get_coords(fake) is None)
+        self.assertTrue(gt911.GT911._get_coords(fake) is None)
+        fake.reports = [(0x81, [(None, 70, 90)]), (0, [])]
+        self.assertTrue(gt911.GT911._get_coords(fake) is None)
+        self.assertEqual(gt911.GT911.get_touch_count(fake), 1)
+        self.assertTrue(gt911.GT911._get_coords(fake) is None)
+        fake.reports = [(0x80, [])]
+        self.assertTrue(gt911.GT911._get_coords(fake) is None)
+        fake.reports = [(0, [])]
+        self.assertEqual(gt911.GT911._get_coords(fake), (fake.RELEASED, 50, 60))
+
     def test_two_points_suppress_pointer_events(self):
         fake = FakeGT911()
         fake.reports = [(0x82, [(None, 100, 100), (None, 140, 120)])]
