@@ -58,6 +58,7 @@ spi_bus = SPI.Bus(
 )
 
 # Would be better to do this only when the LoRa app starts:
+lora_spi_device = None
 try:
     # Hardware CS on GPIO 45: the SX1262 driver sends each command and its data
     # as one spi.write_readinto() call, so the SPI hardware asserts CS for the
@@ -72,14 +73,6 @@ try:
 except Exception as e:
     import sys
     sys.print_exception(e)
-else:
-    from drivers.lora.sx1262 import SX1262
-    rf_sw = Pin(46, Pin.OUT)
-    rf_sw.value(1)
-    if __debug__: logger.debug("RF_SW set to HIGH") # Logic high level means enable receiver mode
-    sx = SX1262(lora_spi_device, 40, 11, 41, None) # reset pin is actually driven by CH32 Expander but expects a value so set to 11 (IR receiver) here for now
-    from mpos import LoRaManager
-    LoRaManager.radioChip = sx
 
 display_bus = lcd_bus.SPIBus(
     spi_bus=spi_bus,
@@ -154,6 +147,26 @@ BatteryManager.read_battery_voltage = lambda force_refresh=False, raw_adc_value=
 expander.config = 0x01 # 3v3 aux on + LCD off + Lora Off
 time.sleep_ms(100)
 expander.config = 0x13 # 3v3 aux + LCD on + Lora on
+
+if lora_spi_device is not None:
+    try:
+        from mpos.lora_spi import make_radio
+        from mpos import LoRaManager
+        rf_sw = Pin(46, Pin.OUT)
+        rf_sw.value(1)
+        if __debug__: logger.debug("RF_SW set to HIGH") # Logic high level means enable receiver mode
+        # Construct after the CH32 releases LoRa reset; the upstream driver talks to the
+        # chip in its constructor. Reset=None: the CH32 expander drives the reset pin.
+        LoRaManager.radioChip = make_radio(
+            lora_spi_device,
+            irq=40,
+            busy=41,
+            reset=None,
+            dio2_rf_sw=False,
+            tcxo_millivolts=int(LoRaManager.tcxoVoltage * 1000),
+        )
+    except Exception as e:
+        logger.warning("Fri3d 2026 LoRa init failed: %s", e)
 
 # see ./lvgl_micropython/api_drivers/py_api_drivers/frozen/display/display_driver_framework.py
 mpos.ui.main_display = st7789.ST7789(

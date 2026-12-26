@@ -70,5 +70,4 @@ test-board-detection-host: ## Run board detection host regressions without hardw
 
 .PHONY: test-sx1262-host
 test-sx1262-host: ## Run SX1262 LoRa driver host regressions without hardware
-	python3 tests/cpython_sx1262.py
 	python3 tests/cpython_lora_spi.py
