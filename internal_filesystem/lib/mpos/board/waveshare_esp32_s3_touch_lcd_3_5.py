@@ -128,6 +128,11 @@ try:
 except Exception as e:
     logger.error("AXP2101 init failed: %s" % (e))
 
+
+def power_off():
+    pmu.shutdown()
+
+
 # === SENSOR HARDWARE ===
 # QMI8658 IMU on the shared I2C bus. Mounted position needs on-hardware
 # verification; FACING_EARTH matches the LCD-2 which uses the same IMU.
