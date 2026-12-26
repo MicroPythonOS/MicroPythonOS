@@ -9,6 +9,11 @@ from .appearance_manager import AppearanceManager
 
 logger = logging.getLogger(__name__)
 
+BACK_SWIPE_KEY = "back_swipe_percent"
+BACK_SWIPE_PERCENTAGES = ("5", "10", "15", "20", "25")
+DEFAULT_BACK_SWIPE_PERCENT = "10"
+back_swipe_percent = int(DEFAULT_BACK_SWIPE_PERCENT)
+
 downbutton = None
 backbutton = None
 back_rect = None
@@ -74,6 +79,10 @@ def _passthrough_click(x, y, indev):
         except LvReferenceError as e:
             logger.error("Object to click is gone: %s", e)
 
+def set_back_swipe_percent(value):
+    global back_swipe_percent
+    back_swipe_percent = int(value if value in BACK_SWIPE_PERCENTAGES else DEFAULT_BACK_SWIPE_PERCENT)
+
 def _back_swipe_cb(event):
     global backbutton, back_start_y, back_start_x, backbutton_visible
     event_code = event.get_code()
@@ -84,28 +93,26 @@ def _back_swipe_cb(event):
     indev.get_point(point)
     x = point.x
     y = point.y
-    dx = abs(x - back_start_x)
-    dy = abs(y - back_start_y)
     if event_code == lv.EVENT.PRESSED:
         back_start_y = y
         back_start_x = x
-    elif event_code == lv.EVENT.PRESSING:
-        should_show = not is_short_movement(dx, dy)
-        if should_show != backbutton_visible:
-            backbutton_visible = should_show
-            WidgetAnimator.smooth_show(backbutton) if should_show else WidgetAnimator.smooth_hide(backbutton)
-        backbutton.set_pos(round(x / 10), back_start_y)
-    elif event_code == lv.EVENT.PRESS_LOST:
-        if backbutton_visible:
-            backbutton_visible = False
-            WidgetAnimator.smooth_hide(backbutton)
-    elif event_code == lv.EVENT.RELEASED:
-        if backbutton_visible:
-            backbutton_visible = False
-            WidgetAnimator.smooth_hide(backbutton)
-        if x > DisplayMetrics.width() / 5:
+        return
+    dx = x - back_start_x
+    dy = abs(y - back_start_y)
+    ready = dx >= short_movement_threshold and dx > dy and dx * 100 >= DisplayMetrics.width() * back_swipe_percent
+    should_show = event_code == lv.EVENT.PRESSING and ready
+    if should_show != backbutton_visible:
+        backbutton_visible = should_show
+        if should_show:
+            backbutton.remove_flag(lv.obj.FLAG.HIDDEN)
+        else:
+            backbutton.add_flag(lv.obj.FLAG.HIDDEN)
+    if should_show:
+        backbutton.set_pos(x // 10, back_start_y)
+    if event_code == lv.EVENT.RELEASED:
+        if ready:
             back_screen()
-        elif is_short_movement(dx, dy):
+        elif is_short_movement(abs(dx), dy):
             _passthrough_click(x, y, indev)
 
 def _top_swipe_cb(event):
@@ -153,7 +160,11 @@ def _top_swipe_cb(event):
             _passthrough_click(x, y, indev)
 
 def handle_back_swipe():
-    global backbutton, back_rect
+    global backbutton, back_rect, backbutton_visible
+    from ..shared_preferences import SharedPreferences
+    prefs = SharedPreferences("com.micropythonos.settings")
+    set_back_swipe_percent(prefs.get_string(BACK_SWIPE_KEY, DEFAULT_BACK_SWIPE_PERCENT))
+    backbutton_visible = False
     _delete_gesture_objects(back_rect, backbutton)
     rect = lv.obj(lv.layer_top())
     back_rect = rect

@@ -7,6 +7,7 @@ Board Support:
 - Waveshare ESP32-S3-Touch-LCD-3.5: the power button in the drawer switches the board off, and PWR starts it again. Before, only RESET could wake it.
 
 Frameworks:
+- Navigation: Settings lets you choose how far to swipe from the left edge to go back. The default is 10% of the screen width. The arrow appears when you can release to go back.
 - Navigation: the Home button frees the images of the screens it closes. Before, every press kept the launcher's previous icons in LVGL's image cache, about 180 KB with 15 apps installed, until the cache was full (3.6 MB).
 - Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
 - WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.

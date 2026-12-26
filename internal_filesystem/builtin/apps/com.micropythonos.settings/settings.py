@@ -3,6 +3,7 @@ import logging
 
 from mpos import Activity, AppearanceManager, AppManager, AudioManager, InputManager, Intent, NumberFormat, SettingsActivity, TimeZone, USBManager
 from mpos.notification_manager import DEFAULT_NOTIFICATION_SOUND, NOTIFICATION_SOUND_OPTIONS, NotificationManager
+from mpos.ui import gesture_navigation
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,14 @@ class Settings(SettingsActivity):
                 "placeholder": "Input/output devices",
             },
             # Basic settings, alphabetically:
+            {
+                "title": "Back swipe distance",
+                "key": gesture_navigation.BACK_SWIPE_KEY,
+                "ui": "radiobuttons",
+                "ui_options": [(value + "% of screen width", value) for value in gesture_navigation.BACK_SWIPE_PERCENTAGES],
+                "default_value": gesture_navigation.DEFAULT_BACK_SWIPE_PERCENT,
+                "changed_callback": gesture_navigation.set_back_swipe_percent,
+            },
             {"title": "Haptic feedback", "key": "haptic_feedback", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "off", "should_show": InputManager.has_haptic_feedback()},
             {"title": "Light/Dark Theme", "key": "theme_light_dark", "ui": "radiobuttons", "ui_options":  [("Light", "light"), ("Dark", "dark")], "changed_callback": self.theme_changed},
             {"title": "Notification", "key": "notification_sound", "ui": "radiobuttons", "ui_options": NOTIFICATION_SOUND_OPTIONS, "default_value": DEFAULT_NOTIFICATION_SOUND, "selected_callback": NotificationManager.preview_sound},
