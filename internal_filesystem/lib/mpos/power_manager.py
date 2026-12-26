@@ -103,6 +103,8 @@ class PowerManager:
         display_control, levels = PowerManager._detect_display(backend)
         PowerManager._display_control = display_control
         PowerManager._levels = levels
+        if display_control:
+            PowerManager._apply_backlight(PowerManager._user_brightness)
 
     @staticmethod
     def start_policy():

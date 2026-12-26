@@ -81,13 +81,20 @@ class PowerManagerTestCase(unittest.TestCase):
 
 class TestDetection(PowerManagerTestCase):
 
-    def test_probes_levels_and_restores_brightness(self):
-        backend = FakeBackend(level=80)
+    def test_probes_levels_and_applies_saved_brightness(self):
+        self._write_prefs({"display_brightness": 80})
+        backend = FakeBackend(level=40)
         PowerManager.init(backend=backend)
         self.assertTrue(PowerManager.has_display_control())
         self.assertTrue(PowerManager.has_levels())
         self.assertEqual(backend.level, 80)
-        self.assertEqual(backend.calls, [30, 80])
+        self.assertEqual(backend.calls, [30, 40, 80])
+
+    def test_applies_default_brightness_when_not_saved(self):
+        backend = FakeBackend(level=30)
+        PowerManager.init(backend=backend)
+        self.assertEqual(backend.level, 100)
+        self.assertEqual(backend.calls, [30, 30, 100])
 
     def test_onoff_pin_has_control_but_no_levels(self):
         backend = FakeBackend(level=1, mode="onoff")
