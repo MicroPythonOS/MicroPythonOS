@@ -284,10 +284,13 @@ class LoRaTcxoTests(unittest.TestCase):
     def test_t_deck_sets_1v8_tcxo(self):
         source = (ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text()
         self.assertIn("LoRaManager.tcxoVoltage = 1.8", source)
+        self.assertIn("tcxo_millivolts=int(LoRaManager.tcxoVoltage * 1000)", source)
 
-    def test_lora_chat_uses_board_tcxo(self):
+    def test_lora_chat_configures_through_upstream_api(self):
         source = (ROOT / "internal_filesystem/apps/com.micropythonos.lora_chat/lora_chat.py").read_text()
-        self.assertIn("self.lora_device.begin(freq=869.450, bw=62.5, sf=10, cr=8, syncWord=0x12, preambleLength=8, implicit=False, crcOn=True, tcxoVoltage=LoRaManager.tcxoVoltage,", source)
+        self.assertIn("self.lora_device.configure({", source)
+        self.assertIn('"freq_khz": 869450', source)
+        self.assertNotIn("drivers.lora.sx1262", source)
 
 
 class BoardFileTests(unittest.TestCase):
@@ -322,8 +325,11 @@ class BoardFileTests(unittest.TestCase):
         cs = next(k.value for k in lora_device.keywords if k.arg == "cs")
         self.assertIsInstance(cs, ast.Name)
         self.assertEqual(cs.id, "RADIO_CS")
-        radio = next(call for call in calls if isinstance(call.func, ast.Name) and call.func.id == "SX1262")
-        self.assertIsNone(ast.literal_eval(radio.args[4]))
+        radio = next(call for call in calls if isinstance(call.func, ast.Name) and call.func.id == "make_radio")
+        kwargs = {k.arg: k.value for k in radio.keywords}
+        self.assertEqual(kwargs["irq"].id, "RADIO_DIO1")
+        self.assertEqual(kwargs["busy"].id, "RADIO_BUSY")
+        self.assertEqual(kwargs["reset"].id, "RADIO_RST")
 
     def test_detection_runs_before_t_watch_and_t_display_probes(self):
         source = (ROOT / "internal_filesystem/lib/mpos/main.py").read_text()

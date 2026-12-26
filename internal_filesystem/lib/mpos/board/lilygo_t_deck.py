@@ -198,17 +198,24 @@ BatteryManager.init_adc(BATTERY_ADC, adc_to_voltage)
 
 # === LORA (SX1262, shares the display's SPI bus) ===
 try:
-    # cs=RADIO_CS: the SPI hardware asserts CS for each transfer and the driver sends
-    # each command as one transfer (cs_pin None below), so a display flush on this
-    # shared bus cannot land between a command's bytes.
+    # cs=RADIO_CS: the SPI hardware asserts CS for each transfer and the adapter sends
+    # each command as one transfer, so a display flush on this shared bus cannot land
+    # between a command's bytes.
     lora_spi_device = machine.SPI.Device(
         spi_bus=spi_bus, freq=8000000, cs=RADIO_CS, polarity=0, phase=0,
         firstbit=machine.SPI.Device.MSB, bits=8,
     )
-    from drivers.lora.sx1262 import SX1262
+    from mpos.lora_spi import make_radio
     from mpos import LoRaManager
-    LoRaManager.radioChip = SX1262(lora_spi_device, RADIO_DIO1, RADIO_RST, RADIO_BUSY, None)
     LoRaManager.tcxoVoltage = 1.8  # the radio will not tune with a higher or lower TCXO supply
+    LoRaManager.radioChip = make_radio(
+        lora_spi_device,
+        irq=RADIO_DIO1,
+        busy=RADIO_BUSY,
+        reset=RADIO_RST,
+        dio2_rf_sw=True,
+        tcxo_millivolts=int(LoRaManager.tcxoVoltage * 1000),
+    )
 except Exception as error:
     logger.warning("T-Deck LoRa init failed: %s", error)
 
