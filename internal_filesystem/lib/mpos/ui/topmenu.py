@@ -5,6 +5,7 @@ import lvgl as lv
 import mpos.time
 import mpos.shared_preferences
 from ..battery_manager import BatteryManager
+from ..power_manager import PowerManager
 from .display_metrics import DisplayMetrics
 from .appearance_manager import AppearanceManager
 from .input_manager import InputManager
@@ -500,10 +501,7 @@ def create_drawer():
     brightness_row.set_flex_flow(lv.FLEX_FLOW.COLUMN)
     brightness_row.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
 
-    prefs = mpos.shared_preferences.SharedPreferences("com.micropythonos.settings")
-    brightness_int = prefs.get_int("display_brightness", 100)
-    if mpos.ui.main_display:
-        mpos.ui.main_display.set_backlight(brightness_int)
+    brightness_int = PowerManager.get_user_brightness()
 
     global _drawer_slider
     slider = lv.slider(brightness_row)
@@ -518,16 +516,10 @@ def create_drawer():
 
     def brightness_slider_changed(e):
         brightness_int = slider.get_value()
-        if mpos.ui.main_display:
-            mpos.ui.main_display.set_backlight(brightness_int)
+        PowerManager.set_user_brightness(brightness_int, persist=False)
     def brightness_slider_released(e):
         brightness_int = slider.get_value()
-        prefs = mpos.shared_preferences.SharedPreferences("com.micropythonos.settings")
-        old_brightness_int = prefs.get_int("display_brightness")
-        if old_brightness_int != brightness_int:
-            editor = prefs.edit()
-            editor.put_int("display_brightness", brightness_int)
-            editor.commit()
+        PowerManager.set_user_brightness(brightness_int)
     slider.add_event_cb(brightness_slider_changed, lv.EVENT.VALUE_CHANGED, None)
     slider.add_event_cb(brightness_slider_released, lv.EVENT.RELEASED, None)
     slider.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
@@ -629,28 +621,7 @@ def create_drawer():
     poweroff_label.set_text(lv.SYMBOL.POWER)
     poweroff_label.center()
     def poweroff_cb(e):
-        if __debug__: logger.debug("Power off action...")
-        from .view import remove_and_stop_current_activity
-        remove_and_stop_current_activity()
-        import sys
-        if sys.platform == "esp32":
-            import machine
-            # Give the board definition a chance to cut its own power
-            # (e.g. release a battery power latch) before deep sleep.
-            try:
-                from .. import DeviceInfo
-                board_mod = sys.modules.get("mpos.board." + DeviceInfo.get_hardware_id())
-                if hasattr(board_mod, "power_off"):
-                    board_mod.power_off()
-            except Exception as ex:
-                logger.warning("board power_off hook: %s", ex)
-            if __debug__: logger.debug("Entering deep sleep...")
-            machine.deepsleep()
-        else:
-            import mpos ; mpos.TaskManager.stop()
-            lv.deinit()
-            import os
-            os.system("kill $PPID")
+        PowerManager.power_off()
     poweroff_btn.add_event_cb(poweroff_cb, lv.EVENT.CLICKED, None)
     poweroff_btn.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     _register_focus_callbacks(poweroff_btn)

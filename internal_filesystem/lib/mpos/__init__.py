@@ -35,6 +35,7 @@ from .lights import LightsManager
 # Battery manager (imported early for UI dependencies)
 from .battery_manager import BatteryManager
 from .ble_manager import BLEManager, GattClient, GattServer, ScanResult
+from .power_manager import PowerManager
 from .webserver.webserver import WebServer
 from .notification_manager import NotificationManager, Notification
 
@@ -101,7 +102,7 @@ __all__ = (
     "logcat", "clear_log",
     "SDCardManager", "SharedPreferences",
     "ConnectivityManager", "DownloadManager", "WifiService", "AudioManager", "Intent",
-    "ActivityNavigator", "AppManager", "TaskManager", "CameraManager", "BatteryManager", "WebServer",
+    "ActivityNavigator", "AppManager", "TaskManager", "CameraManager", "BatteryManager", "PowerManager", "WebServer",
     "NotificationManager", "Notification",
     "LoRaManager", "IRManager", "GPSManager", "DeviceManager", "LightsManager",
     "BLEManager", "GattServer", "GattClient", "ScanResult",

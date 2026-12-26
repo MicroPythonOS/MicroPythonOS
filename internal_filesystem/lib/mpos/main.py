@@ -18,7 +18,7 @@ import mpos
 import mpos.ui
 import mpos.ui.topmenu
 
-from mpos import AppearanceManager, AppManager, BuildInfo, DeviceInfo, DisplayMetrics, SharedPreferences, TaskManager
+from mpos import AppearanceManager, AppManager, BuildInfo, DeviceInfo, DisplayMetrics, PowerManager, SharedPreferences, TaskManager
 
 logger = logging.getLogger(__name__)
 
@@ -455,6 +455,8 @@ if lv.display_get_default() is None:
     # otherwise dereference a NULL display and panic the chip into a reboot
     # loop, with no REPL to debug from.
     raise RuntimeError("Board file mpos.board.%s registered no display, exit initialization!" % board)
+
+PowerManager.init()
 
 # Allow LVGL M:/path/to/file or M:relative/path/to/file to work for image set_src etc
 import mpos.fs_driver

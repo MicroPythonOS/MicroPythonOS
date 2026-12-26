@@ -184,6 +184,7 @@ mpos.ui.main_display.set_power(True)
 mpos.ui.main_display.set_backlight(100)
 mpos.ui.main_display.set_color_inversion(True)
 mpos.ui.main_display.set_backlight = lambda percent: setattr(expander, "lcd_brightness", percent)
+mpos.ui.main_display.get_backlight = lambda: expander.lcd_brightness
 
 # Touch handling:
 # touch pad interrupt TP Int is on ESP.IO13

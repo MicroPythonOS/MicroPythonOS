@@ -4,6 +4,7 @@ import unittest
 import lvgl as lv
 
 from mpos import AppManager, DeviceInfo
+from mpos import power_manager
 from mpos.testing.mocks import create_mock_module
 from mpos.ui import topmenu
 
@@ -28,14 +29,14 @@ class TestDrawerPowerButton(unittest.TestCase):
     def setUp(self):
         self.calls = []
         self.hardware_id = DeviceInfo.hardware_id
-        self.logger = topmenu.logger
+        self.logger = power_manager.logger
         self.modules = {name: sys.modules.get(name) for name in ("sys", "machine", BOARD_MODULE)}
         DeviceInfo.set_hardware_id(BOARD)
-        topmenu.logger = FakeLogger()
+        power_manager.logger = FakeLogger()
 
     def tearDown(self):
         self._restore_modules()
-        topmenu.logger = self.logger
+        power_manager.logger = self.logger
         DeviceInfo.set_hardware_id(self.hardware_id)
         AppManager.restart_launcher()
 
@@ -69,7 +70,7 @@ class TestDrawerPowerButton(unittest.TestCase):
         self._press_power(create_mock_module(
             BOARD_MODULE, power_off=lambda: self.calls.append("power_off")))
         self.assertEqual(self.calls, ["power_off", "deepsleep"])
-        self.assertEqual(topmenu.logger.warnings, [])
+        self.assertEqual(power_manager.logger.warnings, [])
 
     def test_sleeps_and_warns_when_the_board_hook_fails(self):
         def power_off():
@@ -77,18 +78,18 @@ class TestDrawerPowerButton(unittest.TestCase):
 
         self._press_power(create_mock_module(BOARD_MODULE, power_off=power_off))
         self.assertEqual(self.calls, ["deepsleep"])
-        self.assertEqual(len(topmenu.logger.warnings), 1)
-        self.assertIn("no answer from the power chip", topmenu.logger.warnings[0])
+        self.assertEqual(len(power_manager.logger.warnings), 1)
+        self.assertIn("no answer from the power chip", power_manager.logger.warnings[0])
 
     def test_sleeps_when_the_board_has_no_hook(self):
         self._press_power(create_mock_module(BOARD_MODULE))
         self.assertEqual(self.calls, ["deepsleep"])
-        self.assertEqual(topmenu.logger.warnings, [])
+        self.assertEqual(power_manager.logger.warnings, [])
 
     def test_sleeps_when_there_is_no_board_module(self):
         self._press_power()
         self.assertEqual(self.calls, ["deepsleep"])
-        self.assertEqual(topmenu.logger.warnings, [])
+        self.assertEqual(power_manager.logger.warnings, [])
 
 
 if __name__ == "__main__":
