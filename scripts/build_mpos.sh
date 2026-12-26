@@ -914,6 +914,13 @@ elif [ "$target" == "unix" -o "$target" == "macOS" ]; then
 	echo "Applying lvgl_micropython unix dynamic-link patch..."
 	apply_patch "$codebasedir"/lvgl_micropython "$codebasedir"/patches/unix_desktop_dynamic.patch
 
+	# select.poll() crashed the desktop binary when a 5th socket was polled
+	# together with an object that has no file descriptor, such as a TLS socket.
+	# Only the unix port compiles this code (it keeps file descriptors in an
+	# array for the system's poll()); ESP32 builds don't have it.
+	echo "Applying unix poll patch for objects without a file descriptor..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_poll_objects_without_fd.patch
+
 	# If it's still running, kill it, otherwise "text file busy"
 	pkill -9 -f /lvgl_micropy_unix
 	# LV_CFLAGS are passed to USER_C_MODULES (compiler flags only, no linker flags)
