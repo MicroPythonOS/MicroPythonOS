@@ -3,6 +3,7 @@ Future release (next version)
 
 Board Support:
 - Waveshare ESP32-S3-Touch-LCD-3.5: no more click before a sound. The audio codec's master clock keeps running, because the codec clicks when it starts again after a pause.
+- Waveshare ESP32-S3-Touch-LCD-3.5: no longer starts up as a LilyGO T-Deck after a restart in which its camera holds GPIO18 low. Board detection asks again before it believes that an I2C device answered.
 
 0.25.0
 ======
