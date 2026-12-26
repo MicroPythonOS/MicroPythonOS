@@ -9,6 +9,9 @@ Frameworks:
 - Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
 - WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.
 
+Testing:
+- `test_webserver.py`, `test_multi_connect.py` and `test_multi_websocket_with_bad_ones.py` wait until their thread has left the asyncio event loop. Before, the thread could still be in it when the OS resumed the same loop, and the desktop binary crashed (SIGSEGV) after the test had passed; the web server test did so in about half of the runs on macOS.
+
 0.25.0
 ======
 
