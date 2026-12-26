@@ -186,22 +186,35 @@ def make_radio(
     from lora import SX1262
 
     adapter = LoraSPIAdapter(spi_device)
+    irq_pin = _pin(irq, machine, machine.Pin.IN)
+    busy_pin = _pin(busy, machine, machine.Pin.IN)
+    reset_pin = _pin(reset, machine, machine.Pin.OUT)
 
     class _HardwareCSRadio(SX1262):
         def __init__(self):
             self._command_lock = _CommandLock()
+            self._init_radio()
+
+        def _init_radio(self):
             super().__init__(
                 spi=adapter,
                 cs=adapter.cs,
-                busy=_pin(busy, machine, machine.Pin.IN),
-                dio1=_pin(irq, machine, machine.Pin.IN),
+                busy=busy_pin,
+                dio1=irq_pin,
                 dio2_rf_sw=dio2_rf_sw,
                 dio3_tcxo_millivolts=tcxo_millivolts,
                 dio3_tcxo_start_time_us=tcxo_start_time_us,
-                reset=_pin(reset, machine, machine.Pin.OUT),
+                reset=reset_pin,
                 lora_cfg=lora_cfg,
                 ant_sw=ant_sw,
             )
+
+        def reinit(self):
+            # Re-run the constructor setup after an external hardware reset (for example
+            # the Fri3d CH32 expander resetting the radio) cleared the chip's configuration.
+            with self._command_lock:
+                adapter.abort()
+                self._init_radio()
 
         def _cmd(self, *args, **kwargs):
             with self._command_lock:

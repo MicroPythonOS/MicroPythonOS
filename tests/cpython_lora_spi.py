@@ -324,6 +324,31 @@ class RadioTests(unittest.TestCase):
         finally:
             AdapterTests._restore(self, saved)
 
+    def test_reinit_reapplies_constructor_setup_and_aborts_partial_command(self):
+        harness = make_harness()
+        events, state, module, fake_spi, saved = harness
+        try:
+            radio = self.make_radio(harness)
+            initial = [e for e in events if e[0] == "xfer"]
+            self.assertTrue(initial)
+            events.clear()
+            radio._configured = True
+            radio._rx = True
+            radio._spi.cs(0)
+            radio._spi.write_readinto(bytearray(b"\x80\x00"), bytearray(2))
+
+            radio.reinit()
+
+            reinit_xfers = [e for e in events if e[0] == "xfer"]
+            self.assertEqual(reinit_xfers, initial)
+            self.assertFalse(radio._configured)
+            self.assertFalse(radio._rx)
+            events.clear()
+            radio._cmd("BB", 0x80, 0x00)
+            self.assertEqual([e for e in events if e[0] == "xfer"], [("xfer", b"\x80\x00")])
+        finally:
+            AdapterTests._restore(self, saved)
+
     def test_commands_from_two_threads_wait_for_each_other(self):
         harness = make_harness()
         events, state, module, fake_spi, saved = harness
