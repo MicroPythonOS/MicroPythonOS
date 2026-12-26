@@ -60,15 +60,13 @@ spi_bus = SPI.Bus(
 # Would be better to do this only when the LoRa app starts:
 lora_spi_device = None
 try:
-    # Hardware CS on GPIO 45: the SX1262 driver sends each command and its data
-    # as one spi.write_readinto() call, so the SPI hardware asserts CS for the
-    # whole frame. With CS driven from Python, a display refresh could still be
-    # scheduled between cs.value(0) and the transfer (and, before that change,
-    # between every byte of the command), shifting display bytes into the
-    # radio. The BUSY wait stays outside the CS span (PR #222).
-    # 8 MHz, not 16 MHz: a one-shot GetPacketType transfer misreads its payload
-    # at 16 MHz on this board (the byte-wise path was fine because every byte
-    # got its own transaction), which makes begin() fail in setSyncWord().
+    # Hardware CS on GPIO 45: the SPI hardware asserts CS for each transfer and the
+    # adapter coalesces each SX1262 command into one transfer, so a display refresh on
+    # the shared bus cannot land inside a command. The BUSY wait stays outside the CS
+    # span (PR #222).
+    # 8 MHz, not 16 MHz: a one-shot GetPacketType transfer misreads its payload at
+    # 16 MHz on this board (the byte-wise path was fine because every byte got its own
+    # transaction).
     lora_spi_device = SPI.Device(spi_bus=spi_bus, freq=8000000, cs=45, polarity=0, phase=0, firstbit=SPI.Device.MSB, bits=8)
 except Exception as e:
     import sys

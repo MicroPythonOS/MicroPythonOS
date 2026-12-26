@@ -1,10 +1,11 @@
 # Adapter between MicroPythonOS's SPI.Device API and the upstream lora SX126x driver.
 #
-# The radio shares its SPI bus with the display (and SD card). The SPI.Device is created
-# with hardware chip select, so each write_readinto() is one chip-select-asserted
-# transaction and a display flush can never land inside a command. Upstream _cmd() splits
-# command plus FIFO payload into separate write_readinto()/write()/readinto() calls, so
-# this adapter buffers those calls between _cs(0)/_cs(1) and sends them as one transfer.
+# The adapter expects an SPI.Device configured with hardware chip select, as the board
+# files do: each write_readinto() is then one chip-select-asserted transaction. Upstream
+# _cmd() splits command plus FIFO payload into separate write_readinto()/write()/readinto()
+# calls, so this adapter buffers those calls between _cs(0)/_cs(1) and sends them as one
+# transfer. On boards where the radio shares its SPI bus with another peripheral (for
+# example the display), that keeps the other peripheral's transfer out of a radio command.
 
 try:
     from _thread import allocate_lock as _allocate_lock
@@ -29,9 +30,9 @@ except ImportError:
 
 
 # Upstream _wakeup() holds CS low for 20 us without clocking SPI. With hardware CS the
-# pulse has to be an actual transfer; 40 fill bytes take 40 us at the 8 MHz radio clock.
-# 0xFF rather than NOP 0x00: long zero-filled transfers were measured to leave the radio
-# unable to enter RX on the Fri3d 2026, while 0xFF does not.
+# pulse has to be an actual transfer; 40 fill bytes give ~40 us at the 8 MHz clock the
+# board files use. Use 0xFF rather than NOP 0x00: a 40-byte 0x00-filled transfer was
+# measured on Fri3d 2026 to leave the radio unable to enter RX, while 0xFF does not.
 _WAKEUP_BYTES = 40
 _WAKEUP_FILL = 0xFF
 
