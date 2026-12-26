@@ -29,8 +29,11 @@ except ImportError:
 
 
 # Upstream _wakeup() holds CS low for 20 us without clocking SPI. With hardware CS the
-# pulse has to be an actual transfer; 40 NOP bytes take 40 us at the 8 MHz radio clock.
-_WAKEUP_NOP_BYTES = 40
+# pulse has to be an actual transfer; 40 fill bytes take 40 us at the 8 MHz radio clock.
+# 0xFF rather than NOP 0x00: long zero-filled transfers were measured to leave the radio
+# unable to enter RX on the Fri3d 2026, while 0xFF does not.
+_WAKEUP_BYTES = 40
+_WAKEUP_FILL = 0xFF
 
 
 class _CommandLock:
@@ -115,7 +118,9 @@ class LoraSPIAdapter:
         read_tasks = self._read_tasks
         try:
             if not self._has_ops:
-                tx = bytearray(_WAKEUP_NOP_BYTES)
+                tx = bytearray(_WAKEUP_BYTES)
+                for i in range(_WAKEUP_BYTES):
+                    tx[i] = _WAKEUP_FILL
                 rx = bytearray(len(tx))
                 self._dev.write_readinto(tx, rx)
                 return

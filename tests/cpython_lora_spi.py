@@ -301,7 +301,8 @@ class RadioTests(unittest.TestCase):
             radio._cmd("BB", 0x80, 0x00)
 
             xfers = [e for e in events if e[0] == "xfer"]
-            self.assertEqual(xfers[0], ("xfer", bytes(module._WAKEUP_NOP_BYTES)))
+            wake = bytes([module._WAKEUP_FILL] * module._WAKEUP_BYTES)
+            self.assertEqual(xfers[0], ("xfer", wake))
             self.assertEqual(xfers[-1], ("xfer", b"\x80\x00"))
         finally:
             AdapterTests._restore(self, saved)
