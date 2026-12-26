@@ -223,6 +223,14 @@ static int core_quit_requested(void) {
     return finished || libc || platform;
 }
 
+// mpos_printf.c's fflush() calls this in a core build (Doom's core_libc.c
+// provides it there). Duke's file writes go straight through the host file
+// callbacks, so there is nothing to flush.
+int mpos_core_fflush(void *stream) {
+    (void)stream;
+    return 0;
+}
+
 __attribute__((section(".core_entry")))
 const mpos_core_entry_t mpos_core_entry = {
     .abi_version = MPOS_CORE_ABI_VERSION,

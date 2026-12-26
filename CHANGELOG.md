@@ -6,12 +6,16 @@ Board Support:
 - Waveshare ESP32-S3-Touch-LCD-3.5: no longer starts up as a LilyGO T-Deck after a restart in which its camera holds GPIO18 low. Board detection asks again before it believes that an I2C device answered.
 - Waveshare ESP32-S3-Touch-LCD-3.5: the power button in the drawer switches the board off, and PWR starts it again. Before, only RESET could wake it.
 
+Build:
+- `mpy_ld` accepts RISC-V `.srodata` sections, so the ESP32-P4 native modules of Doom and Duke Nukem 3D can link the Debian `riscv64-unknown-elf` toolchain's PC-relative `libgcc`; the Espressif toolchain's own `libgcc` is not position-independent for a native module.
+
 Frameworks:
 - Navigation: the Home button frees the images of the screens it closes. Before, every press kept the launcher's previous icons in LVGL's image cache, about 180 KB with 15 apps installed, until the cache was full (3.6 MB).
 - Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
 - WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.
 - The power button in the drawer runs the board's `power_off()` before deep sleep. It was skipped, so the PWR button of the Waveshare ESP32-S3-Touch-LCD-1.54 could not wake it.
 - LoRa: Fri3d 2026 and LilyGO T-Deck use the upstream micropython-lib SX1262 driver through a hardware-chip-select SPI adapter that sends each command as one transfer, replacing the forked driver.
+- `mpos.platform`: an ESP32-P4 of chip revision v3.x uses `esp32p4-rev3` as its platform key for native app files, the same split as the firmware images; v0.x/v1.x keep `esp32p4`. A `rv32imc` native module serves both chip revisions.
 
 Platform:
 - Desktop: polling 5 or more sockets together with an object that has no file descriptor, such as a TLS connection, no longer crashes the process. When MicroPython's `select.poll()` enlarged its list of file descriptors, such an object got an invalid pointer. ESP32 boards don't have this code.

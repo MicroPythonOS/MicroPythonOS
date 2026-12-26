@@ -1483,7 +1483,7 @@ void resetpspritevars(uint8_t  g)
 
 	#define BOT_MAX_NAME 20
 	int bot_used[BOT_MAX_NAME] = { false };
-	char  *bot_names[] = {	"* ELASTI",
+	static const char *const bot_names[] = {	"* ELASTI",
 							"* ^ZookeM^",
 							"* DOOM",
 							"* DRO",

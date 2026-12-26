@@ -316,6 +316,8 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 # R_XTENSA_32 addends must be honoured (e.g. newlib _ctype_+1).
 echo "Applying Xtensa mpy_ld GOT fixes..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_xtensa_got.patch
+echo "Applying RISC-V mpy_ld .srodata support..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_riscv_srodata.patch
 
 echo "Applying lvgl_micropython/lib/lvgl bmp scaling fix patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropython/lib_lvgl_lv_bmp.c.patch
