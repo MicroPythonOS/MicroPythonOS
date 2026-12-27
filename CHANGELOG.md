@@ -14,6 +14,7 @@ Frameworks:
 - LoRa: Fri3d 2026 and LilyGO T-Deck use the upstream micropython-lib SX1262 driver through a hardware-chip-select SPI adapter that sends each command as one transfer, replacing the forked driver.
 
 Platform:
+- Serial console: pasted code that has `await` only in a nested `async def`, a comment or a string keeps its definitions. Before, they were lost, so `MPOSController.ota_install()` waited 600 s without sending the update request.
 - Desktop: polling 5 or more sockets together with an object that has no file descriptor, such as a TLS connection, no longer crashes the process. When MicroPython's `select.poll()` enlarged its list of file descriptors, such an object got an invalid pointer. ESP32 boards don't have this code.
 
 Testing:
