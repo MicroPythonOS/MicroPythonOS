@@ -14,6 +14,7 @@ from ..app.activity import Activity
 
 class CameraActivity(Activity):
 
+    keep_screen_on = True
     CONFIGFILE = "config.json"
     SCANQR_CONFIG = "config_scanqr_mode.json"
 
