@@ -271,6 +271,10 @@ def detect_board():
         import machine
         unique_id_prefixes = machine.unique_id()[0:3]
 
+        if __debug__: logger.debug("t-watch 2020 ?")
+        if unique_id_prefixes == b'$\n\xc4':
+            return "lilygo_t_watch_2020_v1"
+        
         if __debug__: logger.debug("unPhone ?")
         if unique_id_prefixes == b'\x30\x30\xf9':
             return "unphone"
