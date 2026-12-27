@@ -68,7 +68,6 @@ class PowerOverlayTestCase(GraphicalTestCase):
         PowerManager.wake()
         self._remove_prefs()
         if self._saved_prefs is not None:
-            os.makedirs(PREFS_DIR, exist_ok=True)
             with open(PREFS_FILE, "wb") as f:
                 f.write(self._saved_prefs)
         super().tearDown()

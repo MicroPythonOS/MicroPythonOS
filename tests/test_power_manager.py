@@ -52,7 +52,6 @@ class PowerManagerTestCase(unittest.TestCase):
     def tearDown(self):
         self._remove_prefs()
         if self._saved_prefs is not None:
-            os.makedirs(PREFS_DIR, exist_ok=True)
             with open(PREFS_FILE, "wb") as f:
                 f.write(self._saved_prefs)
 
