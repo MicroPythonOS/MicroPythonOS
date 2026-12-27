@@ -24,6 +24,25 @@ class TestSystemLayout(unittest.TestCase):
             self.assertTrue(label.get_y() + label.get_height() <= tile.get_height())
         self.assertTrue(abs(first.get_x() - (screen.get_content_width() - right.get_x() - right.get_width())) <= 1)
 
+    def test_incomplete_row_starts_in_first_column(self):
+        screen = lv.screen_active()
+        first = screen.get_child(0)
+        count = screen.get_child_count()
+        columns = 1
+        while columns < count and screen.get_child(columns).get_y() == first.get_y():
+            columns += 1
+        self.assertTrue(count > columns)
+        visible = columns + min(3, columns - 1, count - columns)
+        try:
+            for i in range(visible, count):
+                screen.get_child(i).add_flag(lv.obj.FLAG.HIDDEN)
+            screen.update_layout()
+            for i in range(visible - columns):
+                self.assertEqual(screen.get_child(columns + i).get_x(), screen.get_child(i).get_x())
+        finally:
+            for i in range(visible, count):
+                screen.get_child(i).remove_flag(lv.obj.FLAG.HIDDEN)
+
     def test_drawer(self):
         topmenu.open_drawer()
         try:
