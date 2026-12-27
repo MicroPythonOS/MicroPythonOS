@@ -316,10 +316,9 @@ def _require_ram(size):
     if largest is not None:
         if largest < needed:
             raise RuntimeError(
-                "not enough free RAM for Doom's %d KB of engine memory; close "
-                "another app or restart the badge (%d KB is free in one block, "
-                "%d KB needed)" % (ZONE_BYTES // 1024, largest // 1024,
-                                   needed // 1024))
+                "Not enough free RAM. Doom needs %d KB in one block, "
+                "but only %d KB is available. Close other apps or restart "
+                "the device." % ((needed + 1023) // 1024, largest // 1024))
         return
     try:
         import gc
@@ -904,6 +903,7 @@ class Doom(NativeActivity):
     # The demo chooser, empty once nothing is left to offer.
     _chooser = ()
     _chooser_visible = False
+    _launch_failed = False
     # The execution path a launch asked for (an intent extra or the chooser),
     # and whether this activity instance has already picked one.
     _engine_preference = None
@@ -1007,9 +1007,43 @@ class Doom(NativeActivity):
         calls ``back_screen()`` for it, so without this the X button would
         close the game the first time it is pressed; the engine's own menu
         (X or Y, then Quit) is the way out. The engine chooser has no game to
-        keep, so back leaves it like any other screen.
+        keep, and neither does a failed launch.
         """
-        return not self._chooser_visible
+        return not (self._chooser_visible or self._launch_failed)
+
+    def show_message(self, text):
+        """Give a failed launch an exit even when there is no game menu."""
+        if self._ready:
+            return super().show_message(text)
+
+        # A refused WAD returns False without setting NativeActivity.error.
+        # Let Back work even if memory is too tight to build the dialog.
+        self._launch_failed = True
+        self._clear_hint()
+        dialog = None
+        try:
+            dialog = lv.msgbox(self.screen)
+            dialog.set_width(lv.pct(92))
+            dialog.set_style_max_width(480, 0)
+            dialog.set_style_max_height(lv.pct(94), 0)
+            dialog.add_title("Doom cannot start")
+            self.hint = dialog.add_text(text)
+            self._hint_until = 0
+            ok = dialog.add_footer_button("OK")
+            ok.set_style_min_height(44, 0)
+            ok.set_style_min_width(96, 0)
+            ok.add_event_cb(lambda event: self.finish(), lv.EVENT.CLICKED, None)
+            group = lv.group_get_default()
+            if group is not None:
+                group.add_obj(ok)
+                lv.group_focus_obj(ok)
+            dialog.center()
+        except MemoryError:
+            if dialog is not None:
+                dialog.delete()
+            self.hint = None
+            return super().show_message(text)
+        self._repaint()
 
     # -- engine -----------------------------------------------------------
 
@@ -1031,7 +1065,7 @@ class Doom(NativeActivity):
             wad = prepare_wad(
                 getattr(self, "intent", None), self.show_progress)
         except Exception as error:
-            self.show_message("Doom cannot start:\n%s" % (error,))
+            self.show_message(str(error))
             return False
         if wad is None:
             self.show_message(
