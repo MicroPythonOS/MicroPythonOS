@@ -4,6 +4,8 @@ This /lib folder contains:
 
 - https://github.com/micropython/micropython-lib/blob/master/micropython/aiorepl/aiorepl.py version 0.2.2 # for asyncio REPL, allowing await expressions
 
+- https://github.com/micropython/micropython-lib/tree/master/micropython/lora at commit 9f7f99b (lora/lora/modem.py, lora/lora/__init__.py, lora-sx126x/lora/sx126x.py, lora-sync/lora/sync_modem.py), unmodified # for the upstream SX1262 LoRa driver
+
 - https://github.com/micropython/micropython-lib/blob/master/python-stdlib/base64/base64.py version 3.3.6 # for nostr
 - https://github.com/micropython/micropython-lib/blob/master/python-stdlib/binascii/binascii.py version 2.4.1, without its pure-Python b2a_base64/a2b_base64 (they shadowed the much faster C ubinascii ones) # for base64.py
 - https://github.com/micropython/micropython-lib/blob/master/python-stdlib/logging/logging.py version 0.6.2 # for About app

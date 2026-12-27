@@ -128,6 +128,11 @@ try:
 except Exception as e:
     logger.error("AXP2101 init failed: %s" % (e))
 
+
+def power_off():
+    pmu.shutdown()
+
+
 # === SENSOR HARDWARE ===
 # QMI8658 IMU on the shared I2C bus. Mounted position needs on-hardware
 # verification; FACING_EARTH matches the LCD-2 which uses the same IMU.
@@ -185,6 +190,10 @@ def _audio_on_close():
 
 if _es8311:
     from mpos import AudioManager
+    from mpos.audio import mclk
+
+    # This board clicks when MCLK starts after a pause: never stop it.
+    mclk.keep(12, 16000 * 256)
 
     AudioManager.add(
         AudioManager.Output(
@@ -199,9 +208,9 @@ if _es8311:
             },
             on_open=_audio_on_open,
             on_close=_audio_on_close,
-            # The ES8311 clicks on every MCLK/I2S restart and DAC unmute: keep the
-            # output warm for 30 s after a clip so back-to-back clips are silent.
-            warm_ms=30000,
+            # MCLK never stops (see above), so the output does not have to stay
+            # open to avoid clicks, only long enough for back-to-back clips.
+            warm_ms=1000,
         )
     )
 

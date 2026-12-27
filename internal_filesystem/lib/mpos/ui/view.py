@@ -164,6 +164,7 @@ def remove_and_stop_all_activities():
         remove_and_stop_current_activity()
     # Every app is gone. Drop the cached TTF fonts.
     FontManager._clear_cache()
+    lv.image.cache_drop(None)
 
 def remove_and_stop_current_activity():
     global _orphan_screen

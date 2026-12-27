@@ -58,17 +58,7 @@ def init_rootscreen():
     img.set_blend_mode(lv.BLEND_MODE.DIFFERENCE)
     img.center()
 
-def single_address_i2c_scan(i2c_bus, address):
-    """
-    Scan a specific I2C address to check if a device is present.
-
-    Args:
-        i2c_bus: An I2C bus object (machine.I2C instance)
-        address: Integer address to scan (0-127)
-
-    Returns:
-        True if a device responds at the specified address, False otherwise
-    """
+def i2c_address_answers(i2c_bus, address):
     if __debug__: logger.debug("Attempting to write a single byte to I2C bus address 0x%02x...", address)
     try:
         # Attempt to write a single byte to the address
@@ -83,6 +73,30 @@ def single_address_i2c_scan(i2c_bus, address):
         # Handle any other exceptions gracefully
         if __debug__: logger.debug("scan error: %s", e)
         return False
+
+def single_address_i2c_scan(i2c_bus, address):
+    """
+    Scan a specific I2C address to check if a device is present.
+
+    Args:
+        i2c_bus: An I2C bus object (machine.I2C instance)
+        address: Integer address to scan (0-127)
+
+    Returns:
+        True if a device responds at the specified address, False otherwise
+    """
+    if not i2c_address_answers(i2c_bus, address):
+        return False
+    # On another board these pins can be a camera's data lines. They can look like
+    # an answer now and then while they move, or from every address. A real device
+    # answers again, and the reserved address 0x7F stays silent. That one gets
+    # three tries, because a chip that was reset halfway through a read holds the
+    # line low until it has seen a few clocks.
+    for _ in range(3):
+        if not i2c_address_answers(i2c_bus, 0x7F):
+            return i2c_address_answers(i2c_bus, address)
+    if __debug__: logger.debug("Every address answers, so this is not a device")
+    return False
 
 def detect_d_shell():
     from machine import Pin, SoftI2C
@@ -134,7 +148,9 @@ def detect_lilygo_t_deck():
         # booting, so only a board that has the touch waits for it.
         for _ in range(5):
             found = set(bus.scan())
-            if 0x5D not in found and 0x14 not in found:
+            # The GT911 has one of these addresses. If both answer, all do: a line
+            # is held low, such as the Waveshare 3.5"'s camera line on GPIO18.
+            if (0x5D in found) == (0x14 in found):
                 break
             if 0x55 in found:
                 return True
