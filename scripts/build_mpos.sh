@@ -306,6 +306,12 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 echo "Applying 24 KiB MicroPython task stack patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_task_stack_24k.patch
 
+# On the ESP32-P4 the native games run on the MicroPython task itself (the
+# ESP32-S3 gives them the core's 48 KiB worker task), and Duke's deepest path
+# needs about 38 KiB, so the P4 board gets 48 KiB.
+echo "Applying 48 KiB MicroPython task stack patch for ESP32-P4..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_task_stack_48k_p4.patch
+
 # A native module's BSS/rodata has to be addressable with 32 bits for engines
 # that keep pointers in 32-bit words (Duke3D's Build renderer). On x86_64 the
 # unix port maps it below 4 GB and falls back to the heap when that fails.

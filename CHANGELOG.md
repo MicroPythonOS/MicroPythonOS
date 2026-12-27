@@ -19,6 +19,7 @@ Frameworks:
 
 Platform:
 - Desktop: polling 5 or more sockets together with an object that has no file descriptor, such as a TLS connection, no longer crashes the process. When MicroPython's `select.poll()` enlarged its list of file descriptors, such an object got an invalid pointer. ESP32 boards don't have this code.
+- ESP32-P4: the MicroPython task stack is 48 KiB instead of 24 KiB, so the native-module ports of Doom and Duke Nukem 3D have the engine's stack space (Duke's CON compiler overflowed 24 KiB).
 
 Testing:
 - `test_webserver.py`, `test_multi_connect.py` and `test_multi_websocket_with_bad_ones.py` wait until their thread has left the asyncio event loop. Before, the thread could still be in it when the OS resumed the same loop, and the desktop binary crashed (SIGSEGV) after the test had passed; the web server test did so in about half of the runs on macOS.
