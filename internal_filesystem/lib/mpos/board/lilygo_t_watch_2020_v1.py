@@ -1,99 +1,55 @@
 # Manufacturer's website at https://lilygo.cc/products/t-watch-s3-plus
 #
-# Hardware is quite similat to lilygo_t_watch_s3_plus (with different
+# Hardware is quite similar to lilygo_t_watch_s3_plus (with different
 # soc and different pinout). Adapted by Pavel Machek.
 
 import logging
 
 logger = logging.getLogger(__name__)
 
-if __debug__: logger.debug("lilygo_t_watch_s3_plus.py initialization")
+if __debug__: logger.debug("lilygo_t_watch_2020_v1.py initialization")
 
 print("Hello Pavel, from 2020_v1")
-
-def init_pmu(m_i2c):
-    # FIXME
-    return
-    if __debug__: logger.debug("Initializing AXP2101 PMU")
-    from drivers.power.AXP2101 import AXP2101
-    pmu = AXP2101(m_i2c, addr=0x34)
-    # Set the minimum common working voltage of the PMU VBUS input, below this value will turn off the PMU
-    pmu.setVbusVoltageLimit(AXP2101.XPOWERS_AXP2101_VBUS_VOL_LIM_4V36);
-    # Set the maximum current of the PMU VBUS input, higher than this value will turn off the PMU
-    pmu.setVbusCurrentLimit(AXP2101.XPOWERS_AXP2101_VBUS_CUR_LIM_900MA);
-    # Set VSY off voltage as 2600mV , Adjustment range 2600mV ~ 3300mV
-    pmu.setSysPowerDownVoltage(2600);
-    # Display backlight
-    pmu.setALDO2Voltage(3300)
-    pmu.enableALDO2()
-    # Display chip
-    pmu.setALDO3Voltage(3300)
-    pmu.enableALDO3()
-    # LoRa radio (might be better to only power this on if LoRa is used)
-    pmu.setALDO4Voltage(3300)
-    pmu.enableALDO4()
-    # Vibrator
-    pmu.setBLDO2Voltage(3300)
-    pmu.enableBLDO2()
-    # GPS
-    #pmu.setDC3Voltage(3300);    # Earlier versions use DC3 (without BOOT button and RST)
-    #pmu.enableDC3();    # Earlier versions use DC3 (without BOOT button and RST)
-    pmu.setBLDO1Voltage(3300);  # The version with BOOT button and RST on the back cover
-    pmu.enableBLDO1();  # The version with BOOT button and RST on the back cover
-    # RTC backup battery:
-    pmu.setButtonBatteryChargeVoltage(3300)
-    pmu.enableButtonBatteryCharge()
-    # Speaker
-    pmu.setDLDO1Voltage(3300) # even 500mV doesn't seem to cause issues, but Imax=300mA is << 1.6A capability of MAX98357
-    pmu.enableDLDO1()
-    # Others
-    pmu.setPowerKeyPressOffTime(AXP2101.XPOWERS_POWEROFF_4S)
-    pmu.setPowerKeyPressOnTime(AXP2101.XPOWERS_POWERON_512MS)
-    pmu.enableBattDetection()
-    pmu.enableVbusVoltageMeasure()
-    pmu.enableBattVoltageMeasure()
-    pmu.enableSystemVoltageMeasure()
-    pmu.enableTemperatureMeasure()
-    # Disable unused:
-    pmu.disableDC2()
-    pmu.disableDC4()
-    pmu.disableDC5()
-    pmu.disableALDO1()
-    pmu.disableCPUSLDO()
-    pmu.disableDLDO2()
-    # PMU interrupts
-    pmu.disableIRQ(AXP2101.XPOWERS_AXP2101_ALL_IRQ);
-    # Enable the required interrupt function
-    pmu.enableIRQ(
-        #AXP2101.XPOWERS_AXP2101_BAT_INSERT_IRQ    | AXP2101.XPOWERS_AXP2101_BAT_REMOVE_IRQ      |   # BATTERY is not removable
-        #AXP2101.XPOWERS_AXP2101_VBUS_INSERT_IRQ   | AXP2101.XPOWERS_AXP2101_VBUS_REMOVE_IRQ     |   # VBUS don't think this will be used
-        AXP2101.XPOWERS_AXP2101_PKEY_SHORT_IRQ    | AXP2101.XPOWERS_AXP2101_PKEY_LONG_IRQ       |   # POWER KEY
-        AXP2101.XPOWERS_AXP2101_BAT_CHG_DONE_IRQ  | AXP2101.XPOWERS_AXP2101_BAT_CHG_START_IRQ       # CHARGE
-    )
-    # Clear all interrupt flags
-    pmu.clearIrqStatus()
-    # Set the precharge charging current
-    pmu.setPrechargeCurr(AXP2101.XPOWERS_AXP2101_PRECHARGE_50MA)
-    # It is recommended to charge at less than 130mA
-    pmu.setChargerConstantCurr(AXP2101.XPOWERS_AXP2101_CHG_CUR_125MA)
-    # Set stop charging termination current
-    pmu.setChargerTerminationCurr(AXP2101.XPOWERS_AXP2101_CHG_ITERM_25MA)
-    # T-Watch-S3 uses a high-voltage(4.35V) battery by default but let's use a bit less (4.2V) to increase battery life
-    pmu.setChargeTargetVoltage(AXP2101.XPOWERS_AXP2101_CHG_VOL_4V2)
-    # Quick and dirty patch of BatteryManager to use the PMU:
-    BatteryManager.read_raw_adc =  lambda *args: 0
-    BatteryManager.has_battery = lambda *args: True
-    BatteryManager.get_battery_percentage = pmu.getBatteryPercent
-    BatteryManager.read_battery_voltage = lambda *args: pmu.getBattVoltage() / 1000
-    BatteryManager.pmu = pmu # make the PMU object accessible just in case
-    if __debug__: logger.debug("Initializing AXP2101 PMU completed.")
-
 
 import mpos
 from machine import I2C, Pin, SPI
 import micropython
 from mpos import IRManager
 from mpos.imu.constants import IMU_I2C_TIMEOUT_US
+
+# AXP202 configuration
+AXP202_ADDRESS = 0x35
+AXP202_LDO234_DC23_CTL = 0x12
+
+# Power channel definitions
+AXP202_LDO2 = 2
+AXP202_DCDC3 = 1
+
+class AXP202:
+    def __init__(self, i2c):
+        self.i2c = i2c
+        self.address = AXP202_ADDRESS
+
+    def read_byte(self, reg):
+        return self.i2c.readfrom_mem(self.address, reg, 1)[0]
+
+    def write_byte(self, reg, value):
+        self.i2c.writeto_mem(
+            self.address,
+            reg,
+            bytes([value & 0xFF])
+        )
+
+    def enablePower(self, channel):
+        data = self.read_byte(AXP202_LDO234_DC23_CTL)
+        data |= (1 << channel)
+        self.write_byte(AXP202_LDO234_DC23_CTL, data)
+
+    def clearIRQ(self):
+        # AXP202 interrupt status registers: 0x48–0x4C
+        for reg in range(0x48, 0x4D):
+            self.write_byte(reg, 0xFF)
+
 
 # FIXME
 #IRManager.txPin = Pin(2, Pin.OUT, value=0) # don't leave default high because it drains current!
@@ -102,64 +58,17 @@ from mpos import BatteryManager
 # i2c works -- verified by rtc
 m_i2c = I2C(0,scl=Pin(22), sda=Pin(21))
 
-try:
-    init_pmu(m_i2c)
-except Exception as e:
-    logger.error("Exception while initializing PMU: %s" % (e))
+# Init power management, enable power to screen
+axp = AXP202(m_i2c)
 
-async def pmu_irq_watchdog():
-    # Workaround for IRQ's that don't always get cleared (race condition?)
-    pmu = BatteryManager.pmu
-    while True:
-        await TaskManager.sleep(3)          # check every 3 seconds
-        if pmu_int.value() == 0:        # IRQ pin is still LOW → stuck!
-            if __debug__: logger.debug("PMU IRQ line is stuck low - running recovery...")
-            for _ in range(10):
-                pmu.clearIrqStatus()
-                await TaskManager.sleep_ms(10)
-            if __debug__: logger.debug("PMU IRQ recovery completed")
+axp.enablePower(AXP202_LDO2)
+axp.enablePower(AXP202_DCDC3)
 
-def _pmu_irq_task(_arg):
-    pmu = BatteryManager.pmu
-    try:
-        status = pmu.getIrqStatus()
-        if __debug__: logger.debug("PMU interrupt: status=0x%06X" % (status))
-        if status == 0:
-            if __debug__: logger.debug("PMU: spurious interrupt (status already cleared)")
-            return
-        if pmu.isPekeyShortPressIrq():
-            if __debug__: logger.debug("PMU interrupt: PEKEY short press")
-            if pmu.isEnableALDO2():
-                pmu.disableALDO2() # backlight
-                pmu.disableALDO3() # touch chip
-                # Would be good to put the ESP32 in a sleep state, turn off wifi etc...
-            else:
-                pmu.enableALDO3() # touch chip (takes about 1 second to become operational)
-                pmu.enableALDO2() # backlight
-        if pmu.isPekeyLongPressIrq():
-            if __debug__: logger.debug("PMU interrupt: PEKEY long press")
-    except Exception as e:
-        logger.error("Exception in PMU IRQ task: %s" % (e))
-    finally:
-        # clear interrupt, can take multiple tries
-        attempts = 0
-        while pmu.getIrqStatus() != 0 and attempts < 5:   # safety limit
-            attempts += 1
-            pmu.clearIrqStatus()
-
-def _handle_pmu_irq(_pin):
-    if __debug__: logger.debug("_handle_pmu_irq")
-    try:
-        micropython.schedule(_pmu_irq_task, 0)
-    except Exception:
-        logger.error("_handle_pmu_irq got exception scheduling PMU button press handler")
+axp.clearIRQ()
 
 # FIXME?
 #pmu_int = Pin(21, Pin.IN, Pin.PULL_UP)
 #pmu_int.irq(trigger=Pin.IRQ_FALLING, handler=_handle_pmu_irq)
-
-from mpos import TaskManager
-TaskManager.create_task(pmu_irq_watchdog())
 
 
 
