@@ -26,6 +26,7 @@ Examples:
     python3 scripts/mpos_screen_camera.py focus-sweep --port /dev/ttyACM0 \\
         --start 30 --stop 55 --step 5 --repeats 2
     python3 scripts/mpos_screen_camera.py verify --port /dev/ttyACM0
+    python3 scripts/mpos_screen_camera.py rig-verify --rig rig.json
     python3 scripts/mpos_screen_camera.py align --reference ref.png --frame shot.jpg
 """
 
@@ -87,12 +88,14 @@ class CameraConfig:
     auto_exposure: Optional[bool] = None
     wb_temperature: Optional[int] = None
     gain: Optional[int] = None
+    zoom: Optional[int] = None
     out_dir: str = DEFAULT_OUT_DIR
     reference_timeout: float = 300.0
     cache_dir: str = os.path.expanduser("~/.cache/mpos_screen_camera")
     use_cache: bool = True
     thresholds: Dict[str, float] = field(default_factory=lambda: dict(DEFAULT_THRESHOLDS))
     homography: Optional[List[List[float]]] = None
+    region: Optional[List[int]] = None
 
     def to_dict(self):
         return asdict(self)
@@ -101,6 +104,41 @@ class CameraConfig:
     def from_dict(cls, data):
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in (data or {}).items() if k in known})
+
+
+def _parse_region(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            parts = [int(part) for part in value.split(",")]
+        except ValueError as exc:
+            raise CameraError("region must be x,y,w,h: %r" % (value,)) from exc
+    else:
+        try:
+            parts = [int(part) for part in value]
+        except (TypeError, ValueError) as exc:
+            raise CameraError("region must be x,y,w,h: %r" % (value,)) from exc
+    if len(parts) != 4:
+        raise CameraError("region must be x,y,w,h: %r" % (value,))
+    x, y, width, height = parts
+    if width <= 0 or height <= 0:
+        raise CameraError("region width and height must be positive: %r" % (value,))
+    return [x, y, width, height]
+
+
+def crop_region(frame_bgr, region):
+    """Return (cropped_frame, (x0, y0)) for a frame-space ROI, or the frame itself."""
+    if not region:
+        return frame_bgr, (0, 0)
+    x, y, width, height = _parse_region(region)
+    frame_height, frame_width = frame_bgr.shape[:2]
+    if x < 0 or y < 0 or x + width > frame_width or y + height > frame_height:
+        raise CameraError(
+            "region %d,%d,%d,%d is outside the %dx%d frame"
+            % (x, y, width, height, frame_width, frame_height)
+        )
+    return frame_bgr[y:y + height, x:x + width], (x, y)
 
 
 def coerce_config(config):
@@ -123,6 +161,62 @@ def save_config(path, config):
     os.makedirs(parent, exist_ok=True)
     with open(path, "w") as handle:
         json.dump(coerce_config(config).to_dict(), handle, indent=1)
+
+
+@dataclass
+class RigConfig:
+    camera: CameraConfig = field(default_factory=CameraConfig)
+    screens: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    def to_dict(self):
+        data = self.camera.to_dict()
+        data["screens"] = self.screens
+        return data
+
+    @classmethod
+    def from_dict(cls, data):
+        data = dict(data or {})
+        screens = data.pop("screens", None) or {}
+        if not isinstance(screens, dict):
+            raise CameraError("rig 'screens' must be a mapping of name to per-screen settings")
+        for name, screen in screens.items():
+            if not isinstance(screen, dict):
+                raise CameraError("rig screen %r must be a mapping" % (name,))
+            unknown = set(screen) - {"port", "label", "reference", "region", "thresholds", "homography",
+                                     "out_dir"}
+            if unknown:
+                raise CameraError("rig screen %r has unknown keys: %s"
+                                  % (name, ", ".join(sorted(unknown))))
+        return cls(camera=CameraConfig.from_dict(data), screens=screens)
+
+
+def coerce_rig(rig):
+    if isinstance(rig, RigConfig):
+        return rig
+    if isinstance(rig, dict):
+        return RigConfig.from_dict(rig)
+    raise TypeError("rig must be RigConfig or dict")
+
+
+def load_rig(path):
+    with open(path) as handle:
+        return RigConfig.from_dict(json.load(handle))
+
+
+def screen_config(rig, name):
+    cfg = coerce_rig(rig)
+    screen = cfg.screens[name]
+    result = replace(cfg.camera)
+    result.thresholds = dict(cfg.camera.thresholds)
+    if "region" in screen:
+        result.region = _parse_region(screen["region"])
+    if "thresholds" in screen:
+        result.thresholds.update(screen["thresholds"])
+    if "homography" in screen:
+        result.homography = screen["homography"]
+    if "out_dir" in screen:
+        result.out_dir = screen["out_dir"]
+    return result
 
 
 def list_devices():
@@ -155,6 +249,8 @@ def apply_config(config):
         controls.append("white_balance_temperature=%d" % cfg.wb_temperature)
     if cfg.gain is not None:
         controls.append("gain=%d" % cfg.gain)
+    if cfg.zoom is not None:
+        controls.append("zoom_absolute=%d" % cfg.zoom)
     if not controls:
         return
     _require_tool("v4l2-ctl", "to set camera controls (apt install v4l-utils)")
@@ -214,6 +310,47 @@ def _copy_from_device(port, remote, local, timeout):
         ) from exc
     if result.returncode != 0:
         raise CameraError("mpremote copy failed: %s" % (result.stderr.strip() or result.stdout.strip()))
+
+
+def _read_remote_bytes(controller, remote, size, timeout=300.0, chunk_size=16384):
+    """Read a device file through the REPL in base64 chunks.
+
+    On a board whose UART REPL shares stdin with the OS's async REPL, a large
+    ``mpremote fs cp`` loses bytes or hangs; paste-mode ``controller.exec()``
+    goes through the same console and stays reliable, just slower.
+    """
+    import base64
+    data = bytearray()
+    started = time.monotonic()
+    offset = 0
+    while offset < size:
+        remaining = timeout - (time.monotonic() - started)
+        if remaining <= 0:
+            raise CameraError("timed out reading %s from the device after %d of %d bytes"
+                              % (remote, len(data), size))
+        count = min(chunk_size, size - offset)
+        code = (
+            "import binascii\n"
+            "f=open(%r,'rb'); f.seek(%d); d=f.read(%d); f.close()\n"
+            "print('MPOSB64' + binascii.b2a_base64(d).decode())"
+        ) % (remote, offset, count)
+        output = controller.exec(code, timeout=min(120.0, remaining))
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", "replace")
+        index = output.rfind("MPOSB64")
+        if index < 0:
+            raise CameraError("could not read %s from the device: %r" % (remote, output[-200:]))
+        encoded = output[index + len("MPOSB64"):].strip().splitlines()[0].strip()
+        try:
+            chunk = base64.b64decode(encoded)
+        except Exception as exc:
+            raise CameraError("corrupt chunk reading %s: %s" % (remote, exc)) from exc
+        if len(chunk) != count:
+            raise CameraError("short chunk reading %s at %d: got %d of %d bytes"
+                              % (remote, offset, len(chunk), count))
+        data.extend(chunk)
+        offset += count
+    return bytes(data)
 
 
 def _device_sha1(controller, remote):
@@ -281,26 +418,14 @@ def reference_from_controller(controller, config=None):
         data = np.fromfile(cache_path, dtype=np.uint8)
 
     if data is None:
-        handle, local = tempfile.mkstemp(suffix=".raw")
-        os.close(handle)
-        controller.stop()
-        try:
-            _copy_from_device(port, remote, local, cfg.reference_timeout)
-            data = np.fromfile(local, dtype=np.uint8)
-            if cache_path and data.size == needed:
-                try:
-                    os.makedirs(cfg.cache_dir, exist_ok=True)
-                    shutil.copyfile(local, cache_path)
-                except OSError:
-                    pass
-        finally:
+        packed = _read_remote_bytes(controller, remote, needed, timeout=cfg.reference_timeout)
+        data = np.frombuffer(packed, dtype=np.uint8)
+        if cache_path and data.size == needed:
             try:
-                os.unlink(local)
+                os.makedirs(cfg.cache_dir, exist_ok=True)
+                with open(cache_path, "wb") as handle:
+                    handle.write(packed)
             except OSError:
-                pass
-            try:
-                _restart_without_reset(controller)
-            except Exception:
                 pass
 
     try:
@@ -333,11 +458,12 @@ class AlignResult:
     rotation_deg: float
 
 
-def align(reference_bgr, frame_bgr, nfeatures=4000, ratio=0.75, ransac_px=5.0):
+def align(reference_bgr, frame_bgr, nfeatures=4000, ratio=0.75, ransac_px=5.0, region=None):
     """Align a camera frame to the framebuffer. Returns AlignResult or None."""
     np, cv2 = _np_cv()
+    frame_view, (offset_x, offset_y) = crop_region(frame_bgr, region)
     ref_gray = cv2.cvtColor(reference_bgr, cv2.COLOR_BGR2GRAY)
-    frame_gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    frame_gray = cv2.cvtColor(frame_view, cv2.COLOR_BGR2GRAY)
     sift = cv2.SIFT_create(nfeatures=nfeatures)
     key1, des1 = sift.detectAndCompute(ref_gray, None)
     key2, des2 = sift.detectAndCompute(frame_gray, None)
@@ -355,6 +481,9 @@ def align(reference_bgr, frame_bgr, nfeatures=4000, ratio=0.75, ransac_px=5.0):
     inliers = int(mask.sum())
     if inliers < 8:
         return None
+    if offset_x or offset_y:
+        offset = np.array([[1.0, 0.0, offset_x], [0.0, 1.0, offset_y], [0.0, 0.0, 1.0]])
+        homography = offset.dot(homography)
     height, width = reference_bgr.shape[:2]
     corners = np.float32([[0, 0], [width, 0], [width, height], [0, height]]).reshape(-1, 1, 2)
     quad = cv2.perspectiveTransform(corners, homography).reshape(-1, 2)
@@ -499,7 +628,7 @@ def save_artifacts(out_dir, label, reference_bgr, frame_bgr, aligned_bgr, measur
 
 def _align_or_cached(config, reference_bgr, frame_bgr):
     np, cv2 = _np_cv()
-    result = align(reference_bgr, frame_bgr)
+    result = align(reference_bgr, frame_bgr, region=config.region)
     if result is not None:
         return result, "sift"
     if not config.homography:
@@ -554,6 +683,60 @@ def measure(controller=None, config=None, reference=None, frame=None, label="scr
     return measured
 
 
+def rig_measure(rig, frame=None, references=None, capture_fn=None, controller_factory=None,
+                out_dir=None, apply_controls=False, screens=None, settle=1.0):
+    """Capture one camera frame and score every screen in it. Returns a result dict."""
+    cfg = coerce_rig(rig)
+    names = sorted(cfg.screens)
+    if screens:
+        missing = [name for name in screens if name not in cfg.screens]
+        if missing:
+            raise CameraError("unknown screen(s): %s" % ", ".join(missing))
+        names = [name for name in names if name in screens]
+    if not names:
+        raise CameraError("rig has no screens to verify")
+    if apply_controls:
+        apply_config(cfg.camera)
+        if settle:
+            time.sleep(settle)
+    if frame is None:
+        if capture_fn is not None:
+            frame = capture_fn()
+        else:
+            frame = capture(cfg.camera.device, cfg.camera.capture_size, cfg.camera.pixel_format)
+    references = references or {}
+    factory = controller_factory or _controller
+    results = {}
+    for name in names:
+        screen = cfg.screens[name]
+        scfg = screen_config(cfg, name)
+        label = screen.get("label") or name
+        controller = None
+        try:
+            reference = references.get(name)
+            if reference is None and screen.get("reference"):
+                reference = load_image(screen["reference"])
+            if reference is None:
+                port = screen.get("port")
+                if not port:
+                    raise CameraError("screen %r needs a reference image or a port" % (name,))
+                controller = factory(port)
+                controller.start()
+                reference = reference_from_controller(controller, scfg)
+            measured = measure(controller=None, config=scfg, reference=reference, frame=frame,
+                               label=label, out_dir=out_dir or scfg.out_dir)
+        except CameraError as exc:
+            measured = {"ok": False, "error": str(exc), "label": label}
+        finally:
+            if controller is not None:
+                try:
+                    controller.stop()
+                except Exception:
+                    pass
+        results[name] = measured
+    return {"ok": all(entry.get("ok") for entry in results.values()), "screens": results}
+
+
 def focus_sweep(config=None, reference_bgr=None, controller=None, values=None, repeats=2, settle=1.0,
                 capture_fn=None, apply_fn=None):
     """Find the sharpest manual focus for the rig. Returns (best_focus, rows)."""
@@ -573,7 +756,7 @@ def focus_sweep(config=None, reference_bgr=None, controller=None, values=None, r
         samples = []
         for _ in range(max(1, repeats)):
             time.sleep(0.5)
-            result = align(reference_bgr, grab())
+            result = align(reference_bgr, grab(), region=cfg.region)
             if result is not None:
                 sample = metrics(reference_bgr, result.aligned, result.quad)
                 sample["inliers"] = result.inliers
@@ -609,6 +792,7 @@ def _add_camera_args(parser):
     parser.add_argument("--capture-size", default=None, help="ffmpeg video_size (default %s)" % DEFAULT_CAPTURE_SIZE)
     parser.add_argument("--pixel-format", default=None, help="V4L2 pixel format (default %s)" % DEFAULT_PIXEL_FORMAT)
     parser.add_argument("--config", default=None, help="JSON config with device/controls/thresholds")
+    parser.add_argument("--region", default=None, help="frame ROI x,y,w,h for one screen in a multi-screen frame")
     parser.add_argument("--cache-dir", default=None, help="framebuffer cache directory (default ~/.cache/mpos_screen_camera)")
     parser.add_argument("--no-cache", action="store_true", help="always re-read the framebuffer")
 
@@ -620,6 +804,7 @@ def _add_control_args(parser):
     parser.add_argument("--auto-exposure", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--wb", type=int, default=None, help="white balance temperature in K")
     parser.add_argument("--gain", type=int, default=None)
+    parser.add_argument("--zoom", type=int, default=None, help="camera zoom_absolute")
 
 
 def _add_threshold_args(parser):
@@ -649,6 +834,8 @@ def _config_from_args(args, apply_controls=False):
         cfg.capture_size = args.capture_size
     if args.pixel_format:
         cfg.pixel_format = args.pixel_format
+    if getattr(args, "region", None):
+        cfg.region = _parse_region(args.region)
     controls = {
         "focus": getattr(args, "focus", None),
         "auto_focus": getattr(args, "auto_focus", None),
@@ -656,6 +843,7 @@ def _config_from_args(args, apply_controls=False):
         "auto_exposure": getattr(args, "auto_exposure", None),
         "wb_temperature": getattr(args, "wb", None),
         "gain": getattr(args, "gain", None),
+        "zoom": getattr(args, "zoom", None),
         "reference_timeout": getattr(args, "reference_timeout", None),
     }
     for field_name, value in controls.items():
@@ -738,6 +926,14 @@ def main(argv=None):
         command.add_argument("--out-dir", default=None)
         command.add_argument("--save-homography", default=None)
 
+    rig_parser = commands.add_parser("rig-verify", help="verify several screens in one shared camera frame")
+    rig_parser.add_argument("--rig", required=True, help="rig JSON: camera settings plus a screens map")
+    rig_parser.add_argument("--frame", default=None, help="camera image instead of live capture")
+    rig_parser.add_argument("--out-dir", default=None)
+    rig_parser.add_argument("--apply", action="store_true", help="apply camera controls before capture")
+    rig_parser.add_argument("--screen", action="append", default=None,
+                            help="verify only this screen name (repeatable)")
+
     sweep_parser = commands.add_parser("focus-sweep", help="find and lock the sharpest manual focus")
     _add_camera_args(sweep_parser)
     sweep_parser.add_argument("--port", default=None)
@@ -802,6 +998,14 @@ def main(argv=None):
                                                reference, frame, result.aligned, measured)
         print(json.dumps(measured, indent=1))
         return 0
+
+    if args.command == "rig-verify":
+        rig = load_rig(args.rig)
+        frame = load_image(args.frame) if args.frame else None
+        result = rig_measure(rig, frame=frame, out_dir=args.out_dir, apply_controls=args.apply,
+                             screens=args.screen)
+        print(json.dumps(result, indent=1))
+        return 0 if result.get("ok") else 1
 
     if args.command == "focus-sweep":
         cfg = _config_from_args(args)

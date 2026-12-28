@@ -27,6 +27,8 @@ Platform:
 - ESP32-P4: the MicroPython task stack is 48 KiB instead of 24 KiB, so the native-module ports of Doom and Duke Nukem 3D have the engine's stack space (Duke's CON compiler overflowed 24 KiB).
 
 Testing:
+- `scripts/mpos_screen_camera.py` can verify several boards from one webcam frame: `--region x,y,w,h` limits alignment to one panel, and `rig-verify --rig rig.json` scores every named screen from a single capture.
+- `scripts/mpos_screen_camera.py` reads the framebuffer reference through the REPL in base64 chunks instead of `mpremote fs cp`, so boards whose UART REPL shares stdin with the OS's async REPL (Waveshare ESP32-P4 4.3) work too.
 - `test_webserver.py`, `test_multi_connect.py` and `test_multi_websocket_with_bad_ones.py` wait until their thread has left the asyncio event loop. Before, the thread could still be in it when the OS resumed the same loop, and the desktop binary crashed (SIGSEGV) after the test had passed; the web server test did so in about half of the runs on macOS.
 
 0.25.0
