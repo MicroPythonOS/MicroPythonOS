@@ -11,9 +11,6 @@ if __debug__: logger.debug("lilygo_t_watch_2020_v1.py initialization")
 
 import mpos
 from machine import I2C, Pin, SPI
-import micropython
-from mpos import IRManager
-from mpos.imu.constants import IMU_I2C_TIMEOUT_US
 
 # AXP202 configuration
 AXP202_ADDRESS = 0x35
@@ -48,7 +45,6 @@ class AXP202:
         for reg in range(0x48, 0x4D):
             self.write_byte(reg, 0xFF)
 
-from mpos import BatteryManager
 m_i2c = I2C(0,scl=Pin(22), sda=Pin(21))
 
 # Init power management, enable power to screen
