@@ -85,7 +85,6 @@ class BLEManager:
     _RETURN_VALUE_IRQS = (
         IRQ_GATTS_READ_REQUEST,
         IRQ_L2CAP_ACCEPT,
-        IRQ_L2CAP_CONNECT,
         IRQ_GET_SECRET,
         IRQ_SET_SECRET,
     )
@@ -259,13 +258,12 @@ class BLEManager:
 
     @classmethod
     def _dispatch_event(cls, event, data):
-        ble = cls.get_ble()
         result = None
 
         if event == cls.IRQ_SCAN_RESULT:
             addr_type, addr, adv_type, rssi, adv_data = data
             addr = bytes(addr)
-            adv_data = bytes(adv_data)
+            adv_data = bytes(adv_data) if adv_data is not None else b""
             user_data = (addr_type, addr, adv_type, rssi, adv_data)
             parsed = cls.ad_parse(adv_data)
             if cls._apply_scan_filters(addr, parsed):
@@ -416,21 +414,26 @@ class BLEManager:
             if flt.get("service_uuid") is not None:
                 needle_uuid = flt["service_uuid"]
                 uuid_ok = False
-                for ad_type in (
-                    cls.AD_TYPE_SERVICE_UUID_16_INCOMPLETE,
-                    cls.AD_TYPE_SERVICE_UUID_16_COMPLETE,
-                    cls.AD_TYPE_SERVICE_UUID_32_INCOMPLETE,
-                    cls.AD_TYPE_SERVICE_UUID_32_COMPLETE,
-                    cls.AD_TYPE_SERVICE_UUID_128_INCOMPLETE,
-                    cls.AD_TYPE_SERVICE_UUID_128_COMPLETE,
-                ):
+                size = len(needle_uuid)
+                if size == 2:
+                    uuid_types = (
+                        cls.AD_TYPE_SERVICE_UUID_16_INCOMPLETE,
+                        cls.AD_TYPE_SERVICE_UUID_16_COMPLETE,
+                    )
+                elif size == 4:
+                    uuid_types = (
+                        cls.AD_TYPE_SERVICE_UUID_32_INCOMPLETE,
+                        cls.AD_TYPE_SERVICE_UUID_32_COMPLETE,
+                    )
+                elif size == 16:
+                    uuid_types = (
+                        cls.AD_TYPE_SERVICE_UUID_128_INCOMPLETE,
+                        cls.AD_TYPE_SERVICE_UUID_128_COMPLETE,
+                    )
+                else:
+                    uuid_types = ()
+                for ad_type in uuid_types:
                     for value in cls._ad_values(parsed_ad, ad_type):
-                        size = len(needle_uuid)
-                        if size == 0 or len(value) % size != 0:
-                            if needle_uuid in value:
-                                uuid_ok = True
-                                break
-                            continue
                         start = 0
                         while start + size <= len(value):
                             if value[start : start + size] == needle_uuid:
@@ -634,8 +637,15 @@ class BLEManager:
     @staticmethod
     def mac_bytes(s):
         if isinstance(s, (bytes, bytearray, memoryview)):
-            return bytes(s)
-        return bytes(int(part, 16) for part in s.split(":"))
+            raw = bytes(s)
+        else:
+            try:
+                raw = bytes(int(part, 16) for part in s.split(":"))
+            except Exception:
+                raise ValueError("invalid address")
+        if len(raw) != 6:
+            raise ValueError("invalid address")
+        return raw
 
     @staticmethod
     def mac_compare(a, b):
@@ -655,13 +665,15 @@ class BLEManager:
             "window_us": window_us,
             "active": active,
         }
+        prev_scanning = cls._scanning
+        prev_config = cls._scan_config
         cls._scanning = True
         cls._scan_config = cfg
         try:
             ble.gap_scan(duration_ms, interval_us, window_us, active)
         except Exception:
-            cls._scanning = False
-            cls._scan_config = None
+            cls._scanning = prev_scanning
+            cls._scan_config = prev_config
             raise
         if __debug__:
             logger.debug("BLEManager: scan started (duration=%sms)", duration_ms)
@@ -902,6 +914,12 @@ class BLEManager:
             19: "GATTC_INDICATE",
             20: "GATTS_INDICATE_DONE",
             21: "MTU_EXCHANGED",
+            22: "L2CAP_ACCEPT",
+            23: "L2CAP_CONNECT",
+            24: "L2CAP_DISCONNECT",
+            25: "L2CAP_RECV",
+            26: "L2CAP_SEND_READY",
+            27: "CONNECTION_UPDATE",
             28: "ENCRYPTION_UPDATE",
             29: "GET_SECRET",
             30: "SET_SECRET",
@@ -932,7 +950,9 @@ class GattServer:
             char_uuid = BLEManager.uuid(char[0])
             flags = char[1]
             chars.append((char_uuid, flags))
-            if len(char) > 2 and char[2]:
+            if len(char) > 2 and char[2] is not None:
+                if not isinstance(char[2], int) or char[2] <= 0:
+                    raise ValueError("characteristic buffer size must be a positive integer")
                 buffer_sizes.append(char[2])
             else:
                 buffer_sizes.append(0)
@@ -956,17 +976,21 @@ class GattServer:
         if handles and not isinstance(handles[0], (tuple, list)):
             handles = (handles,)
         self._handles = handles
-        for index, defn in enumerate(self._service_defs):
-            _, _, on_handles, buffer_sizes, _ = defn
-            svc_handles = handles[index]
-            for char_index, size in enumerate(buffer_sizes):
-                if size:
-                    self._ble.gatts_set_buffer(svc_handles[char_index], size, False)
-            if callable(on_handles):
-                on_handles(svc_handles)
         self._registered = True
         if self._probe_handle is None and handles and handles[0]:
             self._probe_handle = handles[0][0]
+        try:
+            for index, defn in enumerate(self._service_defs):
+                _, _, on_handles, buffer_sizes, _ = defn
+                svc_handles = handles[index]
+                for char_index, size in enumerate(buffer_sizes):
+                    if size:
+                        self._ble.gatts_set_buffer(svc_handles[char_index], size, False)
+                if callable(on_handles):
+                    on_handles(svc_handles)
+        except Exception:
+            self._on_radio_off()
+            raise
         if __debug__:
             logger.debug("GattServer: registered %d services", len(self._service_defs))
         return self._handles
@@ -1038,8 +1062,8 @@ class GattServer:
     def read(self, value_handle):
         return self._ble.gatts_read(value_handle)
 
-    def write(self, value_handle, data, response=False):
-        self._ble.gatts_write(value_handle, bytes(data))
+    def write(self, value_handle, data, send_update=False):
+        self._ble.gatts_write(value_handle, bytes(data), send_update)
 
     def notify(self, conn_handle, value_handle, data):
         self._ble.gatts_notify(conn_handle, value_handle, bytes(data))
@@ -1064,7 +1088,7 @@ class GattClient:
     def __init__(self, addr_type=None, addr=None, target_service_uuid=None, target_char_uuid=None):
         self._ble = BLEManager.get_ble()
         self.addr_type = addr_type
-        self.addr = BLEManager.mac_bytes(addr) if isinstance(addr, str) else (bytes(addr) if addr is not None else None)
+        self.addr = BLEManager.mac_bytes(addr) if addr is not None else None
         self.target_service_uuid = target_service_uuid
         self.target_char_uuid = target_char_uuid
         self.disconnect_on_error = True
@@ -1093,10 +1117,17 @@ class GattClient:
         BLEManager._gatt_clients.append(self)
 
     def close(self):
-        if self._conn_handle is not None:
+        if self._conn_handle is not None or self._state == self._CONNECTING or self._busy:
             self.disconnect()
         if self in BLEManager._gatt_clients:
             BLEManager._gatt_clients.remove(self)
+
+    def _cancel_pending_connect(self):
+        try:
+            self._ble.gap_connect(None)
+        except Exception as e:
+            if __debug__:
+                logger.debug("GattClient: cancel connect failed: %s", e)
 
     def _reset_connection(self):
         self._state = self._IDLE
@@ -1125,6 +1156,8 @@ class GattClient:
                 logger.error("GattClient on_error callback failed: %s", e)
 
     def _fail(self, message):
+        if self._state == self._CONNECTING and self._conn_handle is None:
+            self._cancel_pending_connect()
         self._report_error(message)
         if self._conn_handle is not None and self.disconnect_on_error:
             self.disconnect()
@@ -1139,10 +1172,10 @@ class GattClient:
         if addr_type is not None:
             self.addr_type = addr_type
         if addr is not None:
-            self.addr = BLEManager.mac_bytes(addr) if isinstance(addr, str) else bytes(addr)
+            self.addr = BLEManager.mac_bytes(addr)
         if self.addr is None:
             raise ValueError("GattClient: address required")
-        if self._conn_handle is not None or self._busy:
+        if self._conn_handle is not None or self._busy or self._state == self._CONNECTING:
             raise RuntimeError("GattClient: already connected or connecting")
         self.error = None
         self.services = []
@@ -1155,7 +1188,7 @@ class GattClient:
         self._deadline = time.ticks_add(time.ticks_ms(), timeout_ms)
         at = self.addr_type if self.addr_type is not None else 0
         try:
-            self._ble.gap_connect(at, bytes(self.addr))
+            self._ble.gap_connect(at, bytes(self.addr), timeout_ms)
         except Exception:
             self._state = self._IDLE
             self._busy = False
@@ -1165,7 +1198,10 @@ class GattClient:
     def disconnect(self):
         conn_handle = self._conn_handle
         was_connected = conn_handle is not None
+        was_connecting = self._state == self._CONNECTING and conn_handle is None
         self._reset_connection()
+        if was_connecting:
+            self._cancel_pending_connect()
         if conn_handle is not None:
             try:
                 self._ble.gap_disconnect(conn_handle)
@@ -1186,7 +1222,11 @@ class GattClient:
         self.services = []
         self._svc_start = None
         self._svc_end = None
-        self._ble.gattc_discover_services(self._conn_handle)
+        try:
+            self._ble.gattc_discover_services(self._conn_handle)
+        except Exception:
+            self._state = self._CONNECTED
+            raise
         return True
 
     def discover_characteristics(self, start_handle, end_handle):
@@ -1196,7 +1236,11 @@ class GattClient:
         self._state = self._DISCOVERING_CHARS
         self.characteristics = []
         self._value_handle = None
-        self._ble.gattc_discover_characteristics(self._conn_handle, start_handle, end_handle)
+        try:
+            self._ble.gattc_discover_characteristics(self._conn_handle, start_handle, end_handle)
+        except Exception:
+            self._state = self._CONNECTED
+            raise
         return True
 
     def read(self, value_handle):
@@ -1243,6 +1287,10 @@ class GattClient:
         return self._value_handle
 
     @property
+    def char_props(self):
+        return self._char_props
+
+    @property
     def is_busy(self):
         if self._busy and self._deadline:
             if time.ticks_diff(time.ticks_ms(), self._deadline) >= 0:
@@ -1270,9 +1318,16 @@ class GattClient:
             if self._state == self._CONNECTED and self._conn_handle is not None and (
                 self.target_service_uuid is not None or self.target_char_uuid is not None
             ):
-                self.discover_services()
+                try:
+                    self.discover_services()
+                except Exception as e:
+                    self._fail("service discovery failed: %s" % e)
         elif event == BLEManager.IRQ_PERIPHERAL_DISCONNECT:
-            conn_handle = data[0]
+            conn_handle, addr_type, addr = data
+            if self._state == self._CONNECTING and self._conn_handle is None:
+                if addr_type == 0xFF or bytes(addr) == self.addr:
+                    self._fail("connect failed")
+                return
             if self._conn_handle is not None and conn_handle == self._conn_handle:
                 self._reset_connection()
                 if self.on_disconnect:
@@ -1314,12 +1369,18 @@ class GattClient:
                     self.on_service_done(self)
                 except Exception as e:
                     logger.error("GattClient on_service_done callback failed: %s", e)
-            if (
-                self._state == self._DISCOVERING
-                and self._conn_handle is not None
-                and self._svc_start is not None
-            ):
-                self.discover_characteristics(self._svc_start, self._svc_end)
+            if self._state == self._DISCOVERING and self._conn_handle is not None:
+                if self.target_service_uuid is None and self.target_char_uuid is not None:
+                    start_handle, end_handle = 1, 0xFFFF
+                elif self._svc_start is not None:
+                    start_handle, end_handle = self._svc_start, self._svc_end
+                else:
+                    start_handle = end_handle = None
+                if start_handle is not None:
+                    try:
+                        self.discover_characteristics(start_handle, end_handle)
+                    except Exception as e:
+                        self._fail("characteristic discovery failed: %s" % e)
         elif event == BLEManager.IRQ_GATTC_CHARACTERISTIC_DONE:
             conn_handle, status = data
             if self._conn_handle is None or conn_handle != self._conn_handle:

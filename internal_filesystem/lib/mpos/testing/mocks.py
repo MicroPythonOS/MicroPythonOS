@@ -1412,7 +1412,10 @@ class MockBLE:
         self._next_conn_handle = 1
         self._auto_emit_connect = True
         self._pending_connect = None
+        self._scanning = False
+        self.last_connect_timeout = None
         self.register_calls = 0
+        self.gattc_discover_char_calls = []
         self.gattc_services = [(1, 5, 0xB2E4)]
         self.gattc_characteristics = [(2, 10, 0x0008, 0xB2E5)]
         if scan_results is None:
@@ -1434,6 +1437,8 @@ class MockBLE:
             self._gatt_values = {}
             self._next_handle = 10
             self._advertising = False
+            self._scanning = False
+            self._pending_connect = None
             self._conn_handle = None
             self._gatt_peer_addr = None
             self._server_conn = None
@@ -1446,12 +1451,18 @@ class MockBLE:
 
     def gap_scan(self, duration_ms, interval_us=None, window_us=None, active_scan=None):
         if duration_ms is None:
+            if self._scanning:
+                self._scanning = False
+                if self._irq:
+                    self._irq(self.IRQ_SCAN_DONE, ())
             return
+        self._scanning = True
         if self._irq:
             for result in list(self._scan_results):
                 self._irq(self.IRQ_SCAN_RESULT, result)
             if duration_ms > 0:
-                self._irq(self.IRQ_SCAN_DONE, None)
+                self._scanning = False
+                self._irq(self.IRQ_SCAN_DONE, ())
 
     def gap_advertise(self, interval_us, adv_data=None, resp_data=None, connectable=True):
         self.advertise_calls += 1
@@ -1500,18 +1511,34 @@ class MockBLE:
 
     def gatts_notify(self, conn_handle, value_handle, data):
         self._notify_data = bytes(data)
-        if self._irq:
-            self._irq(18, (conn_handle, value_handle, bytes(data)))
 
     def gatts_indicate(self, conn_handle, value_handle, data):
         self._notify_data = bytes(data)
         if self._irq:
-            self._irq(19, (conn_handle, value_handle, bytes(data)))
+            self._irq(20, (conn_handle, value_handle, 0))
 
-    def gap_connect(self, addr_type, addr):
-        self._pending_connect = (addr_type, bytes(addr))
+    def gap_connect(self, addr_type, addr=None, timeout_ms=2000):
+        if addr_type is None:
+            self._pending_connect = None
+            return
+        if addr is None:
+            raise ValueError("invalid addr")
+        addr = bytes(addr)
+        if len(addr) != 6:
+            raise ValueError("invalid addr")
+        if self._scanning:
+            self._scanning = False
+            if self._irq:
+                self._irq(self.IRQ_SCAN_DONE, ())
+        self.last_connect_timeout = timeout_ms
+        self._pending_connect = (addr_type, addr)
         if self._auto_emit_connect:
             self.emit_peripheral_connect()
+
+    def emit_peripheral_connect_failure(self, conn_handle=0):
+        self._pending_connect = None
+        if self._irq:
+            self._irq(8, (conn_handle, 0xFF, b"\x00\x00\x00\x00\x00\x00"))
 
     def emit_peripheral_connect(self, conn_handle=None, addr_type=None, addr=None):
         if addr is None:
@@ -1548,9 +1575,11 @@ class MockBLE:
             self._irq(10, (conn_handle, 0))
 
     def gattc_discover_characteristics(self, conn_handle, start_handle, end_handle):
+        self.gattc_discover_char_calls.append((start_handle, end_handle))
         if self._irq:
             for char in list(self.gattc_characteristics):
-                self._irq(11, (conn_handle, char[0], char[1], char[2], char[3]))
+                if start_handle <= char[0] <= end_handle:
+                    self._irq(11, (conn_handle, char[0], char[1], char[2], char[3]))
             self._irq(12, (conn_handle, 0))
 
     def gattc_read(self, conn_handle, value_handle):

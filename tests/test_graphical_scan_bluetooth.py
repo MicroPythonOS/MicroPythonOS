@@ -10,8 +10,10 @@ Usage:
 import sys
 import unittest
 
+import mpos.ui
 from mpos import AppManager, BLEManager, wait_for_text
 from mpos.testing.mocks import MockBluetooth
+from mpos.ui.testing import wait_for_render
 
 
 class TestGraphicalScanBluetooth(unittest.TestCase):
@@ -21,6 +23,12 @@ class TestGraphicalScanBluetooth(unittest.TestCase):
         BLEManager.Simulation.reset()
 
     def tearDown(self):
+        try:
+            if mpos.activity_navigator.get_foreground_app() == "com.micropythonos.scan_bluetooth":
+                mpos.ui.back_screen()
+                wait_for_render(10)
+        except Exception:
+            pass
         BLEManager.Simulation.reset()
 
     @unittest.skipIf(sys.platform == "esp32",

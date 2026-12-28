@@ -31,7 +31,6 @@ _COLUMNS = (
 class ScanBluetooth(Activity):
     def onCreate(self):
         self.simulation_mode = BLEManager.is_simulation()
-        self.ble = BLEManager.get_ble()
 
         main_content = lv.obj()
         main_content.set_flex_flow(lv.FLEX_FLOW.COLUMN)

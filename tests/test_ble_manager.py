@@ -134,6 +134,13 @@ class TestMACAndUUID(BLEBase):
         self.assertEqual(BLEManager.mac_bytes("aa:bb:cc:dd:ee:ff"), addr)
         self.assertTrue(BLEManager.mac_compare(addr, "aa:bb:cc:dd:ee:ff"))
         self.assertFalse(BLEManager.mac_compare(addr, "aa:bb:cc:dd:ee:00"))
+        for bad in ("aa:bb", "zz:bb:cc:dd:ee:ff", b"\x01\x02"):
+            raised = False
+            try:
+                BLEManager.mac_bytes(bad)
+            except ValueError:
+                raised = True
+            self.assertTrue(raised)
 
     def test_uuid_eq_normalizes(self):
         self.assertTrue(BLEManager.uuid_eq(0xB2E4, 0xB2E4))
@@ -238,8 +245,30 @@ class TestScanning(BLEBase):
             (BLEManager.AD_TYPE_SHORT_NAME, b"A"),
             (BLEManager.AD_TYPE_SHORT_NAME, b"B"),
         ])
-        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:10", -50, adv)
+        BLEManager.clear_scan_filters()
         BLEManager.add_scan_filter(name="A")
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:10", -50, adv)
+        self.assertEqual(len(BLEManager.get_scan_results()), 1)
+        BLEManager.clear_scan_results()
+        BLEManager.clear_scan_filters()
+        BLEManager.add_scan_filter(name="B")
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:10", -50, adv)
+        self.assertEqual(len(BLEManager.get_scan_results()), 1)
+
+    def test_scan_filter_uuid_width_does_not_false_match(self):
+        # A 16-bit filter must not match a 128-bit UUID that happens to
+        # contain the same two bytes at an even offset.
+        adv128 = BLEManager.ad_build([
+            BLEManager.ad_service_uuid("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"),
+        ])
+        BLEManager.clear_scan_filters()
+        BLEManager.add_scan_filter(service_uuid=0x0001)
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:11", -50, adv128)
+        self.assertEqual(len(BLEManager.get_scan_results()), 0)
+        BLEManager.clear_scan_results()
+        BLEManager.clear_scan_filters()
+        BLEManager.add_scan_filter(service_uuid="6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:11", -50, adv128)
         self.assertEqual(len(BLEManager.get_scan_results()), 1)
 
     def test_filtered_results_do_not_reach_irq_handler(self):
@@ -256,6 +285,24 @@ class TestScanning(BLEBase):
         self.assertTrue(BLEManager.is_scanning())
         BLEManager.stop_scan()
         self.assertFalse(BLEManager.is_scanning())
+
+    def test_scan_state_restored_when_gap_scan_fails(self):
+        ble = BLEManager.get_ble()
+        BLEManager.start_scan(duration_ms=0)
+        original = BLEManager._scan_config
+
+        def fail_gap_scan(*args):
+            raise OSError(11)  # EALREADY on an active scan
+
+        ble.gap_scan = fail_gap_scan
+        raised = False
+        try:
+            BLEManager.start_scan(duration_ms=500)
+        except OSError:
+            raised = True
+        self.assertTrue(raised)
+        self.assertTrue(BLEManager.is_scanning())
+        self.assertIs(BLEManager._scan_config, original)
 
 
 class TestAdvertising(BLEBase):
@@ -458,9 +505,34 @@ class TestGattServer(BLEBase):
         events = []
         BLEManager.register_irq(lambda event, data: events.append((event, data)))
         server.notify(3, h, b"n")
+        mock_ble = BLEManager.get_ble()
+        self.assertEqual(mock_ble._notify_data, b"n")
+        self.assertEqual(events, [])
         server.indicate(3, h, b"i")
-        self.assertEqual(events[0], (BLEManager.IRQ_GATTC_NOTIFY, (3, h, b"n")))
-        self.assertEqual(events[1], (BLEManager.IRQ_GATTC_INDICATE, (3, h, b"i")))
+        self.assertEqual(mock_ble._notify_data, b"i")
+        self.assertEqual(events, [(BLEManager.IRQ_GATTS_INDICATE_DONE, (3, h, 0))])
+
+    def test_register_on_handles_sees_registered_state(self):
+        server = BLEManager.create_gatt_server()
+        seen = []
+        server.add_service(
+            0xAAA0,
+            [(0xAAA1, BLEManager.FLAG_WRITE)],
+            on_handles=lambda handles: seen.append((handles, server.is_registered())),
+        )
+        server.register()
+        self.assertTrue(len(seen) == 1)
+        self.assertTrue(seen[0][1])
+
+    def test_add_service_rejects_non_int_buffer_size(self):
+        server = BLEManager.create_gatt_server()
+        raised = False
+        try:
+            server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE, (0x2902,))])
+        except ValueError:
+            raised = True
+        self.assertTrue(raised)
+        self.assertEqual(server._service_defs, [])
 
     def test_radio_off_unregisters_and_clears_callbacks(self):
         server = BLEManager.create_gatt_server()
@@ -640,7 +712,8 @@ class TestGattClient(BLEBase):
         client = BLEManager.create_gatt_client()
         client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
         client.on_error = lambda c, msg: errors.append(msg)
-        client.connect(timeout_ms=10000)
+        client.connect(timeout_ms=4321)
+        self.assertEqual(ble.last_connect_timeout, 4321)
         self.assertTrue(client.is_busy)
         self.assertFalse(client.is_connected)
         # Deadline in the past -> watchdog expires and reports once.
@@ -649,6 +722,70 @@ class TestGattClient(BLEBase):
         self.assertEqual(errors, ["connect timeout"])
         self.assertFalse(client.is_busy)
         self.assertEqual(errors, ["connect timeout"])
+        # The timeout cancelled the pending NimBLE connect.
+        self.assertIsNone(ble._pending_connect)
+        client.close()
+
+    def test_connect_failure_event_reports_error(self):
+        ble = BLEManager.get_ble()
+        ble._auto_emit_connect = False
+        errors = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.on_error = lambda c, msg: errors.append(msg)
+        client.connect(timeout_ms=5000)
+        self.assertTrue(client.is_busy)
+        ble.emit_peripheral_connect_failure()
+        self.assertFalse(client.is_busy)
+        self.assertFalse(client.is_connected)
+        self.assertEqual(errors, ["connect failed"])
+        client.close()
+
+    def test_close_cancels_pending_connect(self):
+        ble = BLEManager.get_ble()
+        ble._auto_emit_connect = False
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.connect()
+        self.assertIsNotNone(ble._pending_connect)
+        client.close()
+        self.assertIsNone(ble._pending_connect)
+        self.assertFalse(client.is_busy)
+        self.assertEqual(len(BLEManager._gatt_clients), 0)
+
+    def test_char_only_discovery_scans_all_services(self):
+        ble = BLEManager.get_ble()
+        ble.gattc_services = [(1, 5, 0x1800), (6, 12, 0xB2E4)]
+        ble.gattc_characteristics = [(11, 12, 0x0008, 0xB2E5)]
+        got = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.target_char_uuid = 0xB2E5
+        client.on_char_done = lambda c: got.append(c.value_handle)
+        client.connect()
+        self.assertEqual(got, [12])
+        self.assertEqual(ble.gattc_discover_char_calls, [(1, 0xFFFF)])
+        client.disconnect()
+        client.close()
+
+    def test_discover_error_restores_state(self):
+        ble = BLEManager.get_ble()
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.connect()
+
+        def fail_services(conn_handle):
+            raise OSError(11)
+
+        ble.gattc_discover_services = fail_services
+        raised = False
+        try:
+            client.discover_services()
+        except OSError:
+            raised = True
+        self.assertTrue(raised)
+        self.assertEqual(client._state, client._CONNECTED)
+        client.disconnect()
         client.close()
 
     def test_pending_connect_completes_on_event(self):
@@ -717,6 +854,12 @@ class TestIRQ(BLEBase):
         addr_type, addr, adv_type, rssi, adv_data = seen[0]
         self.assertEqual(addr[0], 0x01)
         self.assertEqual(adv_data[2], ord("N"))
+
+    def test_scan_result_with_none_adv_data(self):
+        seen = []
+        BLEManager.register_irq(lambda event, data: seen.append(data) if event == BLEManager.IRQ_SCAN_RESULT else None)
+        BLEManager._internal_irq(BLEManager.IRQ_SCAN_RESULT, (0, b"\x01\x02\x03\x04\x05\x06", 0, -50, None))
+        self.assertEqual(seen[0][4], b"")
 
     def test_recursion_guard(self):
         calls = []

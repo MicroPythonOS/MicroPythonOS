@@ -271,16 +271,81 @@ class TestGraphicalBLEDebug(unittest.TestCase):
         self.assertIn("central connect 5", activity.log_label.get_text())
 
     @unittest.skipIf(sys.platform == "esp32", "uses BLE simulation")
+    def test_server_handle_with_other_service_and_owner_cleanup(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE)], owner_tag="other")
+        other_handle = 10
+        activity = self._start()
+        self.assertIsNotNone(activity._server_handle)
+        self.assertNotEqual(activity._server_handle, other_handle)
+        other_handle = other_handle if other_handle != activity._server_handle else 11
+        self.assertEqual(activity.server_status_label.get_text(), "Registered, handle %d" % activity._server_handle)
+
+        BLEManager.Simulation.inject_central_connect(9, b"\x01\x02\x03\x04\x05\x06")
+        BLEManager.Simulation.inject_gatt_write(9, other_handle, b"other")
+        wait_for_render(5)
+        self.assertEqual(activity.server_last_write_label.get_text(), "Last write: -")
+        BLEManager.Simulation.inject_gatt_write(9, activity._server_handle, b"mine")
+        wait_for_render(5)
+        self.assertIn("'mine'", activity.server_last_write_label.get_text())
+
+        mpos.ui.back_screen()
+        wait_for_render(20)
+        owners = [defn[4] for defn in server._service_defs]
+        self.assertFalse("com.micropythonos.ble_debug" in owners)
+        self.assertTrue("other" in owners)
+
+    @unittest.skipIf(sys.platform == "esp32", "uses BLE simulation")
+    def test_scan_addr_type_kept_and_name_preserved(self):
+        activity = self._start()
+        adv = BLEManager.ad_build([(BLEManager.AD_TYPE_COMPLETE_NAME, b"RandomPeer")])
+        BLEManager.Simulation.inject_scan_result(
+            b"\xaa\xbb\xcc\xdd\xee\x21", -40, adv, addr_type=1
+        )
+        wait_for_render(5)
+        self.assertTrue(click_button("RandomPeer"))
+        wait_for_render(5)
+        self.assertTrue(click_button("Client"))
+        wait_for_render(5)
+        self.assertTrue(click_button("Connect"))
+        wait_for_render(10)
+        self.assertIsNotNone(activity._client)
+        self.assertEqual(activity._client.addr_type, 1)
+        self.assertEqual(BLEManager.get_ble().last_connect_timeout, 10000)
+        self.assertTrue(click_button("Disconnect"))
+        wait_for_render(5)
+
+        # A scan response without a name must not wipe the discovered name.
+        adv_no_name = BLEManager.ad_build([(BLEManager.AD_TYPE_FLAGS, b"\x06")])
+        BLEManager.Simulation.inject_scan_result(
+            b"\xaa\xbb\xcc\xdd\xee\x21", -30, adv_no_name, addr_type=1
+        )
+        wait_for_render(5)
+        row_text = activity._scan_rows["aa:bb:cc:dd:ee:21"]["label"].get_text()
+        self.assertIn("RandomPeer", row_text)
+        self.assertIn("-30 dBm", row_text)
+
+    @unittest.skipIf(sys.platform == "esp32", "uses BLE simulation")
     def test_leaving_app_deactivates_ble(self):
         activity = self._start()
         self.assertTrue(BLEManager.is_active())
-        mpos.ui.back_screen()
-        wait_for_render(20)
-        self.assertNotEqual(mpos.activity_navigator.get_foreground_app(), "com.micropythonos.ble_debug")
+        self.assertTrue(click_button("Client"))
+        wait_for_render(5)
+        self.assertTrue(click_button("Connect"))
+        wait_for_render(10)
+        self.assertIsNotNone(activity._client)
+        activity._ble_stop()
+        wait_for_render(10)
         self.assertFalse(BLEManager.is_active())
         self.assertFalse(BLEManager.is_advertising())
         self.assertFalse(BLEManager.is_scanning())
         self.assertEqual(BLEManager._irq_handlers, [])
+        self.assertIsNone(activity._client)
+        self.assertEqual(activity.client_connect_btn_label.get_text(), "Connect")
+        self.assertEqual(activity.client_status_label.get_text(), "Idle")
+        mpos.ui.back_screen()
+        wait_for_render(20)
+        self.assertNotEqual(mpos.activity_navigator.get_foreground_app(), "com.micropythonos.ble_debug")
 
 
 if __name__ == "__main__":

@@ -27,13 +27,15 @@ def _fmt_bytes(data, limit=24):
     if isinstance(data, str):
         data = data.encode("utf-8")
     raw = bytes(data)
+    if not raw:
+        return "(empty)"
     shown = raw[:limit]
     text = " ".join("%02x" % b for b in shown)
     if len(raw) > limit:
         text += " ... (%d B)" % len(raw)
     try:
         printable = str(shown, "utf-8")
-        if all(32 <= ord(c) < 127 for c in printable):
+        if printable and all(32 <= ord(c) < 127 for c in printable):
             if len(raw) > limit:
                 return text + " '%s...'" % printable
             return text + " '%s'" % printable
@@ -80,7 +82,7 @@ class BLEDebug(Activity):
         self._server_connections = set()
         self._echo = False
         self._client = None
-        self._keyboards = []
+        self._selected_addr_type = 0
         self._irq_handler_ref = self._irq_handler
 
         root = lv.obj()
@@ -181,15 +183,17 @@ class BLEDebug(Activity):
 
     def _make_keyboard(self, parent, textareas):
         kb = MposKeyboard(parent)
-        kb.add_event_cb(lambda event, k=kb: k.add_flag(lv.obj.FLAG.HIDDEN), lv.EVENT.READY, None)
         kb.add_flag(lv.obj.FLAG.HIDDEN)
         for ta in textareas:
             ta.add_event_cb(
-                lambda event, t=ta, k=kb: self._show_keyboard(t, k),
+                lambda event, t=ta, k=kb: k.set_textarea(t),
                 lv.EVENT.CLICKED,
                 None,
             )
-        self._keyboards.append(kb)
+        for ta in textareas:
+            # Register MposKeyboard's own CLICKED -> show_keyboard hook after
+            # our retarget handler, so a tap retargets first and shows once.
+            kb.set_textarea(ta)
         return kb
 
     def _new_panel(self, name):
@@ -303,10 +307,6 @@ class BLEDebug(Activity):
             else:
                 panel.add_flag(lv.obj.FLAG.HIDDEN)
 
-    def _show_keyboard(self, textarea, keyboard):
-        keyboard.set_textarea(textarea)
-        keyboard.remove_flag(lv.obj.FLAG.HIDDEN)
-
     def _now_ms(self):
         if hasattr(time, "ticks_ms"):
             return time.ticks_ms()
@@ -358,6 +358,7 @@ class BLEDebug(Activity):
 
     def _setup_server(self):
         server = BLEManager.create_gatt_server()
+        self._server_handle = None
         try:
             if server.is_registered():
                 # Take over the radio's GATT table cleanly from a previous app.
@@ -367,16 +368,16 @@ class BLEDebug(Activity):
             server.add_service(
                 _DEBUG_SERVICE,
                 [(_DEBUG_CHAR, BLEManager.FLAG_READ | BLEManager.FLAG_WRITE | BLEManager.FLAG_NOTIFY, 128)],
+                on_handles=self._on_server_handles,
                 owner_tag=_OWNER,
             )
             server.on_write(self._on_server_write)
-            handles = server.register()
+            server.register()
         except Exception as e:
             self.server_status_label.set_text("Server error: %s" % e)
             self._log("server setup failed: %s" % e)
             return
-        handle = handles[0][0] if handles and handles[0] else None
-        self._server_handle = handle
+        handle = self._server_handle
         if handle is None:
             self.server_status_label.set_text("Server: no handle")
             return
@@ -389,10 +390,16 @@ class BLEDebug(Activity):
         self.server_status_label.set_text("Registered, handle %d" % handle)
         self._log("GATT server registered (handle %d)" % handle)
 
+    def _on_server_handles(self, handles):
+        if handles:
+            self._server_handle = handles[0]
+
     def _on_server_read(self, conn_handle, value_handle):
         return self._server_value
 
     def _on_server_write(self, conn_handle, value_handle, value):
+        if self._server_handle is not None and value_handle != self._server_handle:
+            return
         self._server_value = bytes(value)
         self.server_last_write_label.set_text(
             "Last write [%d]: %s" % (conn_handle, _fmt_bytes(value))
@@ -464,11 +471,18 @@ class BLEDebug(Activity):
             BLEManager.deactivate()
         except Exception:
             pass
+        server = BLEManager.get_gatt_server()
+        if server is not None:
+            try:
+                server.remove_owner(_OWNER)
+            except Exception:
+                pass
         self._server_handle = None
         self._server_connections = set()
         self._server_status_reset_ui()
         self._adv_status_reset_ui()
         self._scan_status_reset_ui()
+        self._client_status_reset_ui()
         self._log("inactive")
 
     def _server_status_reset_ui(self):
@@ -481,6 +495,10 @@ class BLEDebug(Activity):
 
     def _scan_status_reset_ui(self):
         self.scan_btn_label.set_text("Start Scan")
+
+    def _client_status_reset_ui(self):
+        self.client_connect_btn_label.set_text("Connect")
+        self.client_status_label.set_text("Idle")
 
     def _irq_handler(self, event, data):
         if event == BLEManager.IRQ_SCAN_RESULT:
@@ -514,11 +532,14 @@ class BLEDebug(Activity):
             name_bytes = parsed.get(BLEManager.AD_TYPE_SHORT_NAME)
         if isinstance(name_bytes, list):
             name_bytes = name_bytes[0] if name_bytes else None
+        existing = self._scan_info.get(addr_str)
         if name_bytes:
             try:
                 name = str(name_bytes, "utf-8")
             except Exception:
                 name = "?"
+        elif existing is not None and existing.get("name") != "<no name>":
+            name = existing["name"]
         else:
             name = "<no name>"
         info = {
@@ -529,7 +550,7 @@ class BLEDebug(Activity):
             "parsed": parsed,
             "adv_data": bytes(adv_data),
         }
-        is_new = addr_str not in self._scan_info
+        is_new = existing is None
         self._scan_info[addr_str] = info
         if is_new:
             self._scan_order.append(addr_str)
@@ -572,6 +593,7 @@ class BLEDebug(Activity):
         info = self._scan_info.get(addr_str)
         if info is None:
             return
+        self._selected_addr_type = info.get("addr_type", 0)
         self.client_addr_input.set_text(addr_str)
         lines = [
             "%s  %s  %d dBm" % (info["name"], info["mac"], info["rssi"]),
@@ -666,8 +688,11 @@ class BLEDebug(Activity):
             return
         service_text = self.client_service_input.get_text().strip()
         char_text = self.client_char_input.get_text().strip()
+        selected = self._scan_info.get(addr_text.lower())
         client = BLEManager.create_gatt_client()
-        client.addr_type = 0
+        client.addr_type = selected.get("addr_type", 0) if selected is not None else self._selected_addr_type
+        if selected is not None:
+            self._selected_addr_type = client.addr_type
         client.addr = addr
         client.target_service_uuid = service_text if service_text else None
         client.target_char_uuid = char_text if char_text else None
@@ -738,7 +763,7 @@ class BLEDebug(Activity):
             self._log("characteristic not found")
         else:
             self.client_status_label.set_text("Char handle %d" % handle)
-            self._log("char handle %d props 0x%x" % (handle, client._char_props))
+            self._log("char handle %d props 0x%x" % (handle, client.char_props))
 
     def _on_client_write_done(self, client):
         if client is not self._client:
@@ -769,8 +794,12 @@ class BLEDebug(Activity):
     def _on_client_error(self, client, message):
         if client is not self._client:
             return
-        self.client_status_label.set_text("Error: %s" % message)
         self._log("client error: %s" % message)
+        if not client.is_connected:
+            self._client = None
+            self._close_client_instance(client)
+            self.client_connect_btn_label.set_text("Connect")
+        self.client_status_label.set_text("Error: %s" % message)
 
     def _client_read(self):
         client = self._client
