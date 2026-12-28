@@ -170,19 +170,22 @@ boards show the same UI, and it keeps a cached homography valid per screen.
                 "min_eff_px_per_screen_px": 0.70},
  "screens": {
   "fri3d": {"port": "/dev/serial/by-id/usb-Espressif_Systems_Espressif_Device_90706901f1300000-if00",
-            "region": [160, 220, 400, 320]},
+            "region": [150, 210, 460, 330]},
   "p4": {"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5D32047284-if00",
-         "region": [880, 160, 740, 460],
-         "thresholds": {"min_ncc_gray": 0.30, "min_ncc_gradient": 0.65}}
+         "region": [900, 110, 900, 540],
+         "thresholds": {"min_ncc_gray": 0.28, "min_ncc_gradient": 0.55,
+                        "min_eff_px_per_screen_px": 0.80}}
  }
 }
 ```
 
-`zoom` (`zoom_absolute`, the C925e saturates at 150) buys about 20% more
-camera pixels per panel on the zbox1 rig; the regions above are for that
-framing. A mostly white screen (the P4's 800x480 tutorial) reads low on
-`ncc_gray` from lens vignetting even when its edges align well, so that screen
-overrides `ncc_gray` and relies on `ncc_gradient`.
+`zoom` (`zoom_absolute`, the C925e saturates at 150) plus the closer camera
+position give about 1.0 camera pixels per framebuffer pixel on the fri3d and
+0.88 on the P4; the regions above are for that framing. A mostly white screen
+(the P4's 800x480 tutorial) reads low on `ncc_gray` from lens vignetting even
+when its edges align well, so that screen overrides `ncc_gray` and relies on
+`ncc_gradient`. `rig-verify` wakes every board's display before capturing the
+frame, so the display dim/off timer cannot fail a checkpoint.
 
 ```bash
 python3 scripts/mpos_screen_camera.py rig-verify --rig rig.json --apply

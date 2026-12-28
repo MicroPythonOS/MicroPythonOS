@@ -236,6 +236,8 @@ def apply_config(config):
     """Apply focus/exposure/white-balance/gain through v4l2-ctl (no-op if all unset)."""
     cfg = coerce_config(config)
     controls = []
+    if cfg.zoom is not None:
+        controls.append("zoom_absolute=%d" % cfg.zoom)
     if cfg.auto_exposure is not None:
         controls.append("auto_exposure=%d" % (3 if cfg.auto_exposure else 1))
     if cfg.exposure is not None and cfg.auto_exposure is False:
@@ -249,8 +251,6 @@ def apply_config(config):
         controls.append("white_balance_temperature=%d" % cfg.wb_temperature)
     if cfg.gain is not None:
         controls.append("gain=%d" % cfg.gain)
-    if cfg.zoom is not None:
-        controls.append("zoom_absolute=%d" % cfg.zoom)
     if not controls:
         return
     _require_tool("v4l2-ctl", "to set camera controls (apt install v4l-utils)")
@@ -699,13 +699,27 @@ def rig_measure(rig, frame=None, references=None, capture_fn=None, controller_fa
         apply_config(cfg.camera)
         if settle:
             time.sleep(settle)
+    references = references or {}
+    factory = controller_factory or _controller
+    if frame is None and not references:
+        for name in names:
+            port = cfg.screens[name].get("port")
+            if not port:
+                continue
+            controller = factory(port)
+            controller.start()
+            try:
+                controller.exec("import mpos; mpos.PowerManager.wake()", timeout=10)
+            finally:
+                try:
+                    controller.stop()
+                except Exception:
+                    pass
     if frame is None:
         if capture_fn is not None:
             frame = capture_fn()
         else:
             frame = capture(cfg.camera.device, cfg.camera.capture_size, cfg.camera.pixel_format)
-    references = references or {}
-    factory = controller_factory or _controller
     results = {}
     for name in names:
         screen = cfg.screens[name]
