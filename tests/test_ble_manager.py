@@ -1,0 +1,734 @@
+"""Unit tests for BLEManager, GattServer and GattClient (desktop, using MockBLE)."""
+
+import time
+import unittest
+
+from mpos import BLEManager, GattClient, GattServer, ScanResult
+
+
+class BLEBase(unittest.TestCase):
+    def setUp(self):
+        BLEManager.Simulation.reset()
+
+    def tearDown(self):
+        BLEManager.Simulation.reset()
+
+    def _activate_and_mask(self):
+        BLEManager.activate()
+        BLEManager.register_irq(lambda event, data: None)
+
+
+class TestLifecycle(BLEBase):
+    def test_is_available_desktop(self):
+        self.assertFalse(BLEManager.is_available())
+
+    def test_get_ble_and_simulation(self):
+        self.assertIsNotNone(BLEManager.get_ble())
+        self.assertTrue(BLEManager.is_simulation())
+
+    def test_activate_deactivate(self):
+        BLEManager.activate()
+        self.assertTrue(BLEManager.is_active())
+        BLEManager.deactivate()
+        self.assertFalse(BLEManager.is_active())
+
+    def test_activate_failure_leaves_clean_state(self):
+        ble = BLEManager.get_ble()
+
+        def fail_active(state=None):
+            raise OSError(12)
+
+        ble.active = fail_active
+        raised = False
+        try:
+            BLEManager.activate()
+        except OSError:
+            raised = True
+        self.assertTrue(raised)
+        self.assertFalse(BLEManager.is_advertising())
+        self.assertFalse(BLEManager._scanning)
+
+
+class TestADUtilities(BLEBase):
+    def test_ad_field(self):
+        field = BLEManager.ad_field(0x09, b"Hello")
+        self.assertEqual(field[0], 6)
+        self.assertEqual(field[1], 0x09)
+        self.assertEqual(field[2:], b"Hello")
+
+    def test_ad_parse_empty(self):
+        self.assertEqual(BLEManager.ad_parse(b""), {})
+
+    def test_ad_parse_name(self):
+        adv = bytes([5, 0x09]) + b"Test"
+        parsed = BLEManager.ad_parse(adv)
+        self.assertEqual(parsed[0x09], b"Test")
+
+    def test_ad_parse_multiple_and_repeated(self):
+        adv = bytes([5, 0x09]) + b"Test" + bytes([3, 0x03, 0x34, 0x12])
+        parsed = BLEManager.ad_parse(adv)
+        self.assertEqual(parsed[0x09], b"Test")
+        self.assertEqual(parsed[0x03], b"\x34\x12")
+        repeated = bytes([3, 0x09, 0x41, 0x42]) + bytes([3, 0x09, 0x43, 0x44])
+        parsed = BLEManager.ad_parse(repeated)
+        self.assertTrue(isinstance(parsed[0x09], list))
+        self.assertEqual(parsed[0x09][0], b"AB")
+        self.assertEqual(parsed[0x09][1], b"CD")
+
+    def test_ad_parse_truncated_stops(self):
+        parsed = BLEManager.ad_parse(bytes([10, 0x09, 0x41]))
+        self.assertEqual(parsed, {})
+
+    def test_ad_build_and_overflow(self):
+        fields = [(0x09, b"Hi"), (0x03, b"\x34\x12")]
+        result = BLEManager.ad_build(fields)
+        parsed = BLEManager.ad_parse(result)
+        self.assertEqual(parsed[0x09], b"Hi")
+        self.assertEqual(parsed[0x03], b"\x34\x12")
+        raised = False
+        try:
+            BLEManager.ad_build([(0x09, b"A" * 30)])
+        except ValueError:
+            raised = True
+        self.assertTrue(raised)
+        # Pre-framed field bytes are accepted too
+        preframed = BLEManager.ad_field(0x09, b"X")
+        self.assertEqual(BLEManager.ad_build([preframed]), preframed)
+
+    def test_ad_name_helpers(self):
+        ad_type, data = BLEManager.ad_name("Test", short=False)
+        self.assertEqual(ad_type, BLEManager.AD_TYPE_COMPLETE_NAME)
+        self.assertEqual(data, b"Test")
+        ad_type, data = BLEManager.ad_name("Test", short=True)
+        self.assertEqual(ad_type, BLEManager.AD_TYPE_SHORT_NAME)
+        ad_type, data = BLEManager.ad_name("A" * 40)
+        self.assertEqual(len(data), 29)
+
+    def test_ad_service_uuid_and_data(self):
+        ad_type, data = BLEManager.ad_service_uuid(0xB1E3)
+        self.assertEqual(ad_type, BLEManager.AD_TYPE_SERVICE_UUID_16_COMPLETE)
+        self.assertEqual(data, b"\xe3\xb1")
+        ad_type, data = BLEManager.ad_service_uuid(0xB1E3, complete=False)
+        self.assertEqual(ad_type, BLEManager.AD_TYPE_SERVICE_UUID_16_INCOMPLETE)
+        ad_type, data = BLEManager.ad_service_uuid("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
+        self.assertEqual(ad_type, BLEManager.AD_TYPE_SERVICE_UUID_128_COMPLETE)
+        self.assertEqual(len(data), 16)
+        self.assertEqual(data[0], 0x9E)
+        ad_type, data = BLEManager.ad_service_data(0xB1E3, b"\x05")
+        self.assertEqual(ad_type, BLEManager.AD_TYPE_SERVICE_DATA_16)
+        self.assertEqual(data, b"\xe3\xb1\x05")
+        ad_type, data = BLEManager.ad_service_data("6E400001-B5A3-F393-E0A9-E50E24DCCA9E", b"\x01")
+        self.assertEqual(ad_type, BLEManager.AD_TYPE_SERVICE_DATA_128)
+        self.assertEqual(len(data), 17)
+
+    def test_ad_manufacturer(self):
+        ad_type, data = BLEManager.ad_manufacturer(0x1234, b"\xaa")
+        self.assertEqual(ad_type, 0xFF)
+        self.assertEqual(data, b"\x34\x12\xaa")
+
+
+class TestMACAndUUID(BLEBase):
+    def test_mac_helpers(self):
+        addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        self.assertEqual(BLEManager.mac_str(addr), "aa:bb:cc:dd:ee:ff")
+        self.assertEqual(BLEManager.mac_bytes("aa:bb:cc:dd:ee:ff"), addr)
+        self.assertTrue(BLEManager.mac_compare(addr, "aa:bb:cc:dd:ee:ff"))
+        self.assertFalse(BLEManager.mac_compare(addr, "aa:bb:cc:dd:ee:00"))
+
+    def test_uuid_eq_normalizes(self):
+        self.assertTrue(BLEManager.uuid_eq(0xB2E4, 0xB2E4))
+        self.assertTrue(BLEManager.uuid_eq(0xB2E4, b"\xe4\xb2"))
+        self.assertTrue(BLEManager.uuid_eq(b"\xe4\xb2", 0xB2E4))
+        self.assertTrue(BLEManager.uuid_eq(0xB2E4, "B2E4"))
+        self.assertTrue(BLEManager.uuid_eq("0xB2E4", b"\xe4\xb2"))
+        self.assertFalse(BLEManager.uuid_eq(0xB2E4, 0xB2E5))
+        uuid128 = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
+        raw128 = bytes(b"\x9e\xca\xdc\x24\x0e\xe5\xa9\xe0\x93\xf3\xa3\xb5\x01\x00\x40\x6e")
+        self.assertTrue(BLEManager.uuid_eq(uuid128, raw128))
+        self.assertEqual(BLEManager.uuid_bytes(uuid128), raw128)
+
+    def test_uuid_bytes_rejects_invalid(self):
+        self.assertIsNone(BLEManager.uuid_bytes(-1))
+        self.assertIsNone(BLEManager.uuid_bytes("not-a-uuid"))
+        self.assertIsNone(BLEManager.uuid_bytes(b"\x01\x02\x03"))
+
+
+class TestScanning(BLEBase):
+    def setUp(self):
+        super().setUp()
+        self._activate_and_mask()
+
+    def test_scan_produces_parsed_results(self):
+        BLEManager.start_scan(duration_ms=1000)
+        results = BLEManager.get_scan_results()
+        self.assertTrue(len(results) > 0)
+        self.assertTrue(isinstance(results[0], ScanResult))
+        self.assertTrue(isinstance(results[0].parsed_ad, dict))
+        self.assertFalse(BLEManager.is_scanning())
+
+    def test_scan_deduplicates_by_address(self):
+        BLEManager.clear_scan_results()
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:01", -40, bytes([5, 0x09]) + b"First")
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:01", -30, bytes([5, 0x09]) + b"First")
+        results = BLEManager.get_scan_results()
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].rssi, -30)
+
+    def test_scan_results_capped(self):
+        BLEManager.clear_scan_results()
+        for i in range(70):
+            addr = bytes([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, i])
+            BLEManager.Simulation.inject_scan_result(addr, -50, bytes([5, 0x09]) + b"Dev")
+        results = BLEManager.get_scan_results()
+        self.assertEqual(len(results), 64)
+        self.assertEqual(results[0].addr[5], 6)
+        self.assertEqual(results[63].addr[5], 69)
+
+    def test_scan_filter_by_name_str_and_bytes(self):
+        BLEManager.clear_scan_results()
+        BLEManager.add_scan_filter(name="Phone")
+        BLEManager.start_scan(duration_ms=1000)
+        results = BLEManager.get_scan_results()
+        self.assertEqual(len(results), 1)
+        self.assertIn(b"Phone", results[0].parsed_ad.get(9))
+        BLEManager.clear_scan_filters()
+        BLEManager.clear_scan_results()
+        BLEManager.add_scan_filter(name=b"Watch")
+        BLEManager.start_scan(duration_ms=1000)
+        results = BLEManager.get_scan_results()
+        self.assertEqual(len(results), 1)
+        self.assertIn(b"Watch", results[0].parsed_ad.get(9))
+
+    def test_scan_filter_no_match(self):
+        BLEManager.clear_scan_results()
+        BLEManager.add_scan_filter(name="ZzZzNoMatch")
+        BLEManager.start_scan(duration_ms=1000)
+        self.assertEqual(len(BLEManager.get_scan_results()), 0)
+
+    def test_scan_filter_by_mac_and_service_uuid_and_manufacturer(self):
+        adv = BLEManager.ad_build([
+            (BLEManager.AD_TYPE_COMPLETE_NAME, b"Beacon"),
+            BLEManager.ad_service_uuid(0xB1E3),
+            BLEManager.ad_manufacturer(0x004C, b"\x02\x15"),
+        ])
+        BLEManager.clear_scan_results()
+        BLEManager.clear_scan_filters()
+        BLEManager.add_scan_filter(mac="aa:bb:cc:dd:ee:09")
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:09", -45, adv)
+        self.assertEqual(len(BLEManager.get_scan_results()), 1)
+        BLEManager.clear_scan_results()
+        BLEManager.clear_scan_filters()
+        BLEManager.add_scan_filter(service_uuid=0xB1E3)
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:09", -45, adv)
+        self.assertEqual(len(BLEManager.get_scan_results()), 1)
+        BLEManager.clear_scan_results()
+        BLEManager.clear_scan_filters()
+        BLEManager.add_scan_filter(manufacturer_id=0x004C)
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:09", -45, adv)
+        self.assertEqual(len(BLEManager.get_scan_results()), 1)
+        BLEManager.clear_scan_results()
+        BLEManager.clear_scan_filters()
+        BLEManager.add_scan_filter(manufacturer_id=0x9999)
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:09", -45, adv)
+        self.assertEqual(len(BLEManager.get_scan_results()), 0)
+
+    def test_scan_filter_repeated_ad_fields_no_crash(self):
+        BLEManager.clear_scan_results()
+        adv = BLEManager.ad_build([
+            (BLEManager.AD_TYPE_SHORT_NAME, b"A"),
+            (BLEManager.AD_TYPE_SHORT_NAME, b"B"),
+        ])
+        BLEManager.Simulation.inject_scan_result("aa:bb:cc:dd:ee:10", -50, adv)
+        BLEManager.add_scan_filter(name="A")
+        self.assertEqual(len(BLEManager.get_scan_results()), 1)
+
+    def test_filtered_results_do_not_reach_irq_handler(self):
+        received = []
+        BLEManager.register_irq(lambda event, data: received.append((event, data)))
+        BLEManager.clear_scan_results()
+        BLEManager.add_scan_filter(name="NoMatchAtAll")
+        BLEManager.start_scan(duration_ms=1000)
+        scan_events = [e for e, _ in received if e == BLEManager.IRQ_SCAN_RESULT]
+        self.assertEqual(len(scan_events), 0)
+
+    def test_scan_continuous_stays_scanning_until_stop(self):
+        BLEManager.start_scan(duration_ms=0)
+        self.assertTrue(BLEManager.is_scanning())
+        BLEManager.stop_scan()
+        self.assertFalse(BLEManager.is_scanning())
+
+
+class TestAdvertising(BLEBase):
+    def setUp(self):
+        super().setUp()
+        self._activate_and_mask()
+
+    def test_start_stop_advertising(self):
+        self.assertFalse(BLEManager.is_advertising())
+        BLEManager.start_advertising(name="Test", connectable=True)
+        self.assertTrue(BLEManager.is_advertising())
+        ble = BLEManager.get_ble()
+        self.assertTrue(ble._adv_connectable)
+        parsed = BLEManager.ad_parse(ble._adv_data)
+        self.assertEqual(parsed.get(9), b"Test")
+        BLEManager.stop_advertising()
+        self.assertFalse(BLEManager.is_advertising())
+
+    def test_auto_readvertise_preserves_payload(self):
+        adv = BLEManager.ad_build([BLEManager.ad_service_uuid(0xB1E3), (0x08, b"Nick")])
+        resp = BLEManager.ad_build([(0x09, b"FullName")])
+        BLEManager.start_advertising(interval_us=50000, connectable=True, adv_data=adv, resp_data=resp)
+        ble = BLEManager.get_ble()
+        calls_before = ble.advertise_starts
+        BLEManager.Simulation.inject_central_connect(1, b"\x01\x02\x03\x04\x05\x06")
+        BLEManager.Simulation.inject_central_disconnect(1)
+        self.assertTrue(BLEManager.is_advertising())
+        self.assertEqual(ble.advertise_starts, calls_before + 1)
+        self.assertEqual(ble._adv_data, adv)
+        self.assertEqual(ble._resp_data, resp)
+        self.assertEqual(ble._adv_interval, 50000)
+        self.assertTrue(ble._adv_connectable)
+
+    def test_auto_readvertise_disabled(self):
+        BLEManager.start_advertising(name="Test", connectable=True, auto_restart=False)
+        ble = BLEManager.get_ble()
+        calls_before = ble.advertise_starts
+        BLEManager.Simulation.inject_central_connect(1, b"\x01\x02\x03\x04\x05\x06")
+        BLEManager.Simulation.inject_central_disconnect(1)
+        self.assertEqual(ble.advertise_starts, calls_before)
+
+    def test_handler_can_stop_advertising_on_disconnect(self):
+        BLEManager.start_advertising(name="Test", connectable=True)
+        ble = BLEManager.get_ble()
+
+        def handler(event, data):
+            if event == BLEManager.IRQ_CENTRAL_DISCONNECT:
+                BLEManager.stop_advertising()
+
+        BLEManager.register_irq(handler)
+        starts_before = ble.advertise_starts
+        BLEManager.Simulation.inject_central_connect(1, b"\x01\x02\x03\x04\x05\x06")
+        BLEManager.Simulation.inject_central_disconnect(1)
+        self.assertFalse(BLEManager.is_advertising())
+        self.assertEqual(ble.advertise_starts, starts_before)
+
+
+class TestSuspendResume(BLEBase):
+    def setUp(self):
+        super().setUp()
+        self._activate_and_mask()
+
+    def test_suspend_resume_restores_adv_and_filters(self):
+        adv = BLEManager.ad_build([(0x08, b"Nick")])
+        BLEManager.start_advertising(interval_us=70000, connectable=False, adv_data=adv)
+        BLEManager.add_scan_filter(name="KeepMe")
+        BLEManager.start_scan(duration_ms=0)
+        self.assertTrue(BLEManager.is_advertising())
+        self.assertTrue(BLEManager.is_scanning())
+
+        self.assertTrue(BLEManager.suspend("owner-a"))
+        self.assertFalse(BLEManager.is_advertising())
+        self.assertFalse(BLEManager.is_scanning())
+        self.assertEqual(BLEManager._scan_filters, [])
+        self.assertFalse(BLEManager.suspend("owner-b"))
+        self.assertFalse(BLEManager.resume("owner-b"))
+        self.assertEqual(BLEManager._scan_filters, [])
+
+        self.assertTrue(BLEManager.resume("owner-a"))
+        self.assertTrue(BLEManager.is_advertising())
+        self.assertTrue(BLEManager.is_scanning())
+        ble = BLEManager.get_ble()
+        self.assertEqual(ble._adv_data, adv)
+        self.assertEqual(ble._adv_interval, 70000)
+        self.assertFalse(ble._adv_connectable)
+        self.assertEqual(len(BLEManager._scan_filters), 1)
+        self.assertEqual(BLEManager._scan_filters[0]["name"], b"KeepMe")
+
+
+class TestGattServer(BLEBase):
+    def setUp(self):
+        super().setUp()
+        self._activate_and_mask()
+
+    def test_singleton_and_register_handles(self):
+        server = BLEManager.create_gatt_server()
+        self.assertIs(server, BLEManager.get_gatt_server())
+        self.assertIs(server, BLEManager.create_gatt_server())
+        received = []
+        server.add_service(
+            0xAAA0,
+            [(0xAAA1, BLEManager.FLAG_READ | BLEManager.FLAG_WRITE, 64)],
+            on_handles=lambda handles: received.append(handles),
+            owner_tag="svc-a",
+        )
+        server.add_service(0xBBB0, [(0xBBB1, BLEManager.FLAG_WRITE, 128)], owner_tag="svc-b")
+        handles = server.register()
+        self.assertEqual(len(handles), 2)
+        self.assertEqual(len(handles[0]), 1)
+        self.assertEqual(len(handles[1]), 1)
+        self.assertNotEqual(handles[0][0], handles[1][0])
+        self.assertTrue(server.is_registered())
+        self.assertEqual(received, [handles[0]])
+        ble = BLEManager.get_ble()
+        self.assertEqual(ble._gatt_buffers[handles[1][0]], (128, False))
+        self.assertEqual(ble.register_calls, 1)
+        raised = False
+        try:
+            server.add_service(0xCCC0, [(0xCCC1, BLEManager.FLAG_WRITE)])
+        except RuntimeError:
+            raised = True
+        self.assertTrue(raised)
+
+    def test_remove_owner_before_and_after_register(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE)], owner_tag="a")
+        server.add_service(0xBBB0, [(0xBBB1, BLEManager.FLAG_WRITE)], owner_tag="b")
+        server.remove_owner("a")
+        handles = server.register()
+        self.assertEqual(len(handles), 1)
+        raised = False
+        try:
+            server.remove_owner("b")
+        except RuntimeError:
+            raised = True
+        self.assertTrue(raised)
+
+    def test_probe_and_heal_after_radio_cycle(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE)])
+        first = server.register()
+        ble = BLEManager.get_ble()
+        self.assertEqual(ble.register_calls, 1)
+        # Simulate a direct radio power cycle that leaves the manager unaware.
+        ble.active(False)
+        ble.active(True)
+        second = server.register()
+        self.assertEqual(ble.register_calls, 2)
+        self.assertEqual(len(second), 1)
+        self.assertEqual(len(first), 1)
+
+    def test_on_write_default_and_per_handle_routing(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE)])
+        server.add_service(0xBBB0, [(0xBBB1, BLEManager.FLAG_WRITE)])
+        handles = server.register()
+        h1 = handles[0][0]
+        h2 = handles[1][0]
+        default_writes = []
+        h1_writes = []
+        h2_writes = []
+        server.on_write(lambda conn, handle, value: default_writes.append((conn, handle, value)))
+        server.on_write(lambda conn, handle, value: h1_writes.append((conn, handle, value)), h1)
+        server.on_write(lambda conn, handle, value: h2_writes.append((conn, handle, value)), h2)
+        BLEManager.Simulation.inject_central_connect(7, b"\x01\x02\x03\x04\x05\x06")
+        BLEManager.Simulation.inject_gatt_write(7, h1, b"one")
+        BLEManager.Simulation.inject_gatt_write(7, h2, b"two")
+        self.assertEqual(len(default_writes), 0)
+        self.assertEqual(h1_writes, [(7, h1, b"one")])
+        self.assertEqual(h2_writes, [(7, h2, b"two")])
+
+    def test_on_write_default_when_no_specific(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE)])
+        handles = server.register()
+        writes = []
+        server.on_write(lambda conn, handle, value: writes.append((conn, handle, value)))
+        BLEManager.Simulation.inject_central_connect(7, b"\x01\x02\x03\x04\x05\x06")
+        BLEManager.Simulation.inject_gatt_write(7, handles[0][0], b"hello")
+        self.assertEqual(writes, [(7, handles[0][0], b"hello")])
+
+    def test_on_read_request_returns_status_and_writes_value(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_READ | BLEManager.FLAG_WRITE)])
+        handles = server.register()
+        h = handles[0][0]
+        server.on_read(lambda conn, handle: b"dynamic")
+        result = BLEManager._internal_irq(BLEManager.IRQ_GATTS_READ_REQUEST, (1, h))
+        self.assertEqual(result, 0)
+        self.assertEqual(server.read(h), b"dynamic")
+        server.on_read(lambda conn, handle: 0x0B)
+        result = BLEManager._internal_irq(BLEManager.IRQ_GATTS_READ_REQUEST, (1, h))
+        self.assertEqual(result, 0x0B)
+
+    def test_notify_and_indicate(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_NOTIFY | BLEManager.FLAG_INDICATE)])
+        handles = server.register()
+        h = handles[0][0]
+        events = []
+        BLEManager.register_irq(lambda event, data: events.append((event, data)))
+        server.notify(3, h, b"n")
+        server.indicate(3, h, b"i")
+        self.assertEqual(events[0], (BLEManager.IRQ_GATTC_NOTIFY, (3, h, b"n")))
+        self.assertEqual(events[1], (BLEManager.IRQ_GATTC_INDICATE, (3, h, b"i")))
+
+    def test_radio_off_unregisters_and_clears_callbacks(self):
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE)])
+        handles = server.register()
+        self.assertTrue(server.is_registered())
+        server.on_write(lambda conn, handle, value: None)
+        server.on_read(lambda conn, handle: b"x")
+        server.on_write(lambda conn, handle, value: None, handles[0][0])
+        BLEManager.deactivate()
+        self.assertFalse(server.is_registered())
+        self.assertIsNone(server._default_write_cb)
+        self.assertIsNone(server._default_read_cb)
+        self.assertEqual(server._write_cbs, {})
+        self.assertEqual(server._read_cbs, {})
+
+
+class TestGattClient(BLEBase):
+    def setUp(self):
+        super().setUp()
+        self._activate_and_mask()
+
+    def test_create_and_close_removes_client(self):
+        client = BLEManager.create_gatt_client()
+        self.assertIsNotNone(client)
+        self.assertFalse(client.is_connected)
+        self.assertFalse(client.is_busy)
+        self.assertEqual(len(BLEManager._gatt_clients), 1)
+        client.close()
+        self.assertEqual(len(BLEManager._gatt_clients), 0)
+
+    def test_connect_disconnect_callbacks(self):
+        events = []
+        client = BLEManager.create_gatt_client()
+        client.addr_type = 0
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.on_connect = lambda c: events.append("connect")
+        client.on_disconnect = lambda c: events.append("disconnect")
+        client.connect()
+        self.assertTrue(client.is_connected)
+        self.assertFalse(client.is_busy)
+        client.disconnect()
+        self.assertFalse(client.is_connected)
+        self.assertEqual(events, ["connect", "disconnect"])
+        client.close()
+
+    def test_auto_discovery_with_int_target_and_bytes_uuid(self):
+        ble = BLEManager.get_ble()
+        ble.gattc_services = [(1, 5, b"\xe4\xb2")]
+        ble.gattc_characteristics = [(2, 10, 0x0008, b"\xe5\xb2")]
+        events = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.target_service_uuid = 0xB2E4
+        client.target_char_uuid = 0xB2E5
+        client.on_connect = lambda c: events.append("connect")
+        client.on_service_done = lambda c: events.append("service")
+        client.on_char_done = lambda c: events.append("char")
+        client.connect()
+        self.assertEqual(events, ["connect", "service", "char"])
+        self.assertEqual(client.value_handle, 10)
+        self.assertEqual(len(client.services), 1)
+        self.assertEqual(len(client.characteristics), 1)
+        client.disconnect()
+        client.close()
+
+    def test_auto_discovery_128bit_string_target(self):
+        ble = BLEManager.get_ble()
+        ble.gattc_services = [(1, 5, b"\x9e\xca\xdc\x24\x0e\xe5\xa9\xe0\x93\xf3\xa3\xb5\x01\x00\x40\x6e")]
+        ble.gattc_characteristics = [(2, 12, 0x0010, b"\x9e\xca\xdc\x24\x0e\xe5\xa9\xe0\x93\xf3\xa3\xb5\x02\x00\x40\x6e")]
+        got = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.target_service_uuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
+        client.target_char_uuid = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
+        client.on_char_done = lambda c: got.append(c.value_handle)
+        client.connect()
+        self.assertEqual(got, [12])
+        client.disconnect()
+        client.close()
+
+    def test_service_not_found_disconnects_and_errors(self):
+        ble = BLEManager.get_ble()
+        ble.gattc_services = [(1, 5, 0x9999)]
+        errors = []
+        disconnects = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.target_service_uuid = 0xB2E4
+        client.on_error = lambda c, msg: errors.append(msg)
+        client.on_disconnect = lambda c: disconnects.append(True)
+        client.connect()
+        self.assertTrue(len(errors) > 0)
+        self.assertIn("service not found", errors[0])
+        self.assertEqual(len(disconnects), 1)
+        self.assertFalse(client.is_connected)
+        client.close()
+
+    def test_characteristic_not_found_disconnects_and_errors(self):
+        ble = BLEManager.get_ble()
+        ble.gattc_services = [(1, 5, 0xB2E4)]
+        ble.gattc_characteristics = [(2, 10, 0x0008, 0x9999)]
+        errors = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.target_service_uuid = 0xB2E4
+        client.target_char_uuid = 0xB2E5
+        client.on_error = lambda c, msg: errors.append(msg)
+        client.connect()
+        self.assertTrue(len(errors) > 0)
+        self.assertIn("characteristic not found", errors[0])
+        self.assertFalse(client.is_connected)
+        client.close()
+
+    def test_write_with_response(self):
+        ble = BLEManager.get_ble()
+        done = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.target_service_uuid = 0xB2E4
+        client.target_char_uuid = 0xB2E5
+        client.on_write_done = lambda c: done.append(c.last_status)
+        client.connect()
+        self.assertTrue(client.write(client.value_handle, b"hello", response=True))
+        self.assertEqual(ble._gatt_buffer, b"hello")
+        self.assertEqual(done, [0])
+        client.write(client.value_handle, b"again", response=False)
+        self.assertEqual(ble._gatt_buffer, b"again")
+        self.assertEqual(done, [0, 0])
+        client.disconnect()
+        client.close()
+
+    def test_read(self):
+        ble = BLEManager.get_ble()
+        ble._gatt_read_values[10] = b"read-value"
+        reads = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.target_service_uuid = 0xB2E4
+        client.target_char_uuid = 0xB2E5
+        client.on_read_done = lambda c, handle, data: reads.append((handle, data))
+        client.connect()
+        self.assertTrue(client.read(client.value_handle))
+        self.assertEqual(reads, [(10, b"read-value")])
+        client.disconnect()
+        client.close()
+
+    def test_notify_filtered_by_conn_handle(self):
+        ble = BLEManager.get_ble()
+        got_a = []
+        got_b = []
+        client_a = BLEManager.create_gatt_client()
+        client_a.addr = b"\xaa\xbb\xcc\xdd\xee\x01"
+        client_a.on_notify = lambda c, handle, data: got_a.append((handle, data))
+        client_b = BLEManager.create_gatt_client()
+        client_b.addr = b"\xaa\xbb\xcc\xdd\xee\x02"
+        client_b.on_notify = lambda c, handle, data: got_b.append((handle, data))
+        client_a.connect()
+        client_b.connect()
+        conn_a = client_a._conn_handle
+        conn_b = client_b._conn_handle
+        self.assertNotEqual(conn_a, conn_b)
+        BLEManager.Simulation.inject_gatt_notify(conn_a, 10, b"for-a")
+        self.assertEqual(got_a, [(10, b"for-a")])
+        self.assertEqual(got_b, [])
+        BLEManager.Simulation.inject_gatt_notify(conn_b, 10, b"for-b")
+        self.assertEqual(got_b, [(10, b"for-b")])
+        client_a.disconnect()
+        client_b.disconnect()
+        client_a.close()
+        client_b.close()
+
+    def test_busy_flag_and_timeout(self):
+        ble = BLEManager.get_ble()
+        ble._auto_emit_connect = False
+        errors = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.on_error = lambda c, msg: errors.append(msg)
+        client.connect(timeout_ms=10000)
+        self.assertTrue(client.is_busy)
+        self.assertFalse(client.is_connected)
+        # Deadline in the past -> watchdog expires and reports once.
+        client._deadline = time.ticks_add(time.ticks_ms(), -10)
+        self.assertFalse(client.is_busy)
+        self.assertEqual(errors, ["connect timeout"])
+        self.assertFalse(client.is_busy)
+        self.assertEqual(errors, ["connect timeout"])
+        client.close()
+
+    def test_pending_connect_completes_on_event(self):
+        ble = BLEManager.get_ble()
+        ble._auto_emit_connect = False
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.connect()
+        self.assertTrue(client.is_busy)
+        ble.emit_peripheral_connect()
+        self.assertFalse(client.is_busy)
+        self.assertTrue(client.is_connected)
+        client.disconnect()
+        client.close()
+
+    def test_remote_disconnect_reports_once(self):
+        disconnects = []
+        client = BLEManager.create_gatt_client()
+        client.addr = b"\xaa\xbb\xcc\xdd\xee\xff"
+        client.on_disconnect = lambda c: disconnects.append(True)
+        client.connect()
+        conn = client._conn_handle
+        BLEManager.get_ble().gap_disconnect(conn)
+        self.assertEqual(len(disconnects), 1)
+        self.assertFalse(client.is_connected)
+        client.close()
+
+
+class TestIRQ(BLEBase):
+    def test_multiple_handlers_and_exception_isolation(self):
+        received = []
+        BLEManager.register_irq(lambda event, data: received.append("a"))
+        BLEManager.register_irq(lambda event, data: 1 / 0)
+        BLEManager.register_irq(lambda event, data: received.append("b"))
+        BLEManager._internal_irq(BLEManager.IRQ_SCAN_DONE, None)
+        self.assertEqual(received, ["a", "b"])
+
+    def test_unregister_irq(self):
+        received = []
+
+        def handler(event, data):
+            received.append(event)
+
+        BLEManager.register_irq(handler)
+        BLEManager.unregister_irq(handler)
+        BLEManager._internal_irq(BLEManager.IRQ_SCAN_DONE, None)
+        self.assertEqual(received, [])
+
+    def test_return_value_irq_propagates(self):
+        BLEManager.register_irq(lambda event, data: "first" if event == BLEManager.IRQ_GET_SECRET else None)
+        BLEManager.register_irq(lambda event, data: "second")
+        result = BLEManager._internal_irq(BLEManager.IRQ_GET_SECRET, (2, 0, b"\x01"))
+        self.assertEqual(result, "first")
+        result = BLEManager._internal_irq(BLEManager.IRQ_SET_SECRET, (2, b"\x01", b"\x02"))
+        self.assertEqual(result, "second")
+
+    def test_scan_result_copies_buffers(self):
+        buf = bytearray(b"\x01\x02\x03\x04\x05\x06")
+        adv_buf = bytearray(bytes([5, 0x09]) + b"Name")
+        seen = []
+        BLEManager.register_irq(lambda event, data: seen.append(data) if event == BLEManager.IRQ_SCAN_RESULT else None)
+        ble = BLEManager.get_ble()
+        ble._irq(BLEManager.IRQ_SCAN_RESULT, (0, buf, 0, -50, adv_buf))
+        buf[0] = 0xFF
+        adv_buf[2] = 0xFF
+        addr_type, addr, adv_type, rssi, adv_data = seen[0]
+        self.assertEqual(addr[0], 0x01)
+        self.assertEqual(adv_data[2], ord("N"))
+
+    def test_recursion_guard(self):
+        calls = []
+
+        def handler(event, data):
+            calls.append(event)
+            BLEManager._internal_irq(BLEManager.IRQ_SCAN_DONE, None)
+
+        BLEManager.register_irq(handler)
+        BLEManager._internal_irq(BLEManager.IRQ_SCAN_DONE, None)
+        self.assertTrue(len(calls) < 12)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,18 @@
+{
+  "name": "BLE Debug",
+  "publisher": "MicroPythonOS",
+  "short_description": "Scan, advertise and debug BLE devices",
+  "long_description": "Swiss-army tool for Bluetooth Low Energy: scan and inspect advertisements, advertise as a beacon, run a GATT server with echo/notify, and connect as a GATT client to discover, read and write characteristics.",
+  "fullname": "com.micropythonos.ble_debug",
+  "version": "0.1.0",
+  "category": "development",
+  "activities": [
+    {
+      "entrypoint": "ble_debug.py",
+      "classname": "BLEDebug",
+      "intent_filters": [
+        {"action": "main", "category": "launcher"}
+      ]
+    }
+  ]
+}
