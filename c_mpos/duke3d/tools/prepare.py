@@ -159,11 +159,14 @@ def main():
         total += 1
         if inits:
             inited.append(stem)
-    # mpos_printf.c is shared with Doom. Keep a copy under gen/ so the build
-    # object stays inside build_x64/ instead of next to ../doom.
+    # mpos_printf.c and mpos_rv32_rt.c are shared with Doom. Keep a copy
+    # under gen/ so the build object stays inside build_x64/ instead of next
+    # to ../doom.
     shutil.copyfile(os.path.join(ROOT, "..", "doom", "mpos_printf.c"),
                     os.path.join(gen, "mpos_printf.c"))
-    total += 1
+    shutil.copyfile(os.path.join(ROOT, "..", "doom", "mpos_rv32_rt.c"),
+                    os.path.join(gen, "mpos_rv32_rt.c"))
+    total += 2
 
     for source, output in HEADERS:
         stem = os.path.splitext(os.path.basename(output))[0]
