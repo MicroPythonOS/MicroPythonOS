@@ -9,8 +9,6 @@ logger = logging.getLogger(__name__)
 
 if __debug__: logger.debug("lilygo_t_watch_2020_v1.py initialization")
 
-print("Hello Pavel, from 2020_v1")
-
 import mpos
 from machine import I2C, Pin, SPI
 import micropython
@@ -50,34 +48,14 @@ class AXP202:
         for reg in range(0x48, 0x4D):
             self.write_byte(reg, 0xFF)
 
-
-# FIXME
-#IRManager.txPin = Pin(2, Pin.OUT, value=0) # don't leave default high because it drains current!
-
 from mpos import BatteryManager
-# i2c works -- verified by rtc
 m_i2c = I2C(0,scl=Pin(22), sda=Pin(21))
 
 # Init power management, enable power to screen
 axp = AXP202(m_i2c)
-
 axp.enablePower(AXP202_LDO2)
 axp.enablePower(AXP202_DCDC3)
-
 axp.clearIRQ()
-
-# FIXME?
-#pmu_int = Pin(21, Pin.IN, Pin.PULL_UP)
-#pmu_int.irq(trigger=Pin.IRQ_FALLING, handler=_handle_pmu_irq)
-
-
-
-
-
-if __debug__: logger.debug("BMA423 IMU init")
-from mpos import SensorManager
-#SensorManager.init(m_i2c, address=0x19, mounted_position=SensorManager.FACING_EARTH)
-
 
 spi_bus = SPI.Bus(host=2,mosi=19,sck=18)
 
@@ -135,7 +113,5 @@ from machine import RTC
 RTC().datetime(rtc_tuple)
 from mpos import TimeZone
 TimeZone.rtc = rtc
-# Would be good to also do this:
-# rtc.setClockOutput(SensorPCF8563::CLK_DISABLE);   //Disable clock output to conserve backup battery power
 
 if __debug__: logger.debug("lilygo_t_watch_2020_v1.py finished")
