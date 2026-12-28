@@ -1,4 +1,7 @@
 # Manufacturer's website at https://lilygo.cc/products/t-watch-s3-plus
+#
+# Hardware is quite similat to lilygo_t_watch_s3_plus (with different
+# soc and different pinout). Adapted by Pavel Machek.
 
 import logging
 
@@ -96,9 +99,8 @@ from mpos.imu.constants import IMU_I2C_TIMEOUT_US
 #IRManager.txPin = Pin(2, Pin.OUT, value=0) # don't leave default high because it drains current!
 
 from mpos import BatteryManager
-# i2c0 works -- verified by rtc
+# i2c works -- verified by rtc
 m_i2c = I2C(0,scl=Pin(22), sda=Pin(21))
-#m_i2c1 = I2C(1,scl=Pin(32), sda=Pin(23))
 
 try:
     init_pmu(m_i2c)
@@ -213,32 +215,6 @@ InputManager.register_indev(indev)
 
 mpos.ui.main_display.set_rotation(lv.DISPLAY_ROTATION._180)
 
-# Audio:
-from mpos import AudioManager
-i2s_output_pins = {
-    'ws': 15,       # Word Select / LRCLK shared between DAC and mic (mandatory)
-    'sck': 48,      # SCLK or BCLK - Bit Clock for DAC output (mandatory)
-    'sd': 46,       # Serial Data OUT (speaker/DAC)
-}
-AudioManager.add(
-    AudioManager.Output(
-        name="Speaker",
-        kind="i2s",
-        i2s_pins=i2s_output_pins,
-    )
-)
-pdm_input_pins = {
-    'sck_in': 44,   # SCLK - Serial Clock for microphone input
-    'sd_in': 47,    # DIN - Serial Data IN (microphone)
-}
-AudioManager.add(
-    AudioManager.Input(
-        name="Microphone",
-        kind="pdm",
-        pdm_pins=pdm_input_pins,
-    )
-)
-
 # RTC
 import drivers.rtc.pcf8563 as pcf8563
 rtc = pcf8563.PCF8563(m_i2c)
@@ -254,6 +230,3 @@ TimeZone.rtc = rtc
 # rtc.setClockOutput(SensorPCF8563::CLK_DISABLE);   //Disable clock output to conserve backup battery power
 
 if __debug__: logger.debug("lilygo_t_watch_2020_v1.py finished")
-print("lilygo_t_watch_2020_v1.py finished")
-
-print("rtc: ", rtc.datetime())
