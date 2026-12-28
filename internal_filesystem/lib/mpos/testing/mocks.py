@@ -1391,16 +1391,13 @@ class MockBLE:
         self._adv_interval = None
         self._adv_connectable = None
         self._advertising = False
+        self._scanning = False
         self.advertise_calls = 0
         self.advertise_starts = 0
         self._mac_bytes = b"\xde\xad\xbe\xef\xca\xfe"
         self._conn_handle = None
         self._gatt_peer_addr = None
         self._msg_handle = 10
-        self._next_handle = 10
-        self._valid_handles = set()
-        self._gatt_values = {}
-        self._gatt_buffers = {}
         self._gatt_buffer = b""
         self._gatt_read_values = {}
         self._gatt_write_data = b""
@@ -1412,12 +1409,12 @@ class MockBLE:
         self._next_conn_handle = 1
         self._auto_emit_connect = True
         self._pending_connect = None
-        self._scanning = False
         self.last_connect_timeout = None
         self.register_calls = 0
         self.gattc_discover_char_calls = []
         self.gattc_services = [(1, 5, 0xB2E4)]
         self.gattc_characteristics = [(2, 10, 0x0008, 0xB2E5)]
+        self._reset_gatts()
         if scan_results is None:
             scan_results = [
                 (0, b"\xaa\xbb\xcc\xdd\xee\x01", 0, -42, _encode_advertisement_name("Simulated Phone")),
@@ -1426,25 +1423,32 @@ class MockBLE:
             ]
         self._scan_results = list(scan_results)
 
+    def _reset_gatts(self):
+        self._next_handle = 10
+        self._valid_handles = set()
+        self._gatt_values = {}
+        self._gatt_buffers = {}
+
+    def _emit(self, event, data):
+        if self._irq:
+            self._irq(event, data)
+
     def active(self, state=None):
         if state is None:
             return self._active
+        self._active = bool(state)
         if state:
-            self._active = True
-        else:
-            self._active = False
-            self._valid_handles = set()
-            self._gatt_values = {}
-            self._next_handle = 10
-            self._advertising = False
-            self._scanning = False
-            self._pending_connect = None
-            self._conn_handle = None
-            self._gatt_peer_addr = None
-            self._server_conn = None
-            self._central_addrs = {}
-            self._conn_peers = {}
-            self._next_conn_handle = 1
+            return
+        self._reset_gatts()
+        self._advertising = False
+        self._scanning = False
+        self._pending_connect = None
+        self._conn_handle = None
+        self._gatt_peer_addr = None
+        self._server_conn = None
+        self._central_addrs = {}
+        self._conn_peers = {}
+        self._next_conn_handle = 1
 
     def irq(self, handler):
         self._irq = handler
@@ -1453,16 +1457,14 @@ class MockBLE:
         if duration_ms is None:
             if self._scanning:
                 self._scanning = False
-                if self._irq:
-                    self._irq(self.IRQ_SCAN_DONE, ())
+                self._emit(self.IRQ_SCAN_DONE, ())
             return
         self._scanning = True
-        if self._irq:
-            for result in list(self._scan_results):
-                self._irq(self.IRQ_SCAN_RESULT, result)
-            if duration_ms > 0:
-                self._scanning = False
-                self._irq(self.IRQ_SCAN_DONE, ())
+        for result in list(self._scan_results):
+            self._emit(self.IRQ_SCAN_RESULT, result)
+        if duration_ms > 0:
+            self._scanning = False
+            self._emit(self.IRQ_SCAN_DONE, ())
 
     def gap_advertise(self, interval_us, adv_data=None, resp_data=None, connectable=True):
         self.advertise_calls += 1
@@ -1487,9 +1489,8 @@ class MockBLE:
         self.register_calls += 1
         result = []
         for service in services:
-            chars = service[1] if len(service) > 1 else ()
             handles = []
-            for _char in chars:
+            for _char in (service[1] if len(service) > 1 else ()):
                 handle = self._next_handle
                 self._next_handle += 1
                 handles.append(handle)
@@ -1514,8 +1515,7 @@ class MockBLE:
 
     def gatts_indicate(self, conn_handle, value_handle, data):
         self._notify_data = bytes(data)
-        if self._irq:
-            self._irq(20, (conn_handle, value_handle, 0))
+        self._emit(20, (conn_handle, value_handle, 0))
 
     def gap_connect(self, addr_type, addr=None, timeout_ms=2000):
         if addr_type is None:
@@ -1528,8 +1528,7 @@ class MockBLE:
             raise ValueError("invalid addr")
         if self._scanning:
             self._scanning = False
-            if self._irq:
-                self._irq(self.IRQ_SCAN_DONE, ())
+            self._emit(self.IRQ_SCAN_DONE, ())
         self.last_connect_timeout = timeout_ms
         self._pending_connect = (addr_type, addr)
         if self._auto_emit_connect:
@@ -1537,8 +1536,7 @@ class MockBLE:
 
     def emit_peripheral_connect_failure(self, conn_handle=0):
         self._pending_connect = None
-        if self._irq:
-            self._irq(8, (conn_handle, 0xFF, b"\x00\x00\x00\x00\x00\x00"))
+        self._emit(8, (conn_handle, 0xFF, b"\x00\x00\x00\x00\x00\x00"))
 
     def emit_peripheral_connect(self, conn_handle=None, addr_type=None, addr=None):
         if addr is None:
@@ -1554,44 +1552,40 @@ class MockBLE:
             conn_handle = self._next_conn_handle
         self._next_conn_handle = conn_handle + 1
         self._conn_handle = conn_handle
-        self._gatt_peer_addr = bytes(addr)
-        self._conn_peers[conn_handle] = (addr_type, bytes(addr))
-        if self._irq:
-            self._irq(7, (conn_handle, addr_type, bytes(addr)))
+        addr = bytes(addr)
+        self._gatt_peer_addr = addr
+        self._conn_peers[conn_handle] = (addr_type, addr)
+        self._emit(7, (conn_handle, addr_type, addr))
 
     def gap_disconnect(self, conn_handle):
         peer_info = self._conn_peers.pop(conn_handle, (0, self._gatt_peer_addr or b"\x00\x00\x00\x00\x00\x00"))
-        if self._irq:
-            self._irq(8, (conn_handle, peer_info[0], peer_info[1]))
+        self._emit(8, (conn_handle, peer_info[0], peer_info[1]))
         if self._conn_handle == conn_handle:
             self._conn_handle = None
             self._gatt_peer_addr = None
             self._server_conn = None
 
     def gattc_discover_services(self, conn_handle):
-        if self._irq:
-            for svc in list(self.gattc_services):
-                self._irq(9, (conn_handle, svc[0], svc[1], svc[2]))
-            self._irq(10, (conn_handle, 0))
+        for svc in list(self.gattc_services):
+            self._emit(9, (conn_handle, svc[0], svc[1], svc[2]))
+        self._emit(10, (conn_handle, 0))
 
     def gattc_discover_characteristics(self, conn_handle, start_handle, end_handle):
         self.gattc_discover_char_calls.append((start_handle, end_handle))
-        if self._irq:
-            for char in list(self.gattc_characteristics):
-                if start_handle <= char[0] <= end_handle:
-                    self._irq(11, (conn_handle, char[0], char[1], char[2], char[3]))
-            self._irq(12, (conn_handle, 0))
+        for char in list(self.gattc_characteristics):
+            if start_handle <= char[0] <= end_handle:
+                self._emit(11, (conn_handle, char[0], char[1], char[2], char[3]))
+        self._emit(12, (conn_handle, 0))
 
     def gattc_read(self, conn_handle, value_handle):
         data = self._gatt_read_values.get(value_handle, self._gatt_buffer)
-        if self._irq:
-            self._irq(15, (conn_handle, value_handle, bytes(data)))
-            self._irq(16, (conn_handle, value_handle, 0))
+        self._emit(15, (conn_handle, value_handle, bytes(data)))
+        self._emit(16, (conn_handle, value_handle, 0))
 
     def gattc_write(self, conn_handle, value_handle, data, mode=0):
         self._gatt_buffer = bytes(data)
-        if mode != 0 and self._irq:
-            self._irq(17, (conn_handle, value_handle, 0))
+        if mode != 0:
+            self._emit(17, (conn_handle, value_handle, 0))
 
     def set_scan_results(self, results):
         self._scan_results = list(results)
@@ -1599,7 +1593,7 @@ class MockBLE:
     def inject_scan_result(self, addr, rssi, adv_data, addr_type=0, adv_type=0):
         result = (addr_type, bytes(addr), adv_type, rssi, bytes(adv_data))
         if self._irq:
-            self._irq(self.IRQ_SCAN_RESULT, result)
+            self._emit(self.IRQ_SCAN_RESULT, result)
         else:
             self._scan_results.append(result)
 
@@ -1609,8 +1603,7 @@ class MockBLE:
         self._last_central_addr = (addr_type, addr)
         self._conn_handle = conn_handle
         self._server_conn = conn_handle
-        if self._irq:
-            self._irq(1, (conn_handle, addr_type, addr))
+        self._emit(1, (conn_handle, addr_type, addr))
 
     def inject_central_disconnect(self, conn_handle, addr=None, addr_type=None):
         if addr is None:
@@ -1623,20 +1616,17 @@ class MockBLE:
             if addr_type is None:
                 addr_type = 0
             self._central_addrs.pop(conn_handle, None)
-        if self._irq:
-            self._irq(2, (conn_handle, addr_type, addr))
+        self._emit(2, (conn_handle, addr_type, addr))
         if self._conn_handle == conn_handle:
             self._conn_handle = None
             self._server_conn = None
 
     def inject_gatt_write(self, conn_handle, value_handle, value):
         self._gatt_values[value_handle] = bytes(value)
-        if self._irq:
-            self._irq(3, (conn_handle, value_handle))
+        self._emit(3, (conn_handle, value_handle))
 
     def inject_gatt_notify(self, conn_handle, value_handle, value):
-        if self._irq:
-            self._irq(18, (conn_handle, value_handle, bytes(value)))
+        self._emit(18, (conn_handle, value_handle, bytes(value)))
 
     def _simulate_incoming_message(self, data):
         if not self._server_conn:

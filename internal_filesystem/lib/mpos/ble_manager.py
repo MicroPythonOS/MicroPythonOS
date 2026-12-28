@@ -2,6 +2,7 @@
 
 import logging
 import time
+from ubinascii import unhexlify
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,17 @@ class BLEManager:
     AD_TYPE_SERVICE_DATA_32 = 0x20
     AD_TYPE_SERVICE_DATA_128 = 0x21
     AD_TYPE_MANUFACTURER = 0xFF
+
+    _SERVICE_UUID_TYPES = {
+        2: (AD_TYPE_SERVICE_UUID_16_INCOMPLETE, AD_TYPE_SERVICE_UUID_16_COMPLETE),
+        4: (AD_TYPE_SERVICE_UUID_32_INCOMPLETE, AD_TYPE_SERVICE_UUID_32_COMPLETE),
+        16: (AD_TYPE_SERVICE_UUID_128_INCOMPLETE, AD_TYPE_SERVICE_UUID_128_COMPLETE),
+    }
+    _SERVICE_DATA_TYPES = {
+        2: AD_TYPE_SERVICE_DATA_16,
+        4: AD_TYPE_SERVICE_DATA_32,
+        16: AD_TYPE_SERVICE_DATA_128,
+    }
 
     # GATT characteristic flags
     FLAG_BROADCAST = 0x0001
@@ -131,7 +143,10 @@ class BLEManager:
         except ImportError:
             bluetooth = None
         if bluetooth is None:
-            from mpos.testing.mocks import MockBluetooth
+            try:
+                from mpos.testing.mocks import MockBluetooth
+            except ImportError:
+                from mpos_mocks import MockBluetooth
 
             cls._simulation_mode = True
             if __debug__:
@@ -257,9 +272,13 @@ class BLEManager:
         return result
 
     @classmethod
+    def _dispatch_both(cls, event, data):
+        cls._dispatch_gatt_clients(event, data)
+        cls._dispatch_handlers(event, data)
+
+    @classmethod
     def _dispatch_event(cls, event, data):
         result = None
-
         if event == cls.IRQ_SCAN_RESULT:
             addr_type, addr, adv_type, rssi, adv_data = data
             addr = bytes(addr)
@@ -272,34 +291,27 @@ class BLEManager:
         elif event == cls.IRQ_SCAN_DONE:
             cls._scanning = False
             cls._dispatch_handlers(event, data)
-        elif event == cls.IRQ_CENTRAL_CONNECT:
+        elif event in (
+            cls.IRQ_CENTRAL_CONNECT,
+            cls.IRQ_CENTRAL_DISCONNECT,
+            cls.IRQ_PERIPHERAL_CONNECT,
+            cls.IRQ_PERIPHERAL_DISCONNECT,
+        ):
             conn_handle, addr_type, addr = data
             user_data = (conn_handle, addr_type, bytes(addr))
+            if event in (cls.IRQ_PERIPHERAL_CONNECT, cls.IRQ_PERIPHERAL_DISCONNECT):
+                cls._dispatch_gatt_clients(event, user_data)
             cls._dispatch_handlers(event, user_data)
-        elif event == cls.IRQ_CENTRAL_DISCONNECT:
-            conn_handle, addr_type, addr = data
-            user_data = (conn_handle, addr_type, bytes(addr))
-            cls._dispatch_handlers(event, user_data)
-            cls._maybe_readvertise()
-        elif event == cls.IRQ_PERIPHERAL_CONNECT:
-            conn_handle, addr_type, addr = data
-            user_data = (conn_handle, addr_type, bytes(addr))
-            cls._dispatch_gatt_clients(event, user_data)
-            cls._dispatch_handlers(event, user_data)
-        elif event == cls.IRQ_PERIPHERAL_DISCONNECT:
-            conn_handle, addr_type, addr = data
-            user_data = (conn_handle, addr_type, bytes(addr))
-            cls._dispatch_gatt_clients(event, user_data)
-            cls._dispatch_handlers(event, user_data)
+            if event == cls.IRQ_CENTRAL_DISCONNECT:
+                cls._maybe_readvertise()
         elif event == cls.IRQ_GATTS_WRITE:
             conn_handle, value_handle = data
-            user_data = (conn_handle, value_handle)
             if cls._gatt_server is not None:
                 try:
                     cls._gatt_server._on_gatts_write(conn_handle, value_handle)
                 except Exception as e:
                     logger.error("GattServer write handler error: %s", e)
-            cls._dispatch_handlers(event, user_data)
+            cls._dispatch_handlers(event, (conn_handle, value_handle))
         elif event == cls.IRQ_GATTS_READ_REQUEST:
             conn_handle, attr_handle = data
             user_data = (conn_handle, attr_handle)
@@ -319,19 +331,13 @@ class BLEManager:
                 result = 0
         elif event == cls.IRQ_GATTC_SERVICE_RESULT:
             conn_handle, start_handle, end_handle, uuid = data
-            user_data = (conn_handle, start_handle, end_handle, cls._copy_uuid(uuid))
-            cls._dispatch_gatt_clients(event, user_data)
-            cls._dispatch_handlers(event, user_data)
+            cls._dispatch_both(event, (conn_handle, start_handle, end_handle, cls._copy_uuid(uuid)))
         elif event == cls.IRQ_GATTC_CHARACTERISTIC_RESULT:
             conn_handle, def_handle, value_handle, props, uuid = data
-            user_data = (conn_handle, def_handle, value_handle, props, cls._copy_uuid(uuid))
-            cls._dispatch_gatt_clients(event, user_data)
-            cls._dispatch_handlers(event, user_data)
+            cls._dispatch_both(event, (conn_handle, def_handle, value_handle, props, cls._copy_uuid(uuid)))
         elif event == cls.IRQ_GATTC_DESCRIPTOR_RESULT:
             conn_handle, handle, uuid = data
-            user_data = (conn_handle, handle, cls._copy_uuid(uuid))
-            cls._dispatch_gatt_clients(event, user_data)
-            cls._dispatch_handlers(event, user_data)
+            cls._dispatch_both(event, (conn_handle, handle, cls._copy_uuid(uuid)))
         elif event in (
             cls.IRQ_GATTC_SERVICE_DONE,
             cls.IRQ_GATTC_CHARACTERISTIC_DONE,
@@ -339,14 +345,11 @@ class BLEManager:
             cls.IRQ_GATTC_READ_DONE,
             cls.IRQ_GATTC_WRITE_DONE,
         ):
-            cls._dispatch_gatt_clients(event, data)
-            cls._dispatch_handlers(event, data)
+            cls._dispatch_both(event, data)
         elif event in (cls.IRQ_GATTC_READ_RESULT, cls.IRQ_GATTC_NOTIFY, cls.IRQ_GATTC_INDICATE):
             conn_handle, value_handle, payload = data
             payload = bytes(payload) if payload is not None else b""
-            user_data = (conn_handle, value_handle, payload)
-            cls._dispatch_gatt_clients(event, user_data)
-            cls._dispatch_handlers(event, user_data)
+            cls._dispatch_both(event, (conn_handle, value_handle, payload))
         else:
             result = cls._dispatch_handlers(event, data)
         return result
@@ -388,9 +391,25 @@ class BLEManager:
         value = parsed_ad.get(ad_type)
         if value is None:
             return []
-        if isinstance(value, list):
-            return value
-        return [value]
+        return value if isinstance(value, list) else [value]
+
+    @classmethod
+    def _ad_contains(cls, parsed_ad, ad_types, needle):
+        for ad_type in ad_types:
+            for value in cls._ad_values(parsed_ad, ad_type):
+                if needle in value:
+                    return True
+        return False
+
+    @classmethod
+    def _ad_has_uuid(cls, parsed_ad, ad_types, needle_uuid):
+        size = len(needle_uuid)
+        for ad_type in ad_types:
+            for value in cls._ad_values(parsed_ad, ad_type):
+                for offset in range(0, len(value) - size + 1, size):
+                    if value[offset:offset + size] == needle_uuid:
+                        return True
+        return False
 
     @classmethod
     def _apply_scan_filters(cls, addr, parsed_ad):
@@ -399,62 +418,23 @@ class BLEManager:
         for flt in cls._scan_filters:
             if flt.get("mac") is not None and flt["mac"] != bytes(addr):
                 continue
-            name_ok = True
-            if flt.get("name") is not None:
-                needle = flt["name"]
-                name_ok = False
-                for ad_type in (cls.AD_TYPE_COMPLETE_NAME, cls.AD_TYPE_SHORT_NAME):
-                    for value in cls._ad_values(parsed_ad, ad_type):
-                        if needle in value:
-                            name_ok = True
-                            break
-                    if name_ok:
-                        break
-            uuid_ok = True
-            if flt.get("service_uuid") is not None:
-                needle_uuid = flt["service_uuid"]
-                uuid_ok = False
-                size = len(needle_uuid)
-                if size == 2:
-                    uuid_types = (
-                        cls.AD_TYPE_SERVICE_UUID_16_INCOMPLETE,
-                        cls.AD_TYPE_SERVICE_UUID_16_COMPLETE,
-                    )
-                elif size == 4:
-                    uuid_types = (
-                        cls.AD_TYPE_SERVICE_UUID_32_INCOMPLETE,
-                        cls.AD_TYPE_SERVICE_UUID_32_COMPLETE,
-                    )
-                elif size == 16:
-                    uuid_types = (
-                        cls.AD_TYPE_SERVICE_UUID_128_INCOMPLETE,
-                        cls.AD_TYPE_SERVICE_UUID_128_COMPLETE,
-                    )
-                else:
-                    uuid_types = ()
-                for ad_type in uuid_types:
-                    for value in cls._ad_values(parsed_ad, ad_type):
-                        start = 0
-                        while start + size <= len(value):
-                            if value[start : start + size] == needle_uuid:
-                                uuid_ok = True
-                                break
-                            start += size
-                        if uuid_ok:
-                            break
-                    if uuid_ok:
-                        break
-            mfr_ok = True
+            if flt.get("name") is not None and not cls._ad_contains(
+                parsed_ad, (cls.AD_TYPE_COMPLETE_NAME, cls.AD_TYPE_SHORT_NAME), flt["name"]
+            ):
+                continue
+            if flt.get("service_uuid") is not None and not cls._ad_has_uuid(
+                parsed_ad, flt["uuid_types"], flt["service_uuid"]
+            ):
+                continue
             if flt.get("manufacturer_id") is not None:
                 mfr_ok = False
                 for value in cls._ad_values(parsed_ad, cls.AD_TYPE_MANUFACTURER):
-                    if len(value) >= 2:
-                        cid = value[0] | (value[1] << 8)
-                        if cid == flt["manufacturer_id"]:
-                            mfr_ok = True
-                            break
-            if name_ok and uuid_ok and mfr_ok:
-                return True
+                    if len(value) >= 2 and (value[0] | (value[1] << 8)) == flt["manufacturer_id"]:
+                        mfr_ok = True
+                        break
+                if not mfr_ok:
+                    continue
+            return True
         return False
 
     @staticmethod
@@ -516,32 +496,18 @@ class BLEManager:
     @classmethod
     def ad_service_uuid(cls, uuid, complete=True):
         raw = cls.uuid_bytes(uuid)
-        if raw is None:
+        types = cls._SERVICE_UUID_TYPES.get(len(raw) if raw is not None else 0)
+        if types is None:
             raise ValueError("invalid UUID")
-        size = len(raw)
-        if size == 2:
-            ad_type = cls.AD_TYPE_SERVICE_UUID_16_COMPLETE if complete else cls.AD_TYPE_SERVICE_UUID_16_INCOMPLETE
-        elif size == 4:
-            ad_type = cls.AD_TYPE_SERVICE_UUID_32_COMPLETE if complete else cls.AD_TYPE_SERVICE_UUID_32_INCOMPLETE
-        elif size == 16:
-            ad_type = cls.AD_TYPE_SERVICE_UUID_128_COMPLETE if complete else cls.AD_TYPE_SERVICE_UUID_128_INCOMPLETE
-        else:
-            raise ValueError("invalid UUID")
-        return (ad_type, raw)
+        return (types[1 if complete else 0], raw)
 
     @classmethod
     def ad_service_data(cls, uuid, data, uuid_size=None):
         raw = cls.uuid_bytes(uuid)
         if raw is None or uuid_size is not None and len(raw) != uuid_size:
             raise ValueError("invalid UUID")
-        size = len(raw)
-        if size == 2:
-            ad_type = cls.AD_TYPE_SERVICE_DATA_16
-        elif size == 4:
-            ad_type = cls.AD_TYPE_SERVICE_DATA_32
-        elif size == 16:
-            ad_type = cls.AD_TYPE_SERVICE_DATA_128
-        else:
+        ad_type = cls._SERVICE_DATA_TYPES.get(len(raw))
+        if ad_type is None:
             raise ValueError("invalid UUID")
         return (ad_type, raw + bytes(data))
 
@@ -555,28 +521,12 @@ class BLEManager:
         s = s.strip().replace("-", "")
         if s.startswith("0x") or s.startswith("0X"):
             s = s[2:]
+        if len(s) not in (4, 8, 32):
+            return None
         try:
-            if len(s) == 4:
-                value = int(s, 16)
-                return bytes([value & 0xFF, (value >> 8) & 0xFF])
-            if len(s) == 8:
-                value = int(s, 16)
-                return bytes([
-                    value & 0xFF,
-                    (value >> 8) & 0xFF,
-                    (value >> 16) & 0xFF,
-                    (value >> 24) & 0xFF,
-                ])
-            if len(s) == 32:
-                out = bytearray()
-                i = 30
-                while i >= 0:
-                    out.append(int(s[i : i + 2], 16))
-                    i -= 2
-                return bytes(out)
+            return bytes(reversed(unhexlify(s)))
         except Exception:
             return None
-        return None
 
     @classmethod
     def uuid_bytes(cls, val):
@@ -584,14 +534,9 @@ class BLEManager:
             if val < 0:
                 return None
             if val <= 0xFFFF:
-                return bytes([val & 0xFF, (val >> 8) & 0xFF])
+                return val.to_bytes(2, "little")
             if val <= 0xFFFFFFFF:
-                return bytes([
-                    val & 0xFF,
-                    (val >> 8) & 0xFF,
-                    (val >> 16) & 0xFF,
-                    (val >> 24) & 0xFF,
-                ])
+                return val.to_bytes(4, "little")
             return None
         if isinstance(val, str):
             return cls._parse_uuid_str(val)
@@ -599,9 +544,7 @@ class BLEManager:
             raw = bytes(val)
         except Exception:
             return None
-        if len(raw) in (2, 4, 16):
-            return raw
-        return None
+        return raw if len(raw) in (2, 4, 16) else None
 
     @classmethod
     def uuid(cls, val):
@@ -716,6 +659,7 @@ class BLEManager:
             if raw_uuid is None:
                 raise ValueError("invalid service_uuid")
             flt["service_uuid"] = raw_uuid
+            flt["uuid_types"] = cls._SERVICE_UUID_TYPES[len(raw_uuid)]
         if manufacturer_id is not None:
             flt["manufacturer_id"] = manufacturer_id
         if flt:
@@ -824,26 +768,26 @@ class BLEManager:
             return True
         cls._scan_filters = state["scan_filters"]
         if cls.is_active():
-            if state["advertising"] and state["adv_config"] is not None:
-                cfg = state["adv_config"]
+            adv = state["adv_config"] if state["advertising"] else None
+            if adv is not None:
                 try:
                     cls.start_advertising(
-                        interval_us=cfg["interval_us"],
-                        connectable=cfg["connectable"],
-                        adv_data=cfg["adv_data"],
-                        resp_data=cfg["resp_data"],
-                        auto_restart=cfg.get("auto_restart", True),
+                        interval_us=adv["interval_us"],
+                        connectable=adv["connectable"],
+                        adv_data=adv["adv_data"],
+                        resp_data=adv["resp_data"],
+                        auto_restart=adv["auto_restart"],
                     )
                 except Exception as e:
                     logger.error("BLEManager: resume advertise failed: %s", e)
-            if state["scanning"] and state["scan_config"] is not None:
-                cfg = state["scan_config"]
+            scan = state["scan_config"] if state["scanning"] else None
+            if scan is not None:
                 try:
                     cls.start_scan(
-                        cfg["duration_ms"],
-                        cfg["interval_us"],
-                        cfg["window_us"],
-                        cfg["active"],
+                        scan["duration_ms"],
+                        scan["interval_us"],
+                        scan["window_us"],
+                        scan["active"],
                     )
                 except Exception as e:
                     logger.error("BLEManager: resume scan failed: %s", e)
@@ -889,43 +833,6 @@ class BLEManager:
         cls._gatt_clients = []
         cls._owner_tag = None
         cls._owner_state = None
-
-    @staticmethod
-    def irq_name(event):
-        names = {
-            1: "CENTRAL_CONNECT",
-            2: "CENTRAL_DISCONNECT",
-            3: "GATTS_WRITE",
-            4: "GATTS_READ_REQUEST",
-            5: "SCAN_RESULT",
-            6: "SCAN_DONE",
-            7: "PERIPHERAL_CONNECT",
-            8: "PERIPHERAL_DISCONNECT",
-            9: "GATTC_SERVICE_RESULT",
-            10: "GATTC_SERVICE_DONE",
-            11: "GATTC_CHARACTERISTIC_RESULT",
-            12: "GATTC_CHARACTERISTIC_DONE",
-            13: "GATTC_DESCRIPTOR_RESULT",
-            14: "GATTC_DESCRIPTOR_DONE",
-            15: "GATTC_READ_RESULT",
-            16: "GATTC_READ_DONE",
-            17: "GATTC_WRITE_DONE",
-            18: "GATTC_NOTIFY",
-            19: "GATTC_INDICATE",
-            20: "GATTS_INDICATE_DONE",
-            21: "MTU_EXCHANGED",
-            22: "L2CAP_ACCEPT",
-            23: "L2CAP_CONNECT",
-            24: "L2CAP_DISCONNECT",
-            25: "L2CAP_RECV",
-            26: "L2CAP_SEND_READY",
-            27: "CONNECTION_UPDATE",
-            28: "ENCRYPTION_UPDATE",
-            29: "GET_SECRET",
-            30: "SET_SECRET",
-            31: "PASSKEY_ACTION",
-        }
-        return names.get(event, "UNKNOWN(%d)" % event)
 
 
 class GattServer:
@@ -1116,6 +1023,14 @@ class GattClient:
         self._read_data = None
         BLEManager._gatt_clients.append(self)
 
+    def _fire(self, name, *args):
+        cb = getattr(self, name)
+        if cb:
+            try:
+                cb(self, *args)
+            except Exception as e:
+                logger.error("GattClient %s callback failed: %s", name, e)
+
     def close(self):
         if self._conn_handle is not None or self._state == self._CONNECTING or self._busy:
             self.disconnect()
@@ -1148,12 +1063,7 @@ class GattClient:
         self.error = message
         if __debug__:
             logger.debug("GattClient: %s", message)
-        cb = self.on_error
-        if cb:
-            try:
-                cb(self, message)
-            except Exception as e:
-                logger.error("GattClient on_error callback failed: %s", e)
+        self._fire("on_error", message)
 
     def _fail(self, message):
         if self._state == self._CONNECTING and self._conn_handle is None:
@@ -1177,12 +1087,8 @@ class GattClient:
             raise ValueError("GattClient: address required")
         if self._conn_handle is not None or self._busy or self._state == self._CONNECTING:
             raise RuntimeError("GattClient: already connected or connecting")
+        self._reset_connection()
         self.error = None
-        self.services = []
-        self.characteristics = []
-        self._svc_start = None
-        self._svc_end = None
-        self._value_handle = None
         self._state = self._CONNECTING
         self._busy = True
         self._deadline = time.ticks_add(time.ticks_ms(), timeout_ms)
@@ -1208,11 +1114,8 @@ class GattClient:
             except Exception as e:
                 if __debug__:
                     logger.debug("GattClient: gap_disconnect failed: %s", e)
-        if was_connected and self.on_disconnect:
-            try:
-                self.on_disconnect(self)
-            except Exception as e:
-                logger.error("GattClient on_disconnect callback failed: %s", e)
+        if was_connected:
+            self._fire("on_disconnect")
 
     def discover_services(self):
         if self._conn_handle is None:
@@ -1271,11 +1174,7 @@ class GattClient:
         if not response:
             self._state = self._CONNECTED
             self.last_status = 0
-            if self.on_write_done:
-                try:
-                    self.on_write_done(self)
-                except Exception as e:
-                    logger.error("GattClient on_write_done callback failed: %s", e)
+            self._fire("on_write_done")
         return True
 
     @property
@@ -1300,6 +1199,9 @@ class GattClient:
         return self._busy
 
     def _irq(self, event, data):
+        if BLEManager.IRQ_GATTC_SERVICE_RESULT <= event <= BLEManager.IRQ_GATTC_INDICATE:
+            if self._conn_handle is None or data[0] != self._conn_handle:
+                return
         if event == BLEManager.IRQ_PERIPHERAL_CONNECT:
             conn_handle, addr_type, addr = data
             if self._state != self._CONNECTING or self._conn_handle is not None:
@@ -1310,11 +1212,7 @@ class GattClient:
             self._state = self._CONNECTED
             self._busy = False
             self._deadline = 0
-            if self.on_connect:
-                try:
-                    self.on_connect(self)
-                except Exception as e:
-                    logger.error("GattClient on_connect callback failed: %s", e)
+            self._fire("on_connect")
             if self._state == self._CONNECTED and self._conn_handle is not None and (
                 self.target_service_uuid is not None or self.target_char_uuid is not None
             ):
@@ -1330,15 +1228,9 @@ class GattClient:
                 return
             if self._conn_handle is not None and conn_handle == self._conn_handle:
                 self._reset_connection()
-                if self.on_disconnect:
-                    try:
-                        self.on_disconnect(self)
-                    except Exception as e:
-                        logger.error("GattClient on_disconnect callback failed: %s", e)
+                self._fire("on_disconnect")
         elif event == BLEManager.IRQ_GATTC_SERVICE_RESULT:
             conn_handle, start, end, uuid = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
             self.services.append((start, end, uuid))
             if self.target_service_uuid is None or BLEManager.uuid_eq(uuid, self.target_service_uuid):
                 if self._svc_start is None:
@@ -1346,8 +1238,6 @@ class GattClient:
                     self._svc_end = end
         elif event == BLEManager.IRQ_GATTC_CHARACTERISTIC_RESULT:
             conn_handle, def_handle, value_handle, props, uuid = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
             self.characteristics.append((def_handle, value_handle, props, uuid))
             if self.target_char_uuid is None or BLEManager.uuid_eq(uuid, self.target_char_uuid):
                 if self._value_handle is None:
@@ -1355,8 +1245,6 @@ class GattClient:
                     self._char_props = props
         elif event == BLEManager.IRQ_GATTC_SERVICE_DONE:
             conn_handle, status = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
             self.last_status = status
             if status != 0:
                 self._fail("service discovery failed (%d)" % status)
@@ -1364,11 +1252,7 @@ class GattClient:
             if self.target_service_uuid is not None and self._svc_start is None:
                 self._fail("service not found")
                 return
-            if self.on_service_done:
-                try:
-                    self.on_service_done(self)
-                except Exception as e:
-                    logger.error("GattClient on_service_done callback failed: %s", e)
+            self._fire("on_service_done")
             if self._state == self._DISCOVERING and self._conn_handle is not None:
                 if self.target_service_uuid is None and self.target_char_uuid is not None:
                     start_handle, end_handle = 1, 0xFFFF
@@ -1383,8 +1267,6 @@ class GattClient:
                         self._fail("characteristic discovery failed: %s" % e)
         elif event == BLEManager.IRQ_GATTC_CHARACTERISTIC_DONE:
             conn_handle, status = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
             self.last_status = status
             if status != 0:
                 self._fail("characteristic discovery failed (%d)" % status)
@@ -1393,34 +1275,20 @@ class GattClient:
                 self._fail("characteristic not found")
                 return
             self._state = self._CONNECTED
-            if self.on_char_done:
-                try:
-                    self.on_char_done(self)
-                except Exception as e:
-                    logger.error("GattClient on_char_done callback failed: %s", e)
+            self._fire("on_char_done")
         elif event == BLEManager.IRQ_GATTC_WRITE_DONE:
             conn_handle, value_handle, status = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
             self.last_status = status
             self._state = self._CONNECTED
             if status != 0:
                 self._report_error("write failed (%d)" % status)
-            if self.on_write_done:
-                try:
-                    self.on_write_done(self)
-                except Exception as e:
-                    logger.error("GattClient on_write_done callback failed: %s", e)
+            self._fire("on_write_done")
         elif event == BLEManager.IRQ_GATTC_READ_RESULT:
             conn_handle, value_handle, payload = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
             self._read_handle = value_handle
             self._read_data = bytes(payload)
         elif event == BLEManager.IRQ_GATTC_READ_DONE:
             conn_handle, value_handle, status = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
             self.last_status = status
             payload = self._read_data if status == 0 else None
             self._read_data = None
@@ -1428,20 +1296,10 @@ class GattClient:
             self._state = self._CONNECTED
             if status != 0:
                 self._report_error("read failed (%d)" % status)
-            if self.on_read_done:
-                try:
-                    self.on_read_done(self, value_handle, payload)
-                except Exception as e:
-                    logger.error("GattClient on_read_done callback failed: %s", e)
+            self._fire("on_read_done", value_handle, payload)
         elif event in (BLEManager.IRQ_GATTC_NOTIFY, BLEManager.IRQ_GATTC_INDICATE):
             conn_handle, value_handle, payload = data
-            if self._conn_handle is None or conn_handle != self._conn_handle:
-                return
-            if self.on_notify:
-                try:
-                    self.on_notify(self, value_handle, bytes(payload))
-                except Exception as e:
-                    logger.error("GattClient on_notify callback failed: %s", e)
+            self._fire("on_notify", value_handle, bytes(payload))
 
 
 class Simulation:

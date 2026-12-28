@@ -16,40 +16,49 @@ Usage:
     inject_mocks(['machine', 'mpos.task_manager'])
 """
 
-from .mocks import (
+try:
+    from . import mocks as _mocks
+except ImportError:
+    import mpos_mocks as _mocks
+import sys
+
+sys.modules[__name__ + ".mocks"] = _mocks
+
+for _name in (
     # Hardware mocks
-    MockMachine,
-    MockPin,
-    MockPWM,
-    MockI2S,
-    MockTimer,
-    MockSocket,
-    MockNeoPixel,
-    
+    "MockMachine",
+    "MockPin",
+    "MockPWM",
+    "MockI2S",
+    "MockTimer",
+    "MockSocket",
+    "MockNeoPixel",
+
     # MPOS mocks
-    MockTaskManager,
-    MockTask,
-    MockDownloadManager,
-    
+    "MockTaskManager",
+    "MockTask",
+    "MockDownloadManager",
+
     # Threading mocks
-    MockThread,
-    MockApps,
-    
+    "MockThread",
+    "MockApps",
+
     # Network mocks
-    MockNetwork,
-    MockRequests,
-    MockResponse,
-    MockRaw,
-    
+    "MockNetwork",
+    "MockRequests",
+    "MockResponse",
+    "MockRaw",
+
     # Utility mocks
-    MockTime,
-    MockJSON,
-    MockModule,
-    
+    "MockTime",
+    "MockJSON",
+    "MockModule",
+
     # Helper functions
-    inject_mocks,
-    create_mock_module,
-)
+    "inject_mocks",
+    "create_mock_module",
+):
+    globals()[_name] = getattr(_mocks, _name)
 
 __all__ = [
     # Hardware mocks

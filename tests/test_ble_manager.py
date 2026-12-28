@@ -1,5 +1,6 @@
 """Unit tests for BLEManager, GattServer and GattClient (desktop, using MockBLE)."""
 
+import sys
 import time
 import unittest
 
@@ -8,6 +9,8 @@ from mpos import BLEManager, GattClient, GattServer, ScanResult
 
 class BLEBase(unittest.TestCase):
     def setUp(self):
+        if sys.platform == "esp32":
+            raise unittest.SkipTest("uses BLE simulation")
         BLEManager.Simulation.reset()
 
     def tearDown(self):

@@ -1,3 +1,17 @@
+diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+--- a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
++++ b/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake
+@@ -1,4 +1,10 @@
++# MicroPythonOS: the classic ESP32 app slots are fixed as well, and
++# ESP-IDF 5.5.5 plus the builtin apps leave no room for the btree module
++# (~21 KiB). Nothing in the OS or its apps imports btree (the web port
++# disables it as well), so it is not built for these boards either.
++set(MICROPY_PY_BTREE OFF)
++
+ set(SDKCONFIG_DEFAULTS
+     boards/sdkconfig.base
+     boards/sdkconfig.ble
+ )
 diff --git a/ports/esp32/boards/ESP32_GENERIC_S3/mpconfigboard.cmake b/ports/esp32/boards/ESP32_GENERIC_S3/mpconfigboard.cmake
 index cdcefed..1b32794 100644
 --- a/ports/esp32/boards/ESP32_GENERIC_S3/mpconfigboard.cmake
