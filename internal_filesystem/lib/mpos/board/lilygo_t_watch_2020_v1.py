@@ -1,4 +1,6 @@
-# Manufacturer's website at https://lilygo.cc/products/t-watch-s3-plus
+# T-Watch-2020 v1 -- esp32 classic watch
+#
+# Manufacturer's website is no longer available
 #
 # Hardware is quite similar to lilygo_t_watch_s3_plus (with different
 # soc and different pinout). Adapted by Pavel Machek.
