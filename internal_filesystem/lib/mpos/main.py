@@ -153,7 +153,13 @@ def detect_lilygo_t_deck():
             if (0x5D in found) == (0x14 in found):
                 break
             if 0x55 in found:
-                return True
+                # A camera line that changes during the scan can look like both
+                # chips. It cannot give the GT911's product id.
+                try:
+                    if bus.readfrom_mem(0x5D if 0x5D in found else 0x14, 0x8140, 4, addrsize=16) == b"911\x00":
+                        return True
+                except OSError as e:
+                    if __debug__: logger.debug("No GT911 product id: %s", e)
             time.sleep_ms(200)
     except (OSError, ValueError) as e:
         if __debug__: logger.debug("lilygo_t_deck detection failed: %s", e)
