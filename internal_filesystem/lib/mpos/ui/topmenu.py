@@ -5,6 +5,7 @@ import lvgl as lv
 import mpos.time
 import mpos.shared_preferences
 from ..battery_manager import BatteryManager
+from ..display_manager import DisplayManager
 from ..power_manager import PowerManager
 from .display_metrics import DisplayMetrics
 from .appearance_manager import AppearanceManager
@@ -501,7 +502,7 @@ def create_drawer():
     brightness_row.set_flex_flow(lv.FLEX_FLOW.COLUMN)
     brightness_row.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
 
-    brightness_int = PowerManager.get_user_brightness()
+    brightness_int = DisplayManager.get_brightness()
 
     global _drawer_slider
     slider = lv.slider(brightness_row)
@@ -516,10 +517,10 @@ def create_drawer():
 
     def brightness_slider_changed(e):
         brightness_int = slider.get_value()
-        PowerManager.set_user_brightness(brightness_int, persist=False)
+        DisplayManager.set_brightness(brightness_int, persist=False)
     def brightness_slider_released(e):
         brightness_int = slider.get_value()
-        PowerManager.set_user_brightness(brightness_int)
+        DisplayManager.set_brightness(brightness_int)
     slider.add_event_cb(brightness_slider_changed, lv.EVENT.VALUE_CHANGED, None)
     slider.add_event_cb(brightness_slider_released, lv.EVENT.RELEASED, None)
     slider.add_flag(lv.obj.FLAG.EVENT_BUBBLE)

@@ -5,7 +5,7 @@ import unittest
 
 import lvgl as lv
 
-from mpos import PowerManager, SharedPreferences
+from mpos import DisplayManager, PowerManager, SharedPreferences
 from mpos.ui import screen_off_overlay, view
 from mpos.ui.testing import GraphicalTestCase, get_widget_coords, simulate_click
 
@@ -51,6 +51,9 @@ class PowerOverlayTestCase(GraphicalTestCase):
         editor.put_int("screen_off_timeout", 60000)
         editor.commit()
         self.backend = _LevelsBackend(level=80)
+        self._saved_display_backend = DisplayManager.backend
+        self._saved_power_backend = PowerManager.backend
+        DisplayManager.init(backend=self.backend)
         PowerManager.init(backend=self.backend)
         self.clicks = []
         self.button = lv.button(self.screen)
@@ -70,6 +73,10 @@ class PowerOverlayTestCase(GraphicalTestCase):
         if self._saved_prefs is not None:
             with open(PREFS_FILE, "wb") as f:
                 f.write(self._saved_prefs)
+        DisplayManager.backend = self._saved_display_backend
+        PowerManager.backend = self._saved_power_backend
+        DisplayManager.init()
+        PowerManager.init()
         super().tearDown()
 
     def _remove_prefs(self):
@@ -154,9 +161,9 @@ class TestScreenOffOverlay(PowerOverlayTestCase):
         finally:
             InputManager.unregister_indev(indev)
 
-    def test_set_user_brightness_removes_overlay(self):
+    def test_set_brightness_removes_overlay(self):
         self._turn_off()
-        PowerManager.set_user_brightness(50)
+        DisplayManager.set_brightness(50)
         self.wait_for_render()
         self.assertEqual(PowerManager.get_state(), PowerManager.STATE_ACTIVE)
         self.assertEqual(self.backend.level, 50)
@@ -239,6 +246,18 @@ class _NoDisplayBackend:
         return 0
 
 
+class _OnOffBackend(_NoDisplayBackend):
+
+    def __init__(self):
+        self.level = 1
+
+    def get_backlight(self):
+        return self.level
+
+    def set_backlight(self, percent):
+        self.level = 1 if percent else 0
+
+
 class TestSettingsRows(PowerOverlayTestCase):
 
     def test_display_rows_follow_display_control(self):
@@ -259,12 +278,19 @@ class TestSettingsRows(PowerOverlayTestCase):
                 self.assertTrue(title in rows, title)
                 self.assertTrue(rows[title]["should_show"])
 
-            PowerManager.init(backend=_NoDisplayBackend())
+            DisplayManager.init(backend=_NoDisplayBackend())
             intent = activity.getIntent()
             rows = {setting["title"]: setting for setting in intent.extras["settings"]}
             for title in ("Display Brightness", "Screen Dim", "Screen Off"):
                 self.assertTrue(title in rows, title)
                 self.assertFalse(rows[title]["should_show"])
+
+            DisplayManager.init(backend=_OnOffBackend())
+            intent = activity.getIntent()
+            rows = {setting["title"]: setting for setting in intent.extras["settings"]}
+            self.assertFalse(rows["Display Brightness"]["should_show"])
+            self.assertFalse(rows["Screen Dim"]["should_show"])
+            self.assertTrue(rows["Screen Off"]["should_show"])
         finally:
             view.screen_stack[:] = saved_stack
 
