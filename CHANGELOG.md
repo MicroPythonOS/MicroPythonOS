@@ -21,6 +21,7 @@ Frameworks:
 - `mpos.platform`: an ESP32-P4 of chip revision v3.x uses `esp32p4-rev3` as its platform key for native app files, the same split as the firmware images; v0.x/v1.x keep `esp32p4`. A `rv32imc` native module serves both chip revisions.
 
 Platform:
+- Serial console: pasted code that has `await` only in a nested `async def`, a comment or a string keeps its definitions. Before, they were lost, so `MPOSController.ota_install()` waited 600 s without sending the update request.
 - Desktop: polling 5 or more sockets together with an object that has no file descriptor, such as a TLS connection, no longer crashes the process. When MicroPython's `select.poll()` enlarged its list of file descriptors, such an object got an invalid pointer. ESP32 boards don't have this code.
 - ESP32-P4: the MicroPython task stack is 48 KiB instead of 24 KiB, so the native-module ports of Doom and Duke Nukem 3D have the engine's stack space (Duke's CON compiler overflowed 24 KiB).
 
