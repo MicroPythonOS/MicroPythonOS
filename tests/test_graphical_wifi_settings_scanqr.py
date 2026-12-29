@@ -154,6 +154,32 @@ class TestGraphicalWifiSettingsScanQR(unittest.TestCase):
         self.assertEqual(edit.password_ta.get_text(), "")
         self.assertFalse(edit.hidden_cb.has_state(lv.STATE.CHECKED))
 
+    def test_special_characters_in_name_and_password(self):
+        activity = self._open()
+        connected = []
+        activity.start_attempt_connecting = lambda ssid, password: connected.append((ssid, password))
+        self._scan(activity, 'WIFI:T:WPA;S:Bob\\:s \\"Lab\\";P:a\\;b\\,c\\:d\\\\e;H:true;;')
+        self.assertTrue(verify_text_present(lv.screen_active(), 'Bob:s "Lab"'))
+        self.assertTrue(click_button("Connect"), "Could not find Connect button")
+        wait_for_render(20)
+        self.assertEqual(connected, [('Bob:s "Lab"', "a;b,c:d\\e")])
+
+    def test_decode_wifi_qr_code(self):
+        decode = type(self._open()).decode_wifi_qr_code
+        for text, expected in (
+            ("WIFI:T:WPA;S:Home;P:secret123;H:true;;", ("WPA", "Home", "secret123", True)),
+            ("WIFI:S:Home;T:WPA;P:pass:word;;", ("WPA", "Home", "pass:word", False)),
+            ("WIFI:T:WPA;S:Caf\u00e9;P:gr\u00fcn1234;;", ("WPA", "Caf\u00e9", "gr\u00fcn1234", False)),
+            # The escaped backslash comes first, so this semicolon ends the password.
+            ("WIFI:S:Home;P:ends in\\\\;H:true;;", ("WPA", "Home", "ends in\\", True)),
+            # Some generators do not escape a backslash.
+            ("WIFI:S:Home;P:C\\Users\\me;;", ("WPA", "Home", "C\\Users\\me", False)),
+            ("WIFI:S:Home;P:ends in\\", ("WPA", "Home", "ends in\\", False)),
+            ("https://micropythonos.com", ("WPA", None, None, False)),
+            ("", ("WPA", None, None, False)),
+        ):
+            self.assertEqual(decode(text), expected)
+
     def test_other_qr_code_says_so(self):
         activity = self._open()
         self._scan(activity, "https://micropythonos.com")
@@ -165,6 +191,17 @@ class TestGraphicalWifiSettingsScanQR(unittest.TestCase):
             "No message for a QR code without a network",
         )
         self.assertIn("Wi-Fi QR code", activity.error_label.get_text())
+
+    @unittest.skipIf(not CameraManager.has_camera(), "Opens the camera screen")
+    def test_scanned_code_keeps_non_ascii_characters(self):
+        self._open()
+        self.assertTrue(click_button("Scan QR"), "Could not find Scan QR button")
+        wait_for_render(20)
+        camera = screen_stack[-1][0]
+        text = "WIFI:T:WPA;S:Caf\u00e9 \u4e2d\u6587;P:gr\u00fcn1234;;"
+        self.assertEqual(camera.print_qr_buffer(text.encode("utf-8")), text)
+        for data in (b"\x00\x01\x02", b"ab\x1bcd", b"ab\x7f", b"\xc2\x85ab", b"\xff\xfe"):
+            self.assertEqual(camera.print_qr_buffer(data), " ".join("%02x" % b for b in data))
 
     def test_add_manually_page_has_no_scan_qr(self):
         self._open()

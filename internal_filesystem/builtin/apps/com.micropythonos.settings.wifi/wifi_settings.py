@@ -217,8 +217,20 @@ class WiFiSettings(Activity):
             if to_decode.startswith("WIFI:"):
                 to_decode = to_decode[5:]
             
-            # Split by semicolon to get key-value pairs
-            pairs = to_decode.split(";")
+            # Split by semicolon to get key-value pairs. A backslash in front
+            # of one of these characters makes it part of the name or password.
+            pairs = [""]
+            i = 0
+            while i < len(to_decode):
+                char = to_decode[i]
+                if char == ";":
+                    pairs.append("")
+                else:
+                    if char == "\\" and to_decode[i + 1 : i + 2] in ("\\", ";", ",", ":", '"'):
+                        i += 1
+                        char = to_decode[i]
+                    pairs[-1] += char
+                i += 1
             
             for pair in pairs:
                 if not pair:  # Skip empty strings
