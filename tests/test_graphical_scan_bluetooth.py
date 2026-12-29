@@ -44,6 +44,23 @@ class TestGraphicalScanBluetooth(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "esp32",
                      "BLE simulation detection unreliable on device hardware")
+    def test_busy_owner_is_not_deactivated_on_pause(self):
+        self.assertTrue(BLEManager.acquire("other"))
+        result = AppManager.start_app("com.micropythonos.scan_bluetooth")
+        self.assertTrue(result, "Failed to start ScanBluetooth app")
+        self.assertTrue(
+            wait_for_text("Bluetooth in use", timeout=10),
+            "Busy status text did not appear",
+        )
+        self.assertIn("other", BLEManager._owners)
+        self.assertTrue(BLEManager.is_active())
+        mpos.ui.back_screen()
+        wait_for_render(20)
+        self.assertIn("other", BLEManager._owners)
+        self.assertTrue(BLEManager.is_active())
+
+    @unittest.skipIf(sys.platform == "esp32",
+                     "BLE simulation detection unreliable on device hardware")
     def test_blemanager_scan_returns_results(self):
         """Test that BLEManager scan pipeline works on desktop."""
         BLEManager.clear_scan_results()

@@ -6,6 +6,8 @@ from ubinascii import unhexlify
 
 logger = logging.getLogger(__name__)
 
+_UUID128_BASE = b"\xfb\x34\x9b\x5f\x80\x00\x00\x80\x00\x10\x00\x00"
+
 
 class ScanResult:
     __slots__ = ("addr_type", "addr", "rssi", "adv_data", "parsed_ad")
@@ -107,6 +109,8 @@ class BLEManager:
     _irq_depth = 0
     _scan_results = []
     _scan_index = {}
+    _scan_packets = {}
+    _scan_packet_order = []
     _scanning = False
     _scan_filters = []
     _scan_config = None
@@ -116,6 +120,8 @@ class BLEManager:
     _gatt_clients = []
     _owner_tag = None
     _owner_state = None
+    _owners = set()
+    _cancelled_connects = []
 
     @classmethod
     def is_available(cls):
@@ -175,12 +181,41 @@ class BLEManager:
             logger.debug("BLEManager: activated")
 
     @classmethod
+    def acquire(cls, owner_tag):
+        if owner_tag is None:
+            raise ValueError("BLEManager: owner_tag required")
+        if cls._owners and owner_tag not in cls._owners:
+            return False
+        cls.activate()
+        cls._owners.add(owner_tag)
+        return True
+
+    @classmethod
+    def release(cls, owner_tag):
+        if owner_tag not in cls._owners:
+            return False
+        if len(cls._owners) == 1:
+            if cls._irq_depth > 0:
+                raise RuntimeError("BLEManager.release() cannot power off the radio from an IRQ callback")
+            cls._owners.remove(owner_tag)
+            cls.deactivate()
+        else:
+            cls._owners.remove(owner_tag)
+        return True
+
+    @classmethod
     def deactivate(cls):
+        if cls._irq_depth > 0:
+            raise RuntimeError("BLEManager.deactivate() cannot be called from an IRQ callback")
         ble = cls.get_ble()
+        cls._owners = set()
         cls._scanning = False
         cls._scan_config = None
         cls._advertising = False
         cls._adv_config = None
+        cls._scan_packets = {}
+        cls._scan_packet_order = []
+        cls._cancelled_connects = []
         if cls._gatt_server is not None:
             cls._gatt_server._on_radio_off(clear_callbacks=True)
         for client in list(cls._gatt_clients):
@@ -250,6 +285,32 @@ class BLEManager:
             return raw
 
     @classmethod
+    def _note_cancelled_connect(cls, addr_type, addr):
+        if addr is None:
+            return
+        key = (addr_type if addr_type is not None else 0, bytes(addr))
+        if key not in cls._cancelled_connects:
+            cls._cancelled_connects.append(key)
+            while len(cls._cancelled_connects) > 8:
+                cls._cancelled_connects.pop(0)
+
+    @classmethod
+    def _clear_cancelled_connect(cls, addr_type, addr):
+        if addr is None:
+            return
+        key = (addr_type if addr_type is not None else 0, bytes(addr))
+        if key in cls._cancelled_connects:
+            cls._cancelled_connects.remove(key)
+
+    @classmethod
+    def _consume_cancelled_connect(cls, addr_type, addr):
+        key = (addr_type if addr_type is not None else 0, bytes(addr))
+        if key in cls._cancelled_connects:
+            cls._cancelled_connects.remove(key)
+            return True
+        return False
+
+    @classmethod
     def _dispatch_gatt_clients(cls, event, data):
         for client in list(cls._gatt_clients):
             try:
@@ -283,11 +344,24 @@ class BLEManager:
             addr_type, addr, adv_type, rssi, adv_data = data
             addr = bytes(addr)
             adv_data = bytes(adv_data) if adv_data is not None else b""
-            user_data = (addr_type, addr, adv_type, rssi, adv_data)
-            parsed = cls.ad_parse(adv_data)
+            key = (addr_type, addr)
+            packets = cls._scan_packets.get(key)
+            if packets is None:
+                packets = [b"", b""]
+                cls._scan_packets[key] = packets
+                cls._scan_packet_order.append(key)
+                while len(cls._scan_packet_order) > cls._MAX_SCAN_RESULTS * 2:
+                    old_key = cls._scan_packet_order.pop(0)
+                    cls._scan_packets.pop(old_key, None)
+            if adv_type == 4:
+                packets[1] = adv_data
+            else:
+                packets[0] = adv_data
+            combined = packets[0] + packets[1]
+            parsed = cls.ad_parse(combined)
             if cls._apply_scan_filters(addr, parsed):
-                cls._store_scan_result(addr_type, addr, rssi, adv_data, parsed)
-                cls._dispatch_handlers(event, user_data)
+                cls._store_scan_result(addr_type, addr, rssi, combined, parsed)
+                cls._dispatch_handlers(event, (addr_type, addr, adv_type, rssi, adv_data))
         elif event == cls.IRQ_SCAN_DONE:
             cls._scanning = False
             cls._dispatch_handlers(event, data)
@@ -298,9 +372,22 @@ class BLEManager:
             cls.IRQ_PERIPHERAL_DISCONNECT,
         ):
             conn_handle, addr_type, addr = data
-            user_data = (conn_handle, addr_type, bytes(addr))
+            addr = bytes(addr)
+            user_data = (conn_handle, addr_type, addr)
+            if event == cls.IRQ_CENTRAL_CONNECT:
+                cls._advertising = False
             if event in (cls.IRQ_PERIPHERAL_CONNECT, cls.IRQ_PERIPHERAL_DISCONNECT):
                 cls._dispatch_gatt_clients(event, user_data)
+            if event == cls.IRQ_PERIPHERAL_CONNECT:
+                claimed = any(
+                    client._conn_handle == conn_handle for client in cls._gatt_clients
+                )
+                if not claimed and cls._consume_cancelled_connect(addr_type, addr):
+                    try:
+                        cls.get_ble().gap_disconnect(conn_handle)
+                    except Exception as e:
+                        if __debug__:
+                            logger.debug("BLEManager: orphan disconnect failed: %s", e)
             cls._dispatch_handlers(event, user_data)
             if event == cls.IRQ_CENTRAL_DISCONNECT:
                 cls._maybe_readvertise()
@@ -333,8 +420,8 @@ class BLEManager:
             conn_handle, start_handle, end_handle, uuid = data
             cls._dispatch_both(event, (conn_handle, start_handle, end_handle, cls._copy_uuid(uuid)))
         elif event == cls.IRQ_GATTC_CHARACTERISTIC_RESULT:
-            conn_handle, def_handle, value_handle, props, uuid = data
-            cls._dispatch_both(event, (conn_handle, def_handle, value_handle, props, cls._copy_uuid(uuid)))
+            conn_handle, end_handle, value_handle, props, uuid = data
+            cls._dispatch_both(event, (conn_handle, end_handle, value_handle, props, cls._copy_uuid(uuid)))
         elif event == cls.IRQ_GATTC_DESCRIPTOR_RESULT:
             conn_handle, handle, uuid = data
             cls._dispatch_both(event, (conn_handle, handle, cls._copy_uuid(uuid)))
@@ -357,7 +444,7 @@ class BLEManager:
     @classmethod
     def _maybe_readvertise(cls):
         cfg = cls._adv_config
-        if not cls._advertising or cfg is None or not cfg.get("auto_restart", True):
+        if cfg is None or not cfg.get("auto_restart", True):
             return
         try:
             cls.start_advertising(
@@ -384,7 +471,11 @@ class BLEManager:
         cls._scan_index[key] = result
         while len(cls._scan_results) > cls._MAX_SCAN_RESULTS:
             dropped = cls._scan_results.pop(0)
-            cls._scan_index.pop((dropped.addr_type, dropped.addr), None)
+            dropped_key = (dropped.addr_type, dropped.addr)
+            cls._scan_index.pop(dropped_key, None)
+            cls._scan_packets.pop(dropped_key, None)
+            if dropped_key in cls._scan_packet_order:
+                cls._scan_packet_order.remove(dropped_key)
 
     @classmethod
     def _ad_values(cls, parsed_ad, ad_type):
@@ -488,9 +579,16 @@ class BLEManager:
     @classmethod
     def ad_name(cls, name, short=False):
         name_bytes = name.encode("utf-8") if isinstance(name, str) else bytes(name)
+        ad_type = cls.AD_TYPE_SHORT_NAME if short else cls.AD_TYPE_COMPLETE_NAME
         if len(name_bytes) > 29:
             name_bytes = name_bytes[:29]
-        ad_type = cls.AD_TYPE_SHORT_NAME if short else cls.AD_TYPE_COMPLETE_NAME
+            while name_bytes:
+                try:
+                    name_bytes.decode("utf-8")
+                    break
+                except Exception:
+                    name_bytes = name_bytes[:-1]
+            ad_type = cls.AD_TYPE_SHORT_NAME
         return (ad_type, name_bytes)
 
     @classmethod
@@ -547,18 +645,41 @@ class BLEManager:
         return raw if len(raw) in (2, 4, 16) else None
 
     @classmethod
+    def _uuid_128(cls, raw):
+        if raw is None:
+            return None
+        if len(raw) == 16:
+            return raw
+        if len(raw) == 4:
+            return _UUID128_BASE + raw
+        if len(raw) == 2:
+            return _UUID128_BASE + b"\x00\x00" + raw
+        return raw
+
+    @classmethod
     def uuid(cls, val):
         cls.get_ble()
+        raw = cls.uuid_bytes(val)
+        if raw is None:
+            if cls._simulation_mode:
+                return val
+            try:
+                import bluetooth
+                if isinstance(val, bluetooth.UUID):
+                    return val
+                return bluetooth.UUID(val)
+            except Exception:
+                return val
+        orig_len = len(raw)
+        if orig_len == 4:
+            raw = cls._uuid_128(raw)
         if cls._simulation_mode:
-            return val
+            return raw if orig_len == 4 else val
         try:
             import bluetooth
-            if isinstance(val, bluetooth.UUID):
+            if isinstance(val, bluetooth.UUID) and orig_len != 4:
                 return val
-            raw = cls.uuid_bytes(val)
-            if raw is not None:
-                return bluetooth.UUID(raw)
-            return bluetooth.UUID(val)
+            return bluetooth.UUID(raw)
         except Exception:
             return val
 
@@ -567,7 +688,7 @@ class BLEManager:
         ba = cls.uuid_bytes(a)
         bb = cls.uuid_bytes(b)
         if ba is not None and bb is not None:
-            return ba == bb
+            return cls._uuid_128(ba) == cls._uuid_128(bb)
         try:
             return a == b
         except Exception:
@@ -610,6 +731,8 @@ class BLEManager:
         }
         prev_scanning = cls._scanning
         prev_config = cls._scan_config
+        cls._scan_packets = {}
+        cls._scan_packet_order = []
         cls._scanning = True
         cls._scan_config = cfg
         try:
@@ -626,6 +749,8 @@ class BLEManager:
         ble = cls.get_ble()
         cls._scanning = False
         cls._scan_config = None
+        cls._scan_packets = {}
+        cls._scan_packet_order = []
         try:
             ble.gap_scan(None)
         except Exception as e:
@@ -646,6 +771,8 @@ class BLEManager:
     def clear_scan_results(cls):
         cls._scan_results = []
         cls._scan_index = {}
+        cls._scan_packets = {}
+        cls._scan_packet_order = []
 
     @classmethod
     def add_scan_filter(cls, mac=None, name=None, service_uuid=None, manufacturer_id=None):
@@ -824,6 +951,8 @@ class BLEManager:
         cls._irq_depth = 0
         cls._scan_results = []
         cls._scan_index = {}
+        cls._scan_packets = {}
+        cls._scan_packet_order = []
         cls._scanning = False
         cls._scan_filters = []
         cls._scan_config = None
@@ -833,6 +962,8 @@ class BLEManager:
         cls._gatt_clients = []
         cls._owner_tag = None
         cls._owner_state = None
+        cls._owners = set()
+        cls._cancelled_connects = []
 
 
 class GattServer:
@@ -1043,6 +1174,7 @@ class GattClient:
         except Exception as e:
             if __debug__:
                 logger.debug("GattClient: cancel connect failed: %s", e)
+        BLEManager._note_cancelled_connect(self.addr_type, self.addr)
 
     def _reset_connection(self):
         self._state = self._IDLE
@@ -1079,20 +1211,21 @@ class GattClient:
             self._state = self._CONNECTED
 
     def connect(self, addr_type=None, addr=None, timeout_ms=10000):
-        if addr_type is not None:
-            self.addr_type = addr_type
-        if addr is not None:
-            self.addr = BLEManager.mac_bytes(addr)
-        if self.addr is None:
-            raise ValueError("GattClient: address required")
         if self._conn_handle is not None or self._busy or self._state == self._CONNECTING:
             raise RuntimeError("GattClient: already connected or connecting")
+        new_addr_type = self.addr_type if addr_type is None else addr_type
+        new_addr = self.addr if addr is None else BLEManager.mac_bytes(addr)
+        if new_addr is None:
+            raise ValueError("GattClient: address required")
+        self.addr_type = new_addr_type
+        self.addr = new_addr
         self._reset_connection()
         self.error = None
         self._state = self._CONNECTING
         self._busy = True
         self._deadline = time.ticks_add(time.ticks_ms(), timeout_ms)
         at = self.addr_type if self.addr_type is not None else 0
+        BLEManager._clear_cancelled_connect(at, self.addr)
         try:
             self._ble.gap_connect(at, bytes(self.addr), timeout_ms)
         except Exception:
@@ -1119,7 +1252,8 @@ class GattClient:
 
     def discover_services(self):
         if self._conn_handle is None:
-            self._reset_connection()
+            if self._state != self._CONNECTING:
+                self._reset_connection()
             return False
         self._state = self._DISCOVERING
         self.services = []
@@ -1134,7 +1268,8 @@ class GattClient:
 
     def discover_characteristics(self, start_handle, end_handle):
         if self._conn_handle is None:
-            self._reset_connection()
+            if self._state != self._CONNECTING:
+                self._reset_connection()
             return False
         self._state = self._DISCOVERING_CHARS
         self.characteristics = []
@@ -1148,7 +1283,8 @@ class GattClient:
 
     def read(self, value_handle):
         if self._conn_handle is None:
-            self._reset_connection()
+            if self._state != self._CONNECTING:
+                self._reset_connection()
             return False
         self._state = self._READING
         self._read_handle = value_handle
@@ -1162,7 +1298,8 @@ class GattClient:
 
     def write(self, value_handle, data, response=True):
         if self._conn_handle is None:
-            self._reset_connection()
+            if self._state != self._CONNECTING:
+                self._reset_connection()
             return False
         mode = 1 if response else 0
         self._state = self._WRITING
@@ -1237,8 +1374,8 @@ class GattClient:
                     self._svc_start = start
                     self._svc_end = end
         elif event == BLEManager.IRQ_GATTC_CHARACTERISTIC_RESULT:
-            conn_handle, def_handle, value_handle, props, uuid = data
-            self.characteristics.append((def_handle, value_handle, props, uuid))
+            conn_handle, end_handle, value_handle, props, uuid = data
+            self.characteristics.append((end_handle, value_handle, props, uuid))
             if self.target_char_uuid is None or BLEManager.uuid_eq(uuid, self.target_char_uuid):
                 if self._value_handle is None:
                     self._value_handle = value_handle

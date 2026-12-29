@@ -7,11 +7,11 @@ OPT = 3
 import os
 
 freeze('../internal_filesystem/', 'main.py', OPT) # Hardware initialization
-# Test-only libraries are not frozen into ESP32 firmware: the image shares a
+# Test-only mocks are not frozen into ESP32 firmware: the image shares a
 # fixed app slot, and the test runner stages them on flash for device runs.
 if os.getenv("MPOS_LEAN_FROZEN"):
     _lib = '../internal_filesystem/lib'
-    _skip = {"mpos/testing/mocks.py", "unittest/__init__.py"}
+    _skip = {"mpos/testing/mocks.py"}
     _files = []
     for _root, _dirs, _names in os.walk(_lib, followlinks=True):
         for _name in _names:

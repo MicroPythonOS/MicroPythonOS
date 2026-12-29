@@ -333,10 +333,14 @@ class BLEDebug(Activity):
         if self._ble_started:
             return
         try:
-            BLEManager.activate()
+            acquired = BLEManager.acquire(_OWNER)
         except OSError as e:
             self.status_label.set_text("Bluetooth unavailable")
             self._log("activate failed: %s" % e)
+            return
+        if not acquired:
+            self.status_label.set_text("Bluetooth in use")
+            self._log("Bluetooth in use by another app")
             return
         self._ble_started = True
         try:
@@ -361,9 +365,9 @@ class BLEDebug(Activity):
         self._server_handle = None
         try:
             if server.is_registered():
-                # Take over the radio's GATT table cleanly from a previous app.
-                BLEManager.deactivate()
-                BLEManager.activate()
+                self.server_status_label.set_text("Server in use")
+                self._log("server setup skipped: GATT table already registered")
+                return
             server.remove_owner(_OWNER)
             server.add_service(
                 _DEBUG_SERVICE,
@@ -468,7 +472,7 @@ class BLEDebug(Activity):
         except Exception:
             pass
         try:
-            BLEManager.deactivate()
+            BLEManager.release(_OWNER)
         except Exception:
             pass
         server = BLEManager.get_gatt_server()

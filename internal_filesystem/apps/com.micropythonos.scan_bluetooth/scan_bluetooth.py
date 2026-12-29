@@ -17,6 +17,8 @@ SCAN_DURATION_MS = const(5000)  # Duration of each BLE scan in milliseconds
 INTERVAL_US = const(30000)
 WINDOW_US = const(30000)
 
+_OWNER = "com.micropythonos.scan_bluetooth"
+
 # Column layout: key, title, width percentage
 _COLUMNS = (
     ("pos", "#", 8),
@@ -66,6 +68,7 @@ class ScanBluetooth(Activity):
 
         self.scan_count = 0
         self.scanning = False
+        self._ble_acquired = False
         self.mac2column = {}
         self.mac2counts = {}
         self.mac2name = {}
@@ -117,10 +120,15 @@ class ScanBluetooth(Activity):
 
         self.info("Activating Bluetooth...")
         try:
-            BLEManager.activate()
+            acquired = BLEManager.acquire(_OWNER)
         except OSError as e:
             self.info("Bluetooth unavailable: %s" % e)
             return
+        if not acquired:
+            self.scanning = False
+            self.info("Bluetooth in use by another app")
+            return
+        self._ble_acquired = True
         BLEManager.register_irq(self.ble_irq_handler)
 
         self.scanning = True
@@ -130,12 +138,21 @@ class ScanBluetooth(Activity):
         super().onPause(screen)
 
         self.scanning = False
+        if not self._ble_acquired:
+            return
+        self._ble_acquired = False
 
         self.info("Stop scanning...")
-        BLEManager.stop_scan()
+        try:
+            BLEManager.stop_scan()
+        except Exception:
+            pass
         BLEManager.unregister_irq(self.ble_irq_handler)
         self.info("Deactivating BLE...")
-        BLEManager.deactivate()
+        try:
+            BLEManager.release(_OWNER)
+        except Exception:
+            pass
         self.info("BLE deactivated")
 
     def update_last_seen(self):

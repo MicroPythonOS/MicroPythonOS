@@ -1410,10 +1410,11 @@ class MockBLE:
         self._auto_emit_connect = True
         self._pending_connect = None
         self.last_connect_timeout = None
+        self.disconnect_calls = []
         self.register_calls = 0
         self.gattc_discover_char_calls = []
-        self.gattc_services = [(1, 5, 0xB2E4)]
-        self.gattc_characteristics = [(2, 10, 0x0008, 0xB2E5)]
+        self.gattc_services = [(1, 20, 0xB2E4)]
+        self.gattc_characteristics = [(9, 13, 10, 0x0008, 0xB2E5)]
         self._reset_gatts()
         if scan_results is None:
             scan_results = [
@@ -1558,6 +1559,7 @@ class MockBLE:
         self._emit(7, (conn_handle, addr_type, addr))
 
     def gap_disconnect(self, conn_handle):
+        self.disconnect_calls.append(conn_handle)
         peer_info = self._conn_peers.pop(conn_handle, (0, self._gatt_peer_addr or b"\x00\x00\x00\x00\x00\x00"))
         self._emit(8, (conn_handle, peer_info[0], peer_info[1]))
         if self._conn_handle == conn_handle:
@@ -1573,8 +1575,12 @@ class MockBLE:
     def gattc_discover_characteristics(self, conn_handle, start_handle, end_handle):
         self.gattc_discover_char_calls.append((start_handle, end_handle))
         for char in list(self.gattc_characteristics):
-            if start_handle <= char[0] <= end_handle:
-                self._emit(11, (conn_handle, char[0], char[1], char[2], char[3]))
+            if len(char) == 5:
+                _def_handle, char_end, value_handle, props, uuid = char
+            else:
+                char_end, value_handle, props, uuid = char
+            if start_handle <= value_handle <= end_handle:
+                self._emit(11, (conn_handle, char_end, value_handle, props, uuid))
         self._emit(12, (conn_handle, 0))
 
     def gattc_read(self, conn_handle, value_handle):

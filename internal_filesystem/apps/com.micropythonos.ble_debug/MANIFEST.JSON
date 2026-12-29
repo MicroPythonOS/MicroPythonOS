@@ -4,7 +4,7 @@
   "short_description": "Scan, advertise and debug BLE devices",
   "long_description": "Swiss-army tool for Bluetooth Low Energy: scan and inspect advertisements, advertise as a beacon, run a GATT server with echo/notify, and connect as a GATT client to discover, read and write characteristics.",
   "fullname": "com.micropythonos.ble_debug",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "category": "development",
   "activities": [
     {

@@ -8,11 +8,11 @@ Board Support:
 
 Build:
 - ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
-- ESP32: test-only Python libraries (`mpos.testing.mocks` and `unittest`) are no longer frozen into the firmware, keeping the fixed app slots within budget; the test runner stages them on the device for on-device runs.
+- ESP32: test-only `mpos.testing.mocks` is no longer frozen into the firmware, keeping the fixed app slots within budget; the test runner stages it on the device for on-device runs.
 - `mpy_ld` accepts RISC-V `.srodata` sections, so the ESP32-P4 native modules of Doom and Duke Nukem 3D can link the Debian `riscv64-unknown-elf` toolchain's PC-relative `libgcc`; the Espressif toolchain's own `libgcc` is not position-independent for a native module.
 
 Frameworks:
-- BLEManager: new framework for Bluetooth Low Energy — scanning with filters and deduplicated results, connectable advertising with automatic restart, a multi-service GATT server with self-healing registration, a GATT client with automatic discovery, and a desktop simulation mode (`BLEManager.Simulation`).
+- BLEManager: new framework for Bluetooth Low Energy — shared radio ownership (`acquire`/`release`), scanning with filters and combined advertisement/scan-response results, connectable advertising with automatic restart, a multi-service GATT server with self-healing registration and 32-bit UUID support, a GATT client with automatic discovery and cancelled-connect cleanup, and a desktop simulation mode (`BLEManager.Simulation`).
 - Navigation: the Home button frees the images of the screens it closes. Before, every press kept the launcher's previous icons in LVGL's image cache, about 180 KB with 15 apps installed, until the cache was full (3.6 MB).
 - Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
 - WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.

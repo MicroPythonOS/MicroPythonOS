@@ -535,10 +535,14 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	echo "Applying MicroPython TLS handshake without GIL patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_tls_handshake_without_gil.patch
 
-	# The Fri3d badge and classic ESP32 app slots are fixed by their partition
-	# tables. ESP-IDF 5.5.5 plus the builtin apps leave no room for the btree
-	# module (~21 KiB), and nothing in the OS or its apps uses it (the web port
-	# disables it too), so those boards do not build it.
+	# The Fri3d badge app slot is fixed at 3.5 MiB by the partition table
+	# those boards share. ESP-IDF 5.5.5 plus the builtin apps leave no room
+	# for the btree module (~21 KiB), and nothing in the OS or its apps uses
+	# it (the web port disables it too), so the ESP32-S3 board does not build
+	# it.
+	echo "Applying MicroPython ESP32-S3 no-btree patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32s3_no_btree.patch
+	# The classic ESP32 app slots are fixed as well, and have no room for it.
 	echo "Applying MicroPython ESP32 no-btree patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32_no_btree.patch
 
@@ -660,8 +664,8 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		esac
 	fi
 
-	# Leave test-only Python libraries out of the firmware image to keep the
-	# fixed app slots within budget; the test runner stages them on the device.
+	# Leave test-only mocks out of the firmware image to keep the fixed app
+	# slots within budget; the test runner stages them on the device.
 	export MPOS_LEAN_FROZEN=1
 	manifest=$(readlink -f "$codebasedir"/manifests/manifest.py)
 	frozenmanifest="FROZEN_MANIFEST=$manifest" # Comment this out if you want to make a build without any frozen files, just an empty MicroPython + whatever files you have on the internal storage

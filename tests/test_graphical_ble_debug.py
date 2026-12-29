@@ -326,6 +326,32 @@ class TestGraphicalBLEDebug(unittest.TestCase):
         self.assertIn("-30 dBm", row_text)
 
     @unittest.skipIf(sys.platform == "esp32", "uses BLE simulation")
+    def test_busy_owner_prevents_takeover_and_survives_pause(self):
+        self.assertTrue(BLEManager.acquire("other"))
+        activity = self._start()
+        self.assertIn("Bluetooth in use", activity.status_label.get_text())
+        self.assertFalse(activity._ble_started)
+        self.assertIn("other", BLEManager._owners)
+        self.assertTrue(BLEManager.is_active())
+        mpos.ui.back_screen()
+        wait_for_render(20)
+        self.assertIn("other", BLEManager._owners)
+        self.assertTrue(BLEManager.is_active())
+
+    @unittest.skipIf(sys.platform == "esp32", "uses BLE simulation")
+    def test_registered_gatt_table_is_not_power_cycled(self):
+        BLEManager.activate()
+        server = BLEManager.create_gatt_server()
+        server.add_service(0xAAA0, [(0xAAA1, BLEManager.FLAG_WRITE)], owner_tag="other")
+        server.register()
+        ble = BLEManager.get_ble()
+        activity = self._start()
+        self.assertEqual(activity.server_status_label.get_text(), "Server in use")
+        self.assertTrue(server.is_registered())
+        self.assertIsNone(activity._server_handle)
+        self.assertEqual(ble.register_calls, 1)
+
+    @unittest.skipIf(sys.platform == "esp32", "uses BLE simulation")
     def test_leaving_app_deactivates_ble(self):
         activity = self._start()
         self.assertTrue(BLEManager.is_active())
@@ -337,6 +363,7 @@ class TestGraphicalBLEDebug(unittest.TestCase):
         activity._ble_stop()
         wait_for_render(10)
         self.assertFalse(BLEManager.is_active())
+        self.assertEqual(BLEManager._owners, set())
         self.assertFalse(BLEManager.is_advertising())
         self.assertFalse(BLEManager.is_scanning())
         self.assertEqual(BLEManager._irq_handlers, [])

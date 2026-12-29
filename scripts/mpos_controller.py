@@ -270,8 +270,10 @@ for _k in dir():
     code += "    print('TEST WAS A FAILURE')\n"
     code += "else:\n"
     code += "    result = unittest.TextTestRunner().run(suite)\n"
-    code += ("    print('TEST WAS A SUCCESS' if result.wasSuccessful() "
-             "else 'TEST WAS A FAILURE')\n")
+    code += ("    if result.testsRun == 0:\n"
+             "        print('MPOS_TEST_RUNNER FATAL: no tests were collected')\n"
+             "    print('TEST WAS A SUCCESS' if result.wasSuccessful() "
+             "and result.testsRun else 'TEST WAS A FAILURE')\n")
     return code
 
 
@@ -348,8 +350,10 @@ def _build_import_runner_code(tests_dir=None, coverage=False, coverage_paths=Non
     code += "        sys.modules.pop('_runner_test', None)\n"
     code += "        import _runner_test as _test_mod\n"
     code += "        result = unittest.main(module=_test_mod)\n"
-    code += ("        print('TEST WAS A SUCCESS' if result.wasSuccessful() "
-             "else 'TEST WAS A FAILURE')\n")
+    code += ("        if result.testsRun == 0:\n"
+             "            print('MPOS_TEST_RUNNER FATAL: no tests were collected')\n"
+             "        print('TEST WAS A SUCCESS' if result.wasSuccessful() "
+             "and result.testsRun else 'TEST WAS A FAILURE')\n")
     if coverage:
         code += ("    _cov_rpt = {}\n"
                  "    try:\n"
