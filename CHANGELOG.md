@@ -2,6 +2,7 @@ Future release (next version)
 =====
 
 Board Support:
+- Fri3d 2026: the display reports its backlight level, so a USB display suspend/resume keeps the brightness instead of restoring -1.
 - Waveshare ESP32-S3-Touch-LCD-3.5: no more click before a sound. The audio codec's master clock keeps running, because the codec clicks when it starts again after a pause.
 - Waveshare ESP32-S3-Touch-LCD-3.5: no longer starts up as a LilyGO T-Deck after a restart in which its camera holds GPIO18 low. Board detection asks again before it believes that an I2C device answered.
 - Waveshare ESP32-S3-Touch-LCD-3.5: the power button in the drawer switches the board off, and PWR starts it again. Before, only RESET could wake it.
@@ -13,6 +14,7 @@ Build:
 
 Frameworks:
 - BLEManager: new framework for Bluetooth Low Energy — shared radio ownership (`acquire`/`release`), scanning with filters and combined advertisement/scan-response results, connectable advertising with automatic restart, a multi-service GATT server with self-healing registration and 32-bit UUID support, a GATT client with automatic discovery and cancelled-connect cleanup, and a desktop simulation mode (`BLEManager.Simulation`).
+- Display: the screen dims after 30 seconds and turns off after 1 minute of inactivity, both configurable in Settings. The first touch or key wakes it without activating the control underneath, and an activity can keep the screen on with `keep_screen_on = True` (the camera does). Settings also gain a Display Brightness slider and Screen Dim / Screen Off rows.
 - Navigation: the Home button frees the images of the screens it closes. Before, every press kept the launcher's previous icons in LVGL's image cache, about 180 KB with 15 apps installed, until the cache was full (3.6 MB).
 - Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
 - WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.
@@ -26,6 +28,8 @@ Platform:
 - ESP32-P4: the MicroPython task stack is 48 KiB instead of 24 KiB, so the native-module ports of Doom and Duke Nukem 3D have the engine's stack space (Duke's CON compiler overflowed 24 KiB).
 
 Testing:
+- `scripts/mpos_screen_camera.py` can verify several boards from one webcam frame: `--region x,y,w,h` limits alignment to one panel, and `rig-verify --rig rig.json` scores every named screen from a single capture (waking each display first so the dim/off timer does not fail the check).
+- `scripts/mpos_screen_camera.py` reads the framebuffer reference through the REPL in base64 chunks instead of `mpremote fs cp`, so boards whose UART REPL shares stdin with the OS's async REPL (Waveshare ESP32-P4 4.3) work too.
 - `test_webserver.py`, `test_multi_connect.py` and `test_multi_websocket_with_bad_ones.py` wait until their thread has left the asyncio event loop. Before, the thread could still be in it when the OS resumed the same loop, and the desktop binary crashed (SIGSEGV) after the test had passed; the web server test did so in about half of the runs on macOS.
 
 0.25.0

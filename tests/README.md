@@ -149,6 +149,57 @@ python3 scripts/mpos_screen_camera.py capture-reference --port /dev/ttyACM0 --ou
 python3 scripts/mpos_screen_camera.py verify --port /dev/ttyACM0 --reference tmp/camtests/reference.png
 ```
 
+### Two screens in one camera frame
+
+With more than one board on the rig, a single webcam frame can hold both
+screens. Give each board a `region` (the panel's area in the camera frame,
+`x,y,w,h`) so SIFT only matches features inside that panel — needed when both
+boards show the same UI, and it keeps a cached homography valid per screen.
+`rig-verify` captures one frame and scores every screen in it:
+
+```json
+{
+ "device": "/dev/video0",
+ "capture_size": "1920x1080",
+ "focus": 35, "auto_focus": false,
+ "exposure": 100, "auto_exposure": false, "gain": 0,
+ "zoom": 150,
+ "reference_timeout": 400,
+ "thresholds": {"min_inliers": 20, "min_ncc_gray": 0.55,
+                "min_ncc_gradient": 0.55, "min_cell_ncc_min": null,
+                "min_eff_px_per_screen_px": 0.70},
+ "screens": {
+  "fri3d": {"port": "/dev/serial/by-id/usb-Espressif_Systems_Espressif_Device_90706901f1300000-if00",
+            "region": [150, 210, 460, 330]},
+  "p4": {"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5D32047284-if00",
+         "region": [900, 110, 900, 540],
+         "thresholds": {"min_ncc_gray": 0.28, "min_ncc_gradient": 0.55,
+                        "min_eff_px_per_screen_px": 0.80}}
+ }
+}
+```
+
+`zoom` (`zoom_absolute`, the C925e saturates at 150) plus the closer camera
+position give about 1.0 camera pixels per framebuffer pixel on the fri3d and
+0.88 on the P4; the regions above are for that framing. A mostly white screen
+(the P4's 800x480 tutorial) reads low on `ncc_gray` from lens vignetting even
+when its edges align well, so that screen overrides `ncc_gray` and relies on
+`ncc_gradient`. `rig-verify` wakes every board's display before capturing the
+frame, so the display dim/off timer cannot fail a checkpoint.
+
+```bash
+python3 scripts/mpos_screen_camera.py rig-verify --rig rig.json --apply
+python3 scripts/mpos_screen_camera.py measure --port ... --region 260,240,420,320
+```
+
+Per-screen `thresholds`, `homography`, `reference` (image) and `label` override
+the shared camera settings. Each screen's artifacts go to `<label>_*` in the
+output directory; the exit code is non-zero when any screen fails or is dark.
+The framebuffer reference is fetched through the REPL in base64 chunks, so a
+UART board whose raw REPL is shared with the OS's async REPL (the ESP32-P4 over
+CH343) still works, just slowly the first time a screen is seen (it is cached
+by hash afterwards).
+
 The synthetic tests need no hardware and are skipped when numpy/opencv are
 missing:
 
