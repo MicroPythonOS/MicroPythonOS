@@ -71,6 +71,7 @@ from .ui.appearance_manager import AppearanceManager
 from .ui.event import get_event_name, print_event
 from .ui.view import setContentView, back_screen
 from .ui.input_manager import InputManager
+from .ui.top_bar import TopBar
 from .ui.topmenu import open_bar, close_bar, open_drawer, drawer_open
 
 set_back_screen_disabled = InputManager.set_back_screen_disabled
@@ -119,6 +120,7 @@ __all__ = (
     "InputManager",
     "MultiTouchGesture",
     "TouchMonitor",
+    "TopBar",
     "AppearanceManager",
     "SensorManager",
     "USBManager",

@@ -9,6 +9,7 @@ from ..power_manager import PowerManager
 from .display_metrics import DisplayMetrics
 from .appearance_manager import AppearanceManager
 from .input_manager import InputManager
+from .top_bar import TopBar
 from .widget_animator import SlidePanel
 from .focus import add_focus_border
 from .font_manager import FontManager
@@ -86,17 +87,6 @@ def _icon_is_image_path(icon):
     if not isinstance(icon, str):
         return False
     return "." in icon or icon.startswith("M:") or icon.startswith("/")
-
-
-def _set_notification_icon(notification):
-    """Update the bell indicator in the top notification bar (label widget only)."""
-    if notification_icon_label is None:
-        return
-    if notification is None:
-        notification_icon_label.add_flag(lv.obj.FLAG.HIDDEN)
-    else:
-        notification_icon_label.remove_flag(lv.obj.FLAG.HIDDEN)
-
 
 
 def _notification_pressed(event, notification_id):
@@ -220,9 +210,7 @@ def _refresh_drawer_notifications():
 
 
 def _refresh_notification_widgets():
-    notifications = NotificationManager.get_notifications()
-    top_notification = notifications[0] if notifications else None
-    _set_notification_icon(top_notification)
+    TopBar.refresh(TopBar.NOTIFICATIONS)
     _refresh_drawer_notifications()
 
 
@@ -324,37 +312,44 @@ def create_notification_bar():
     notification_bar.set_scroll_dir(lv.DIR.NONE)
     notification_bar.set_style_border_width(0, lv.PART.MAIN)
     notification_bar.set_style_radius(0, lv.PART.MAIN)
+    notification_bar.set_style_pad_ver(0, lv.PART.MAIN)
+    notification_bar.set_flex_flow(lv.FLEX_FLOW.ROW)
+    notification_bar.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
     notification_bar.remove_flag(lv.obj.FLAG.CLICKABLE)
     # Create SlidePanel for the bar
     _bar_panel = SlidePanel(notification_bar, shown_y=0, hidden_y=hidden_y,
                             duration=BAR_ANIM_DURATION, use_hidden_flag=False)
-    # Time label
-    time_label = lv.label(notification_bar)
-    time_label.set_text("00:00:00")
-    time_label.align(lv.ALIGN.LEFT_MID, DisplayMetrics.pct_of_width(10), 0)
+    left_row = TopBar._create_row(notification_bar)
+    left_row.set_style_pad_left(DisplayMetrics.pct_of_width(10), lv.PART.MAIN)
+    left_row.set_flex_grow(1)
+    right_row = TopBar._create_row(notification_bar)
+    right_row.set_style_pad_right(DisplayMetrics.pct_of_width(10), lv.PART.MAIN)
+    right_row.set_style_pad_column(DisplayMetrics.pct_of_width(1), lv.PART.MAIN)
 
-    notification_icon_label = lv.label(notification_bar)
+    # Time label
+    time_label = lv.label(left_row)
+    time_label.set_text("00:00:00")
+    time_label.update_layout()
+    time_label.set_style_min_width(time_label.get_width(), lv.PART.MAIN)
+    TopBar.time_label = time_label
+
+    notification_icon_label = lv.label(left_row)
     notification_icon_label.set_text(lv.SYMBOL.BELL)
-    notification_icon_label.align_to(time_label, lv.ALIGN.OUT_RIGHT_MID, DisplayMetrics.pct_of_width(2), 0)
     notification_icon_label.add_flag(lv.obj.FLAG.HIDDEN)
 
-    temp_label = lv.label(notification_bar)
+    temp_label = lv.label(left_row)
     temp_label.set_text("00°C")
-    temp_label.align_to(time_label, lv.ALIGN.OUT_RIGHT_MID, DisplayMetrics.pct_of_width(10), 0)
+    TopBar.temp_label = temp_label
     # WiFi icon
-    wifi_icon = lv.label(notification_bar)
+    wifi_icon = lv.label(right_row)
     wifi_icon.set_text(lv.SYMBOL.WIFI)
     wifi_icon.add_flag(lv.obj.FLAG.HIDDEN)
-    wifi_icon.align(lv.ALIGN.RIGHT_MID, -DisplayMetrics.pct_of_width(10), 0)
 
     # Battery percentage
     if BatteryManager.has_battery():
         # Battery icon
-        battery_icon = lv.label(notification_bar)
+        battery_icon = lv.label(right_row)
         battery_icon.set_text(lv.SYMBOL.BATTERY_FULL)
-        #battery_icon.align_to(battery_label, lv.ALIGN.OUT_LEFT_MID, 0, 0)
-        battery_icon.align(lv.ALIGN.RIGHT_MID, -DisplayMetrics.pct_of_width(10), 0)
-        wifi_icon.align_to(battery_icon, lv.ALIGN.OUT_LEFT_MID, -DisplayMetrics.pct_of_width(1), 0)
         battery_icon.add_flag(lv.obj.FLAG.HIDDEN) # keep it hidden until it has a correct value
         def update_battery_icon(timer=None):
             try:
@@ -372,8 +367,6 @@ def create_notification_bar():
                 battery_icon.set_text(lv.SYMBOL.BATTERY_1)
             else:
                 battery_icon.set_text(lv.SYMBOL.BATTERY_EMPTY)
-            battery_icon.align(lv.ALIGN.RIGHT_MID, -DisplayMetrics.pct_of_width(10), 0)
-            wifi_icon.align_to(battery_icon, lv.ALIGN.OUT_LEFT_MID, -DisplayMetrics.pct_of_width(1), 0)
             battery_icon.remove_flag(lv.obj.FLAG.HIDDEN)
             # Percentage is not shown for now:
             #battery_label.set_text(f"{round(percent)}%")
@@ -402,23 +395,34 @@ def create_notification_bar():
         if not temp_sensor:
             temp_sensor = SensorManager.get_default_sensor(SensorManager.TYPE_IMU_TEMPERATURE)
 
-    def update_temperature(timer):
+    def get_temperature_text():
         if temp_sensor:
             temp = SensorManager.read_sensor(temp_sensor)
             if temp is not None:
-                temp_label.set_text(f"{round(temp)}°C")
-            else:
-                temp_label.set_text("--°C")
-        else:
-            temp_label.set_text("42°C")
+                return f"{round(temp)}°C"
+            return "--°C"
+        return "42°C"
 
-    lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None)
-    lv.timer_create(update_temperature, TEMPERATURE_UPDATE_INTERVAL, None)
+    def get_notifications_text():
+        return lv.SYMBOL.BELL if NotificationManager.get_notifications() else None
+
+    def update_slots(timer):
+        TopBar.refresh(TopBar.TEMPERATURE)
+        if TopBar.NOTIFICATIONS in TopBar._providers:
+            TopBar.refresh(TopBar.NOTIFICATIONS)
+
+    TopBar.time_timer = lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None)
+    TopBar.temp_timer = lv.timer_create(update_slots, TEMPERATURE_UPDATE_INTERVAL, None)
     #lv.timer_create(update_memfree, MEMFREE_UPDATE_INTERVAL, None)
     lv.timer_create(update_wifi_icon, WIFI_ICON_UPDATE_INTERVAL, None)
 
     _register_notifications_listener()
     _refresh_notification_widgets()
+    TopBar._set_ready(
+        left_row,
+        {TopBar.NOTIFICATIONS: notification_icon_label, TopBar.TEMPERATURE: temp_label},
+        {TopBar.NOTIFICATIONS: get_notifications_text, TopBar.TEMPERATURE: get_temperature_text},
+    )
 
 
 

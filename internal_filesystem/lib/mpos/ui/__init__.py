@@ -8,6 +8,7 @@ from .appearance_manager import AppearanceManager
 from .input_manager import InputManager
 from .multitouch import MultiTouchGesture
 from .native_input import TouchMonitor
+from .top_bar import TopBar
 from .topmenu import open_bar, close_bar, open_drawer, drawer_open
 
 set_back_screen_disabled = InputManager.set_back_screen_disabled
@@ -70,6 +71,7 @@ __all__ = [
     "InputManager",
     "MultiTouchGesture",
     "TouchMonitor",
+    "TopBar",
     "InputActivity",
     "SettingActivity",
     "SettingsActivity",

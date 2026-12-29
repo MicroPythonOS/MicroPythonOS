@@ -20,6 +20,8 @@ Frameworks:
 - WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.
 - The power button in the drawer runs the board's `power_off()` before deep sleep. It was skipped, so the PWR button of the Waveshare ESP32-S3-Touch-LCD-1.54 could not wake it.
 - LoRa: Fri3d 2026 and LilyGO T-Deck use the upstream micropython-lib SX1262 driver through a hardware-chip-select SPI adapter that sends each command as one transfer, replacing the forked driver.
+- TopBar: new framework to customize the top bar. `set_provider()` replaces the text of the temperature or notification slot, `set_visible()` hides it, `add_item()`/`remove_item()` add an app's own item after the temperature, and `on_ready()` runs a callback once the bar exists. The bar lays out each side as a flex row, so its items no longer overlap.
+- TimeZone: `get_abbreviation()` returns the abbreviation in effect, such as `MST` or `MDT`.
 - `mpos.platform`: an ESP32-P4 of chip revision v3.x uses `esp32p4-rev3` as its platform key for native app files, the same split as the firmware images; v0.x/v1.x keep `esp32p4`. A `rv32imc` native module serves both chip revisions.
 
 Platform:
