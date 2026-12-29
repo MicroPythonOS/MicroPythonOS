@@ -7,6 +7,9 @@ Board Support:
 - Waveshare ESP32-S3-Touch-LCD-3.5: no longer starts up as a LilyGO T-Deck after a restart in which its camera holds GPIO18 low. Board detection asks again before it believes that an I2C device answered.
 - Waveshare ESP32-S3-Touch-LCD-3.5: the power button in the drawer switches the board off, and PWR starts it again. Before, only RESET could wake it.
 
+Builtin Apps:
+- WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
+
 Build:
 - ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
 - ESP32: test-only `mpos.testing.mocks` is no longer frozen into the firmware, keeping the fixed app slots within budget; the test runner stages it on the device for on-device runs.

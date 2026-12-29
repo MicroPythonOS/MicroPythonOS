@@ -20,6 +20,7 @@ class WiFiSettings(Activity):
     scan_button_scan_text = "Rescan"
     scan_button_scanning_text = "Scanning..."
     wifi_busy_text = "Wifi is busy, please try again later."
+    not_wifi_qr_text = "This is not a Wi-Fi QR code."
 
     scanned_ssids = []
     busy_scanning = False
@@ -31,33 +32,45 @@ class WiFiSettings(Activity):
     error_label = None
     scan_button = None
     scan_button_label = None
+    scan_qr_button = None
 
     def onCreate(self):
         if __debug__: logger.debug("onCreate")
         main_screen = lv.obj()
         main_screen.set_style_pad_all(5, lv.PART.MAIN)
+        main_screen.set_style_pad_gap(5, lv.PART.MAIN)
+        main_screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
         self.aplist = lv.list(main_screen)
-        self.aplist.set_size(lv.pct(100), lv.pct(75))
-        self.aplist.align(lv.ALIGN.TOP_MID, 0, 0)
+        self.aplist.set_width(lv.pct(100))
+        self.aplist.set_flex_grow(1)
         self.error_label = lv.label(main_screen)
         self.error_label.set_text("THIS IS ERROR TEXT THAT WILL BE SET LATER")
-        self.error_label.align_to(self.aplist, lv.ALIGN.OUT_BOTTOM_LEFT, 0, 0)
         self.error_label.add_flag(lv.obj.FLAG.HIDDEN)
-        self.add_network_button = lv.button(main_screen)
-        self.add_network_button.set_size(lv.SIZE_CONTENT, lv.pct(15))
-        self.add_network_button.align(lv.ALIGN.BOTTOM_LEFT, 0, 0)
-        self.add_network_button.add_event_cb(self.add_network_callback, lv.EVENT.CLICKED, None)
-        self.add_network_button_label = lv.label(self.add_network_button)
-        self.add_network_button_label.set_text("Add network")
-        self.add_network_button_label.center()
-        self.scan_button = lv.button(main_screen)
-        self.scan_button.set_size(lv.SIZE_CONTENT, lv.pct(15))
-        self.scan_button.align(lv.ALIGN.BOTTOM_RIGHT, 0, 0)
-        self.scan_button.add_event_cb(self.scan_cb, lv.EVENT.CLICKED, None)
-        self.scan_button_label = lv.label(self.scan_button)
-        self.scan_button_label.set_text(self.scan_button_scan_text)
-        self.scan_button_label.center()
+        buttons = lv.obj(main_screen)
+        buttons.set_size(lv.pct(100), lv.SIZE_CONTENT)
+        buttons.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
+        buttons.set_style_border_width(0, lv.PART.MAIN)
+        buttons.set_style_pad_all(0, lv.PART.MAIN)
+        buttons.set_style_pad_gap(5, lv.PART.MAIN)
+        buttons.set_flex_flow(lv.FLEX_FLOW.ROW_WRAP)
+        buttons.set_flex_align(lv.FLEX_ALIGN.SPACE_BETWEEN, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
+        if CameraManager.has_camera():
+            self.scan_qr_button, _ = self._add_button(buttons, "Scan QR", self.scan_qr_cb)
+        self.add_network_button, self.add_network_button_label = self._add_button(
+            buttons, "Add manually", self.add_network_callback
+        )
+        self.scan_button, self.scan_button_label = self._add_button(
+            buttons, self.scan_button_scan_text, self.scan_cb
+        )
         self.setContentView(main_screen)
+
+    def _add_button(self, parent, text, callback):
+        button = lv.button(parent)
+        button.add_event_cb(callback, lv.EVENT.CLICKED, None)
+        label = lv.label(button)
+        label.set_text(text)
+        label.center()
+        return button, label
 
     def onResume(self, screen):
         if __debug__: logger.debug("onResume")
@@ -153,6 +166,10 @@ class WiFiSettings(Activity):
         if __debug__: logger.debug("scan button clicked")
         self.start_scan_networks()
 
+    def scan_qr_cb(self, event):
+        if __debug__: logger.debug("scan QR button clicked")
+        self.startActivityForResult(Intent(activity_class=CameraActivity).putExtra("scanqr_intent", True), self.gotqr_result_callback)
+
     def select_ssid_cb(self, ssid):
         if __debug__: logger.debug("SSID selected: %s", ssid)
         intent = Intent(activity_class=EditNetwork)
@@ -160,6 +177,76 @@ class WiFiSettings(Activity):
         intent.putExtra("known_password", WifiService.get_network_password(ssid))
         intent.putExtra("hidden", WifiService.get_network_hidden(ssid))
         self.startActivityForResult(intent, self.edit_network_result_callback)
+
+    def gotqr_result_callback(self, result):
+        # Don't print the raw result — a WiFi QR code's payload
+        # (`WIFI:T:...;S:SSID;P:password;H:...;;`) contains the password
+        # in plaintext and this runs every time a QR is scanned.
+        if __debug__: logger.debug("QR capture finished, result_code=%s", result.get("result_code") if isinstance(result, dict) else None)
+        if result.get("result_code"):
+            data = result.get("data")
+            # Not logging `data` either — same reason: it's the raw QR.
+            authentication_type, ssid, password, hidden = self.decode_wifi_qr_code(data)
+            if not ssid:
+                self.show_error(self.not_wifi_qr_text)
+                return
+            intent = Intent(activity_class=EditNetwork)
+            intent.putExtra("selected_ssid", ssid)
+            intent.putExtra("known_password", password)
+            intent.putExtra("hidden", hidden)
+            self.startActivityForResult(intent, self.edit_network_result_callback)
+
+    @staticmethod
+    def decode_wifi_qr_code(to_decode):
+        """
+        Decode a WiFi QR code string in the format:
+        WIFI:T:WPA;S:SSID;P:PASSWORD;H:hidden;
+        
+        Returns: (authentication_type, ssid, password, hidden)
+        """
+        if __debug__: logger.debug("decoding %s", to_decode)
+        
+        # Initialize return values
+        authentication_type = "WPA"
+        ssid = None
+        password = None
+        hidden = False
+        
+        try:
+            # Remove the "WIFI:" prefix if present
+            if to_decode.startswith("WIFI:"):
+                to_decode = to_decode[5:]
+            
+            # Split by semicolon to get key-value pairs
+            pairs = to_decode.split(";")
+            
+            for pair in pairs:
+                if not pair:  # Skip empty strings
+                    continue
+                
+                # Split by colon to get key and value
+                if ":" not in pair:
+                    continue
+                
+                key, value = pair.split(":", 1)
+                
+                if key == "T":
+                    # Authentication type (WPA, WEP, nopass, etc.)
+                    authentication_type = value
+                elif key == "S":
+                    # SSID (network name)
+                    ssid = value
+                elif key == "P":
+                    # Password
+                    password = value
+                elif key == "H":
+                    # Hidden network (true/false)
+                    hidden = value.lower() in ("true", "1", "yes")
+        
+        except Exception as e:
+            logger.warning("error decoding WiFi QR code: %s", e)
+        
+        return authentication_type, ssid, password, hidden
 
     def edit_network_result_callback(self, result):
         # Redact the password field from the dict dump — `result["data"]`
@@ -242,9 +329,6 @@ class EditNetwork(Activity):
     cancel_button = None
     forget_button = None
 
-    action_button_label_forget = "Forget"
-    action_button_label_scanqr = "Scan QR"
-
     def onCreate(self):
         password_page = lv.obj()
         password_page.set_style_pad_all(0, lv.PART.MAIN)
@@ -320,19 +404,14 @@ class EditNetwork(Activity):
         buttons.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
         buttons.set_style_border_width(0, lv.PART.MAIN)
         buttons.set_style_pad_all(0, lv.PART.MAIN)
-        # Forget / Scan QR button
-        self.forget_button = lv.button(buttons)
-        self.forget_button.align(lv.ALIGN.LEFT_MID, 0, 0)
-        self.forget_button.add_event_cb(self.forget_cb, lv.EVENT.CLICKED, None)
-        label = lv.label(self.forget_button)
-        label.center()
+        # Forget button
         if self.selected_ssid:
-            label.set_text(self.action_button_label_forget)
-        else:
-            if CameraManager.has_camera():
-                label.set_text(self.action_button_label_scanqr)
-            else:
-                self.forget_button.add_flag(lv.obj.FLAG.HIDDEN)
+            self.forget_button = lv.button(buttons)
+            self.forget_button.align(lv.ALIGN.LEFT_MID, 0, 0)
+            self.forget_button.add_event_cb(self.forget_cb, lv.EVENT.CLICKED, None)
+            label = lv.label(self.forget_button)
+            label.set_text("Forget")
+            label.center()
         # Close button
         self.cancel_button = lv.button(buttons)
         self.cancel_button.center()
@@ -378,85 +457,6 @@ class EditNetwork(Activity):
         self.finish()
 
     def forget_cb(self, event):
-        label = self.forget_button.get_child(0)
-        if not label:
-            return
-        action = label.get_text()
-        if __debug__: logger.debug("%s button clicked", action)
-        if action == self.action_button_label_forget:
-            if __debug__: logger.debug("closing Activity")
-            self.setResult(True, {"ssid": self.selected_ssid, "forget": True})
-            self.finish()
-        else:
-            if __debug__: logger.debug("opening CameraApp")
-            self.startActivityForResult(Intent(activity_class=CameraActivity).putExtra("scanqr_intent", True), self.gotqr_result_callback)
-
-    def gotqr_result_callback(self, result):
-        # Don't print the raw result — a WiFi QR code's payload
-        # (`WIFI:T:...;S:SSID;P:password;H:...;;`) contains the password
-        # in plaintext and this runs every time a QR is scanned.
-        if __debug__: logger.debug("QR capture finished, result_code=%s", result.get("result_code") if isinstance(result, dict) else None)
-        if result.get("result_code"):
-            data = result.get("data")
-            # Not logging `data` either — same reason: it's the raw QR.
-            authentication_type, ssid, password, hidden = self.decode_wifi_qr_code(data)
-            if ssid and self.ssid_ta: # not always present
-                self.ssid_ta.set_text(ssid)
-            if password:
-                self.password_ta.set_text(password)
-            if hidden:
-                self.hidden_cb.set_state(lv.STATE.CHECKED, True)
-            else:
-                self.hidden_cb.remove_state(lv.STATE.CHECKED)
-
-    @staticmethod
-    def decode_wifi_qr_code(to_decode):
-        """
-        Decode a WiFi QR code string in the format:
-        WIFI:T:WPA;S:SSID;P:PASSWORD;H:hidden;
-        
-        Returns: (authentication_type, ssid, password, hidden)
-        """
-        if __debug__: logger.debug("decoding %s", to_decode)
-        
-        # Initialize return values
-        authentication_type = "WPA"
-        ssid = None
-        password = None
-        hidden = False
-        
-        try:
-            # Remove the "WIFI:" prefix if present
-            if to_decode.startswith("WIFI:"):
-                to_decode = to_decode[5:]
-            
-            # Split by semicolon to get key-value pairs
-            pairs = to_decode.split(";")
-            
-            for pair in pairs:
-                if not pair:  # Skip empty strings
-                    continue
-                
-                # Split by colon to get key and value
-                if ":" not in pair:
-                    continue
-                
-                key, value = pair.split(":", 1)
-                
-                if key == "T":
-                    # Authentication type (WPA, WEP, nopass, etc.)
-                    authentication_type = value
-                elif key == "S":
-                    # SSID (network name)
-                    ssid = value
-                elif key == "P":
-                    # Password
-                    password = value
-                elif key == "H":
-                    # Hidden network (true/false)
-                    hidden = value.lower() in ("true", "1", "yes")
-        
-        except Exception as e:
-            logger.warning("error decoding WiFi QR code: %s", e)
-        
-        return authentication_type, ssid, password, hidden
+        if __debug__: logger.debug("forget button clicked")
+        self.setResult(True, {"ssid": self.selected_ssid, "forget": True})
+        self.finish()
