@@ -137,6 +137,9 @@ class TestGraphicalCameraCapture(unittest.TestCase):
         with open(name, "rb") as f:
             return name, f.read()
 
+    def test_camera_keeps_the_screen_on(self):
+        self.assertTrue(CameraActivity.keep_screen_on)
+
     def test_capture_period_keeps_the_loop_half_idle(self):
         self.assertEqual(CameraActivity.capture_period_for(10), CameraActivity.CAPTURE_PERIOD_MS)
         self.assertEqual(CameraActivity.capture_period_for(150), 300)
