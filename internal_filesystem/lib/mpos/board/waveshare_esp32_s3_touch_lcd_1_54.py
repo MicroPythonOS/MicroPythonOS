@@ -230,6 +230,11 @@ def power_off():
 # === PWR BUTTON (GPIO5, active-low, shared with the ETA6098 key input) ===
 _pwr_pin = machine.Pin(5, machine.Pin.IN, machine.Pin.PULL_UP)
 
+
+def prepare_suspend():
+    power_off()
+
+
 try:
     import _thread
 

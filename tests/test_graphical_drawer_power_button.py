@@ -119,6 +119,76 @@ class TestDrawerPowerButton(unittest.TestCase):
         self.assertEqual(self.calls, ["deepsleep"])
         self.assertEqual(power_manager.logger.warnings, [])
 
+    def _run_suspend(self, duration_ms):
+        calls = []
+
+        class Backend:
+            def prepare_suspend(self):
+                calls.append("prepare")
+
+        saved_backend = power_manager.PowerManager._backend
+        saved_machine = sys.modules.get("machine")
+        saved_sys = sys.modules.get("sys")
+        power_manager.PowerManager._backend = Backend()
+        sys.modules["machine"] = create_mock_module(
+            "machine", deepsleep=lambda *args: calls.append(("deepsleep",) + args))
+        sys.modules["sys"] = create_mock_module("sys", platform="esp32", modules=sys.modules)
+        try:
+            power_manager.PowerManager.suspend(duration_ms)
+        finally:
+            power_manager.PowerManager._backend = saved_backend
+            if saved_machine is not None:
+                sys.modules["machine"] = saved_machine
+            else:
+                sys.modules.pop("machine", None)
+            if saved_sys is not None:
+                sys.modules["sys"] = saved_sys
+            else:
+                sys.modules.pop("sys", None)
+        return calls
+
+    def test_suspend_prepares_wake_sources_and_sleeps_for_duration(self):
+        self.assertEqual(self._run_suspend(5000), ["prepare", ("deepsleep", 5000)])
+        self.assertEqual(self._run_suspend(None), ["prepare", ("deepsleep",)])
+
+    def test_deep_sleep_until_uses_remaining_seconds(self):
+        from mpos import time as mpos_time
+        saved_epoch = mpos_time.epoch_seconds
+        mpos_time.epoch_seconds = lambda: 1000
+        try:
+            calls = self._run_suspend_to_deep_sleep(1010)
+        finally:
+            mpos_time.epoch_seconds = saved_epoch
+        self.assertEqual(calls, ["prepare", ("deepsleep", 10000)])
+
+    def _run_suspend_to_deep_sleep(self, until):
+        calls = []
+
+        class Backend:
+            def prepare_suspend(self):
+                calls.append("prepare")
+
+        saved_backend = power_manager.PowerManager._backend
+        saved_machine = sys.modules.get("machine")
+        saved_sys = sys.modules.get("sys")
+        power_manager.PowerManager._backend = Backend()
+        sys.modules["machine"] = create_mock_module(
+            "machine", deepsleep=lambda *args: calls.append(("deepsleep",) + args))
+        sys.modules["sys"] = create_mock_module("sys", platform="esp32", modules=sys.modules)
+        try:
+            power_manager.PowerManager.deep_sleep(until)
+        finally:
+            power_manager.PowerManager._backend = saved_backend
+            if saved_machine is not None:
+                sys.modules["machine"] = saved_machine
+            else:
+                sys.modules.pop("machine", None)
+            if saved_sys is not None:
+                sys.modules["sys"] = saved_sys
+            else:
+                sys.modules.pop("sys", None)
+        return calls
+
 
 if __name__ == "__main__":
     unittest.main()

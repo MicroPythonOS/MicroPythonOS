@@ -127,6 +127,17 @@ def _update_charger_event(pmu):
         PowerManager._emit(PowerManager.EVENT_CHARGER_REMOVED)
 
 
+def prepare_suspend():
+    pmu = getattr(BatteryManager, "pmu", None)
+    if pmu is not None:
+        try:
+            pmu.clearIrqStatus()
+        except Exception:
+            pass
+    import esp32
+    esp32.wake_on_ext0(pin=Pin(21, Pin.IN, Pin.PULL_UP), level=esp32.WAKEUP_ALL_LOW)
+
+
 async def pmu_irq_watchdog():
     # Workaround for IRQ's that don't always get cleared (race condition?)
     pmu = BatteryManager.pmu
