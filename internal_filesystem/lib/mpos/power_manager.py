@@ -36,10 +36,18 @@ class PowerBackend:
             board_mod.power_off()
 
     def is_charging(self):
-        return None
+        from .battery_manager import BatteryManager
+        try:
+            return BatteryManager.is_charging()
+        except Exception:
+            return None
 
     def is_usb_present(self):
-        return None
+        from .battery_manager import BatteryManager
+        try:
+            return BatteryManager.is_usb_present()
+        except Exception:
+            return None
 
     def can_pmu_off(self):
         return False
@@ -53,6 +61,15 @@ class PowerManager:
     STATE_DIM = 1
     STATE_OFF = 2
 
+    EVENT_POWER_KEY_SHORT = "power_key_short"
+    EVENT_POWER_KEY_LONG = "power_key_long"
+    EVENT_CHARGER_INSERTED = "charger_inserted"
+    EVENT_CHARGER_REMOVED = "charger_removed"
+    EVENT_BATTERY_LOW = "battery_low"
+
+    LOW_BATTERY_THRESHOLD = 5
+    LOW_BATTERY_NOTIFICATION_ID = "system.battery_low"
+
     # A board may assign a backend instance here before PowerManager.init().
     backend = None
 
@@ -65,6 +82,8 @@ class PowerManager:
     _overlay_shown = False
     _last_idle_ms = None
     _policy_running = False
+    _event_listeners = []
+    _battery_low_notified = False
 
     @staticmethod
     def init(backend=None):
@@ -80,6 +99,7 @@ class PowerManager:
         PowerManager._overlay_shown = False
         PowerManager._last_idle_ms = None
         PowerManager._policy_running = False
+        PowerManager._battery_low_notified = False
         PowerManager._initialized = True
         if DisplayManager._power_brightness is not None:
             DisplayManager._set_power_brightness(None)
@@ -132,6 +152,90 @@ class PowerManager:
     @staticmethod
     def get_off_timeout():
         return PowerManager._off_timeout_ms
+
+    @staticmethod
+    def add_event_listener(callback):
+        if not callable(callback):
+            raise TypeError("event listener must be callable")
+        if callback not in PowerManager._event_listeners:
+            PowerManager._event_listeners.append(callback)
+
+    @staticmethod
+    def remove_event_listener(callback):
+        if callback in PowerManager._event_listeners:
+            PowerManager._event_listeners.remove(callback)
+
+    @staticmethod
+    def _emit(name):
+        if name == PowerManager.EVENT_BATTERY_LOW:
+            PowerManager._handle_battery_low()
+        for callback in list(PowerManager._event_listeners):
+            try:
+                callback(name)
+            except Exception as e:
+                logger.warning("PowerManager event listener failed for %s: %s", name, e)
+
+    @staticmethod
+    def _handle_battery_low():
+        if PowerManager._battery_low_notified:
+            return
+        from .battery_manager import BatteryManager
+        try:
+            percent = BatteryManager.get_battery_percentage()
+        except Exception:
+            percent = None
+        if percent is not None and percent > PowerManager.LOW_BATTERY_THRESHOLD:
+            return
+        icon = None
+        try:
+            import lvgl as lv
+            icon = lv.SYMBOL.BATTERY_EMPTY
+        except Exception:
+            pass
+        try:
+            from .notification_manager import Notification, NotificationManager
+            text = "Battery is at %d%% or less" % PowerManager.LOW_BATTERY_THRESHOLD
+            if percent is not None:
+                try:
+                    text = "Battery at %d%%" % int(percent)
+                except Exception:
+                    pass
+            NotificationManager.notify(
+                Notification(
+                    notification_id=PowerManager.LOW_BATTERY_NOTIFICATION_ID,
+                    icon=icon,
+                    title="Battery low",
+                    text=text,
+                    priority=Notification.PRIORITY_HIGH,
+                    app_fullname="com.micropythonos.system",
+                )
+            )
+            PowerManager._battery_low_notified = True
+        except Exception as e:
+            logger.warning("could not show low battery notification: %s", e)
+
+    @staticmethod
+    def _clear_low_battery_notification():
+        if not PowerManager._battery_low_notified:
+            return
+        PowerManager._battery_low_notified = False
+        try:
+            from .notification_manager import NotificationManager
+            NotificationManager.cancel(PowerManager.LOW_BATTERY_NOTIFICATION_ID)
+        except Exception as e:
+            logger.warning("could not clear low battery notification: %s", e)
+
+    @staticmethod
+    def _check_battery_recovery():
+        if not PowerManager._battery_low_notified:
+            return
+        try:
+            from .battery_manager import BatteryManager
+            percent = BatteryManager.get_battery_percentage()
+            if percent > PowerManager.LOW_BATTERY_THRESHOLD:
+                PowerManager._clear_low_battery_notification()
+        except Exception:
+            pass
 
     @staticmethod
     def _dim_brightness():
@@ -268,6 +372,7 @@ class PowerManager:
 
     @staticmethod
     def _tick(idle_ms=None):
+        PowerManager._check_battery_recovery()
         if not DisplayManager.has_brightness_control():
             return
         if PowerManager._wake_locks:
