@@ -10,6 +10,7 @@ gets single false answers while the lines move."""
 
 import ast
 from pathlib import Path
+import random
 import sys
 import types
 import unittest
@@ -24,12 +25,15 @@ WAVESHARE_3_5 = {(8, 7): {0x18, 0x20, 0x34, 0x38, 0x51, 0x6B}}
 
 class FakeHardware:
     """devices: {(sda, scl): addresses that answer}; low: pins something holds low;
-    letting_go: {pin: number of transfers after which its chip lets go of it}."""
+    letting_go: {pin: number of transfers after which its chip lets go of it};
+    moving: {pin: chance that it is low when a bit is read}, from the seed."""
 
-    def __init__(self, devices, low=(), letting_go=None):
+    def __init__(self, devices, low=(), letting_go=None, moving=None, seed=0):
         self.devices = devices
         self.low = set(low)
         self.letting_go = dict(letting_go or {})
+        self.moving = dict(moving or {})
+        noise = random.Random(seed)
         self.probed = []
         hardware = self
 
@@ -61,6 +65,8 @@ class FakeHardware:
                         del hardware.letting_go[self.sda]
                 if self.sda in hardware.low or self.sda in hardware.letting_go:
                     return True
+                if self.sda in hardware.moving:
+                    return noise.random() < hardware.moving[self.sda]
                 return address in hardware.devices.get((self.sda, self.scl), ())
 
             def writeto(self, address, data):
@@ -74,6 +80,14 @@ class FakeHardware:
             def readfrom_mem(self, address, register, count, addrsize=8):
                 if not self.answers(address):
                     raise OSError(19)
+                if self.sda in hardware.moving:
+                    chance = hardware.moving[self.sda]
+                    return bytes(
+                        sum((noise.random() >= chance) << bit for bit in range(8))
+                        for _ in range(count))
+                present = address in hardware.devices.get((self.sda, self.scl), ())
+                if present and address in (0x5D, 0x14) and register == 0x8140 and addrsize == 16:
+                    return b"911\x00"[:count]  # GT911 product id
                 return bytes(count)
 
         class SoftSPI:
@@ -124,6 +138,14 @@ class StuckLineTests(unittest.TestCase):
         self.assertEqual(
             FakeHardware(WAVESHARE_3_5, low=self.CAMERA_PINS).detect(),
             "waveshare_esp32_s3_touch_lcd_3_5")
+
+    def test_waveshare_3_5_with_a_moving_href_line(self):
+        # HREF (GPIO18) changes during the T-Deck probe's scan.
+        for chance in (0.05, 0.25, 0.5, 0.75, 0.95):
+            for seed in range(60):
+                with self.subTest(chance=chance, seed=seed):
+                    hardware = FakeHardware(WAVESHARE_3_5, moving={18: chance}, seed=seed)
+                    self.assertEqual(hardware.detect(), "waveshare_esp32_s3_touch_lcd_3_5")
 
     def test_device_that_lets_go_of_the_line(self):
         # Reset halfway through a read, a chip holds SDA low until it has seen

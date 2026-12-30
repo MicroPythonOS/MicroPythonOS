@@ -152,3 +152,45 @@ class TestSettingActivityRadioInvariant(unittest.TestCase):
             fixture.active_radio_index, -1,
             "active_radio_index must flip to -1 so save_setting persists ''",
         )
+
+
+class TestInputActivityCheckboxes(unittest.TestCase):
+
+    def setUp(self):
+        from mpos.ui import view
+        self._saved_stack = view.screen_stack[:]
+
+    def tearDown(self):
+        from mpos.ui import view
+        view.screen_stack[:] = self._saved_stack
+        lv.screen_load(lv.obj())
+        wait_for_render(2)
+
+    def test_checkboxes_initial_state_and_read_value(self):
+        from mpos.content.intent import Intent
+        setting = {
+            "title": "Wake Sources",
+            "key": "wake_sources",
+            "ui": "checkboxes",
+            "ui_options": [
+                ("Power button", "power_button"),
+                ("Touch", "touch"),
+                ("Wrist raise", "wrist_raise"),
+            ],
+        }
+        act = InputActivity()
+        intent = Intent(activity_class=InputActivity)
+        intent.putExtra("setting", setting)
+        intent.putExtra("value", "power_button,wrist_raise")
+        act.intent = intent
+        act.onCreate()
+        wait_for_render(2)
+
+        self.assertEqual(act._read_value(), "power_button,wrist_raise")
+        act._checkboxes[0][0].remove_state(lv.STATE.CHECKED)
+        act._checkboxes[1][0].add_state(lv.STATE.CHECKED)
+        self.assertEqual(act._read_value(), "touch,wrist_raise")
+
+        act._checkboxes[1][0].remove_state(lv.STATE.CHECKED)
+        act._checkboxes[2][0].remove_state(lv.STATE.CHECKED)
+        self.assertEqual(act._read_value(), "")

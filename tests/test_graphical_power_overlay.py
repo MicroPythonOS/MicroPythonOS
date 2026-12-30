@@ -5,8 +5,8 @@ import unittest
 
 import lvgl as lv
 
-from mpos import PowerManager, SharedPreferences
-from mpos.ui import screen_off_overlay, view
+from mpos import DisplayManager, PowerManager, SharedPreferences
+from mpos.ui import screen_off_overlay, topmenu, view
 from mpos.ui.testing import GraphicalTestCase, get_widget_coords, simulate_click
 
 PREFS_DIR = "prefs/com.micropythonos.settings"
@@ -51,6 +51,9 @@ class PowerOverlayTestCase(GraphicalTestCase):
         editor.put_int("screen_off_timeout", 60000)
         editor.commit()
         self.backend = _LevelsBackend(level=80)
+        self._saved_display_backend = DisplayManager.backend
+        self._saved_power_backend = PowerManager.backend
+        DisplayManager.init(backend=self.backend)
         PowerManager.init(backend=self.backend)
         self.clicks = []
         self.button = lv.button(self.screen)
@@ -70,6 +73,10 @@ class PowerOverlayTestCase(GraphicalTestCase):
         if self._saved_prefs is not None:
             with open(PREFS_FILE, "wb") as f:
                 f.write(self._saved_prefs)
+        DisplayManager.backend = self._saved_display_backend
+        PowerManager.backend = self._saved_power_backend
+        DisplayManager.init()
+        PowerManager.init()
         super().tearDown()
 
     def _remove_prefs(self):
@@ -154,9 +161,9 @@ class TestScreenOffOverlay(PowerOverlayTestCase):
         finally:
             InputManager.unregister_indev(indev)
 
-    def test_set_user_brightness_removes_overlay(self):
+    def test_set_brightness_removes_overlay(self):
         self._turn_off()
-        PowerManager.set_user_brightness(50)
+        DisplayManager.set_brightness(50)
         self.wait_for_render()
         self.assertEqual(PowerManager.get_state(), PowerManager.STATE_ACTIVE)
         self.assertEqual(self.backend.level, 50)
@@ -227,6 +234,74 @@ class TestKeepScreenOn(PowerOverlayTestCase):
             view.screen_stack[:] = saved_stack
 
 
+class TestScreenStateNotifications(PowerOverlayTestCase):
+
+    def test_activity_receives_screen_off_and_on(self):
+        events = []
+
+        class _ScreenActivity(_ActivityBase):
+            def onScreenOff(self):
+                events.append("off")
+
+            def onScreenOn(self):
+                events.append("on")
+
+        saved_stack = view.screen_stack[:]
+        try:
+            view.setContentView(_ScreenActivity(), lv.obj())
+            self._turn_off()
+            self.assertEqual(events, ["off"])
+            PowerManager.wake()
+            self.wait_for_render()
+            self.assertEqual(events, ["off", "on"])
+        finally:
+            view.screen_stack[:] = saved_stack
+
+    def test_notification_bar_timers_pause_while_off(self):
+        class _FakeTimer:
+            def __init__(self):
+                self.paused = 0
+                self.resumed = 0
+
+            def pause(self):
+                self.paused += 1
+
+            def resume(self):
+                self.resumed += 1
+
+        saved_timers = topmenu._screen_timers
+        timers = [_FakeTimer(), _FakeTimer()]
+        topmenu._screen_timers = timers
+        try:
+            PowerManager._emit(PowerManager.EVENT_SCREEN_OFF)
+            self.assertEqual([timer.paused for timer in timers], [1, 1])
+            PowerManager._emit(PowerManager.EVENT_SCREEN_ON)
+            self.assertEqual([timer.resumed for timer in timers], [1, 1])
+        finally:
+            topmenu._screen_timers = saved_timers
+
+    def test_touch_does_not_wake_when_touch_wake_source_disabled(self):
+        saved_sources = list(PowerManager._wake_sources)
+        saved_enabled = (
+            set(PowerManager._enabled_wake_sources)
+            if PowerManager._enabled_wake_sources is not None
+            else None
+        )
+        try:
+            PowerManager.clear_wake_sources()
+            PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+            PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=False)
+            PowerManager.init(backend=self.backend)
+            self._turn_off()
+            self.simulate_click(160, 120)
+            self.assertEqual(PowerManager.get_state(), PowerManager.STATE_OFF)
+            self.assertTrue(screen_off_overlay.is_visible())
+            self.assertEqual(self.clicks, [])
+        finally:
+            PowerManager._wake_sources = saved_sources
+            PowerManager._enabled_wake_sources = saved_enabled
+
+
 class _NoDisplayBackend:
 
     def get_backlight(self):
@@ -237,6 +312,18 @@ class _NoDisplayBackend:
 
     def get_inactive_time(self):
         return 0
+
+
+class _OnOffBackend(_NoDisplayBackend):
+
+    def __init__(self):
+        self.level = 1
+
+    def get_backlight(self):
+        return self.level
+
+    def set_backlight(self, percent):
+        self.level = 1 if percent else 0
 
 
 class TestSettingsRows(PowerOverlayTestCase):
@@ -259,12 +346,40 @@ class TestSettingsRows(PowerOverlayTestCase):
                 self.assertTrue(title in rows, title)
                 self.assertTrue(rows[title]["should_show"])
 
-            PowerManager.init(backend=_NoDisplayBackend())
+            DisplayManager.init(backend=_NoDisplayBackend())
             intent = activity.getIntent()
             rows = {setting["title"]: setting for setting in intent.extras["settings"]}
             for title in ("Display Brightness", "Screen Dim", "Screen Off"):
                 self.assertTrue(title in rows, title)
                 self.assertFalse(rows[title]["should_show"])
+
+            DisplayManager.init(backend=_OnOffBackend())
+            intent = activity.getIntent()
+            rows = {setting["title"]: setting for setting in intent.extras["settings"]}
+            self.assertFalse(rows["Display Brightness"]["should_show"])
+            self.assertFalse(rows["Screen Dim"]["should_show"])
+            self.assertTrue(rows["Screen Off"]["should_show"])
+
+            saved_sources = list(PowerManager._wake_sources)
+            try:
+                PowerManager.clear_wake_sources()
+                intent = activity.getIntent()
+                rows = {setting["title"]: setting for setting in intent.extras["settings"]}
+                self.assertTrue("Wake Sources" in rows)
+                self.assertFalse(rows["Wake Sources"]["should_show"])
+
+                PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+                PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
+                intent = activity.getIntent()
+                rows = {setting["title"]: setting for setting in intent.extras["settings"]}
+                self.assertTrue(rows["Wake Sources"]["should_show"])
+                self.assertEqual(rows["Wake Sources"]["ui"], "checkboxes")
+                self.assertEqual(
+                    rows["Wake Sources"]["ui_options"],
+                    [("Touch", "touch"), ("Wrist raise", "wrist_raise")],
+                )
+            finally:
+                PowerManager._wake_sources = saved_sources
         finally:
             view.screen_stack[:] = saved_stack
 

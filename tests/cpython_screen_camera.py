@@ -283,6 +283,36 @@ class TestScreenCamera(unittest.TestCase):
                                         out_dir=tmp, screens=["left"])
             self.assertEqual(list(only_left["screens"]), ["left"])
 
+    def test_rig_measure_three_screens_in_one_frame(self):
+        refs = {
+            "left": self.reference,
+            "center": make_reference(width=240, height=240, seed=77),
+            "right": make_reference(width=400, height=240, seed=99),
+        }
+        panels = []
+        for name, angle in (("left", 3.0), ("center", -2.0), ("right", 2.0)):
+            canvas = (640, 1080)
+            panels.append(simulate_camera(refs[name], scale=1.2, angle_deg=angle, sigma=1.0,
+                                          canvas=canvas))
+        frame = np.hstack(panels)
+        rig = cam.RigConfig(
+            camera=cam.CameraConfig(out_dir="unused",
+                                    thresholds={"min_inliers": 20, "min_ncc_gray": 0.55,
+                                                "min_ncc_gradient": 0.55, "min_cell_ncc_min": None,
+                                                "min_eff_px_per_screen_px": 0.70}),
+            screens={
+                "left": {"region": [0, 0, 640, 1080]},
+                "center": {"region": [640, 0, 640, 1080]},
+                "right": {"region": [1280, 0, 640, 1080]},
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cam.rig_measure(rig, frame=frame, references=refs, out_dir=tmp)
+            self.assertTrue(result["ok"], result)
+            for name in ("left", "center", "right"):
+                self.assertTrue(result["screens"][name]["ok"], result["screens"][name])
+                self.assertTrue(os.path.isfile(result["screens"][name]["artifacts"]["aligned"]))
+
     def test_rig_measure_reports_dark_screen_per_screen(self):
         frame = self._two_screen_frame(self.reference)
         frame[:, 960:] = 20

@@ -562,8 +562,8 @@ class CameraActivity(Activity):
         try:
             # Try to decode buffer as a UTF-8 string
             result = buffer.decode('utf-8')
-            # Check if the string is printable (ASCII printable characters)
-            if all(32 <= ord(c) <= 126 for c in result):
+            # Check if the string is printable (no control characters)
+            if all(ord(c) >= 32 and not 127 <= ord(c) < 160 for c in result):
                 return result
         except Exception as e:
             pass
