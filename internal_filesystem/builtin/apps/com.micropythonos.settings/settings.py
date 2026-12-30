@@ -3,6 +3,7 @@ import logging
 import lvgl as lv
 
 from mpos import Activity, AppearanceManager, AppManager, AudioManager, DisplayManager, InputManager, Intent, NumberFormat, PowerManager, SettingsActivity, TimeZone, USBManager
+from mpos.i18n import LANGUAGES, app_name
 from mpos.notification_manager import DEFAULT_NOTIFICATION_SOUND, NOTIFICATION_SOUND_OPTIONS, NotificationManager
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,13 @@ class Settings(SettingsActivity):
                 "placeholder": "Scan and connect to Wi-Fi",
             },
             {
+                "title": "Language",
+                "key": "language",
+                "ui": "radiobuttons",
+                "ui_options": LANGUAGES,
+                "default_value": "en",
+            },
+            {
                 "title": "Hotspot",
                 "key": "hotspot_settings",
                 "ui": "activity",
@@ -140,7 +148,7 @@ class Settings(SettingsActivity):
             # meaningful: it means "boot straight to the launcher, don't
             # autostart anything". The user needs to be able to reach that
             # state by tapping the currently-selected app to un-select it.
-            {"title": "Auto Start App", "key": "auto_start_app", "ui": "radiobuttons", "ui_options":  [(app.name, app.fullname) for app in AppManager.get_app_list()], "allow_deselect": True},
+            {"title": "Auto Start App", "key": "auto_start_app", "ui": "radiobuttons", "ui_options":  [(app_name(app), app.fullname) for app in AppManager.get_app_list()], "allow_deselect": True},
             {"title": "Check IMU Calibration", "key": "check_imu_calibration", "ui": "activity", "activity_class": CheckIMUCalibrationActivity},
             {"title": "Calibrate IMU", "key": "calibrate_imu", "ui": "activity", "activity_class": CalibrateIMUActivity},
             # USB host mode is expert-grade: activating kills USB-CDC (the

@@ -1,3 +1,4 @@
+from ..i18n import tr
 import gc
 import logging
 import lvgl as lv
@@ -130,7 +131,55 @@ def _notification_pressed(event, notification_id):
     NotificationManager.trigger(notification_id)
 
 
+def _notification_image(card, source, size):
+    image = lv.image(card)
+    try:
+        header = lv.image_header_t()
+        image.decoder_get_info(source, header)
+        if header.w and header.h:
+            image.set_src(source)
+            image.set_size(size, size)
+            image.set_scale(max(1, round(size * 256 / max(header.w, header.h))))
+            return image
+    except Exception:
+        pass
+    image.delete()
+    return None
+
+
+def _notification_icon(card, notification, size):
+    icon = notification.icon
+    if isinstance(icon, str) and icon and not _icon_is_image_path(icon):
+        symbol = icon
+    else:
+        if _icon_is_image_path(icon) or isinstance(icon, lv.image_dsc_t):
+            image = _notification_image(card, icon, size)
+            if image is not None:
+                return image
+
+        sender = notification.app_fullname
+        if isinstance(sender, str) and sender:
+            app = AppManager.get(sender)
+            if app and app.icon_data:
+                source = lv.image_dsc_t({"data_size": len(app.icon_data), "data": app.icon_data})
+                image = _notification_image(card, source, size)
+                if image is not None:
+                    return image
+        symbol = lv.SYMBOL.BELL
+
+    font = FontManager.getFont(min(28, size * 2 // 3))
+    label = lv.label(card)
+    label.set_size(lv.SIZE_CONTENT, size)
+    label.set_style_min_width(size, lv.PART.MAIN)
+    label.set_style_text_align(lv.TEXT_ALIGN.CENTER, lv.PART.MAIN)
+    label.set_style_text_font(font, lv.PART.MAIN)
+    label.set_style_pad_top(max(0, (size - font.get_line_height()) // 2), lv.PART.MAIN)
+    label.set_text(symbol)
+    return label
+
+
 def _build_drawer_notification_item(parent, notification):
+    icon_size = max(24, min(64, DisplayMetrics.min_dimension() // 7))
     card = lv.obj(parent)
     card.set_width(lv.pct(100))
     card.set_height(lv.SIZE_CONTENT)
@@ -146,7 +195,7 @@ def _build_drawer_notification_item(parent, notification):
     card.set_layout(lv.LAYOUT.FLEX)
     card.set_flex_flow(lv.FLEX_FLOW.ROW)
 
-    #card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.START)
+    card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
     card.add_flag(lv.obj.FLAG.CLICKABLE)
     card.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     card.add_event_cb(
@@ -156,29 +205,9 @@ def _build_drawer_notification_item(parent, notification):
     )
     _register_focus_callbacks(card)
 
-    icon = notification.icon
-    icon_size = DisplayMetrics.min_dimension() // 7
-
-    if _icon_is_image_path(icon) or (icon is not None and not isinstance(icon, str)):
-        try:
-            icon_widget = lv.image(card)
-            icon_widget.set_src(icon)
-            icon_widget.set_size(icon_size, icon_size)
-            icon_widget.set_style_pad_all(0, lv.PART.MAIN)
-            icon_widget.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-            header = lv.image_header_t()
-            icon_widget.decoder_get_info(icon, header)
-            if header.w > 0 and header.h > 0:
-                scale_factor_w = round(icon_size * 256 / header.w)
-                scale_factor_h = round(icon_size * 256 / header.h)
-                icon_widget.set_scale(min(scale_factor_w, scale_factor_h))
-        except Exception:
-            icon = None
-    if isinstance(icon, str) and not _icon_is_image_path(icon):
-        icon_label = lv.label(card)
-        icon_label.set_text(icon)
-        icon_label.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-        icon_label.remove_flag(lv.obj.FLAG.SCROLLABLE)
+    icon = _notification_icon(card, notification, icon_size)
+    icon.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
+    icon.remove_flag(lv.obj.FLAG.SCROLLABLE)
 
     content_col = lv.obj(card)
     content_col.set_height(lv.SIZE_CONTENT)
@@ -229,14 +258,14 @@ def _refresh_drawer_notifications():
     drawer_notifications_container.clean()
 
     if not notifications:
-        drawer_notifications_title.set_text(lv.SYMBOL.BELL + " Notifications")
+        drawer_notifications_title.set_text(lv.SYMBOL.BELL + " " + tr("Notifications"))
         empty_label = lv.label(drawer_notifications_container)
-        empty_label.set_text("No notifications")
+        empty_label.set_text(tr("No notifications"))
         empty_label.align(lv.ALIGN.TOP_LEFT, 0, 0)
         return
 
     drawer_notifications_title.set_text(
-        lv.SYMBOL.BELL + " Notifications (" + str(len(notifications)) + ")"
+        lv.SYMBOL.BELL + " " + tr("Notifications") + " (" + str(len(notifications)) + ")"
     )
 
     for notification in notifications:
@@ -668,7 +697,7 @@ def create_drawer():
     notif_section.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
 
     drawer_notifications_title = lv.label(notif_section)
-    drawer_notifications_title.set_text(lv.SYMBOL.BELL + " Notifications")
+    drawer_notifications_title.set_text(lv.SYMBOL.BELL + " " + tr("Notifications"))
     drawer_notifications_title.set_width(lv.pct(100))
 
     drawer_notifications_container = lv.obj(notif_section)
