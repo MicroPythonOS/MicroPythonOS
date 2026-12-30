@@ -545,4 +545,8 @@ def power_off():
     unphone.turn_off()
 
 
+def prepare_suspend():
+    unphone._wake_on_power_switch()
+
+
 if __debug__: logger.debug("\nunphone.py init finished\n")

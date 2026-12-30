@@ -38,6 +38,11 @@ class PowerBackend:
         if board_mod is not None and hasattr(board_mod, "power_off"):
             board_mod.power_off()
 
+    def prepare_suspend(self):
+        board_mod = self._board_module()
+        if board_mod is not None and hasattr(board_mod, "prepare_suspend"):
+            board_mod.prepare_suspend()
+
     def is_charging(self):
         from .battery_manager import BatteryManager
         try:
@@ -443,6 +448,44 @@ class PowerManager:
                 and idle_ms >= PowerManager._dim_timeout_ms):
             PowerManager._state = PowerManager.STATE_DIM
             DisplayManager._set_power_brightness(PowerManager._dim_brightness())
+
+    @staticmethod
+    def suspend(duration_ms=None):
+        if __debug__:
+            logger.debug("Suspending...")
+        import sys
+        if sys.platform != "esp32":
+            return
+        from .ui.view import remove_and_stop_all_activities
+        remove_and_stop_all_activities()
+        backend = PowerManager._backend
+        if backend is None:
+            backend = PowerBackend()
+        hook = getattr(backend, "prepare_suspend", None)
+        if callable(hook):
+            try:
+                hook()
+            except Exception as e:
+                logger.warning("board prepare_suspend hook: %s", e)
+        import machine
+        if duration_ms is None:
+            machine.deepsleep()
+        else:
+            duration_ms = int(duration_ms)
+            if duration_ms < 1:
+                duration_ms = 1
+            machine.deepsleep(duration_ms)
+
+    @staticmethod
+    def deep_sleep(until=None):
+        if until is None:
+            PowerManager.suspend()
+            return
+        from . import time as mpos_time
+        remaining = int(until - mpos_time.epoch_seconds())
+        if remaining <= 0:
+            return
+        PowerManager.suspend(remaining * 1000)
 
     @staticmethod
     def power_off():
