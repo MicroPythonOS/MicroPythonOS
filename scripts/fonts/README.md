@@ -10,19 +10,24 @@ Font License and copyright notice ship beside the subset.
 
 ```sh
 pyftsubset /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf \
-    --text='ŒœŸŐőŰű' --output-file=internal_filesystem/builtin/res/fonts/latin.ttf \
+    --text='ŒœŸŐőŰű' --output-file=internal_filesystem_data/fonts/latin.ttf \
     --no-hinting --layout-features='' --name-IDs='0,1,2,4,6,13,14'
 ```
 
 Run `./scripts/test_runner.py tests/test_graphical_font_languages.py` to
 check LVGL glyph resolution and the inherited theme font.
 
-## Simplified Chinese
+The Latin subset uses the size and SHA-256 constants in `font_manager.py`.
+Update both after regenerating it.
 
-The ESP32 full image and web build preload `internal_filesystem_data/fonts/`
-into `/data/fonts/`. The desktop reads the same source tree. An OTA-only
+## Language files and Simplified Chinese
+
+The ESP32 full image and web build preload `fonts/` and `i18n/` from
+`internal_filesystem_data/` into `/data/`. The desktop reads the same source tree. An OTA-only
 upgrade or a board flashed with `--no-preload-fs` may lack these files.
-Copy the directory into `/data/` and restart to enable Chinese. The
+Copy both directories into `/data/` and restart to enable the languages.
+English works without those files. Opening the language picker or selecting
+Chinese loads the Chinese font once and updates existing font fallbacks. The
 subset stays outside the firmware slot. FontManager validates the file
 before passing it to TinyTTF and shares its bytes across all sizes for
 the lifetime of the OS.
@@ -38,7 +43,7 @@ ones from the catalogs and rerun fonttools 4.69.1 from the repository root.
 Additional app JSON files can be passed as extra arguments to Python.
 
 ```sh
-python3 - internal_filesystem/builtin/res/i18n/zh-Hans.json <<'PY'
+python3 - internal_filesystem_data/i18n/zh-Hans.json <<'PY'
 import json
 from pathlib import Path
 import sys

@@ -1030,13 +1030,10 @@ class WAVStream:
         codec is unmuted only once the clocks are stable and carrying silence.
         """
         if 'mck' in self.i2s_pins:
-            mck_pin = machine.Pin(self.i2s_pins['mck'], machine.Pin.OUT)
-            from machine import PWM
+            from mpos.audio import mclk
             try:
-                self._mck_pwm = PWM(mck_pin)
                 freq, duty = WAVStream._get_freq_duty(playback_rate)
-                self._mck_pwm.freq(freq)
-                self._mck_pwm.duty_u16(duty)
+                self._mck_pwm = mclk.start(self.i2s_pins['mck'], freq, duty)
                 if __debug__: logger.debug("MCLK PWM started at %s Hz with duty cycle %s/65535", freq, duty)
             except Exception as e:
                 logger.error("MCLK PWM init failed: %s", e)

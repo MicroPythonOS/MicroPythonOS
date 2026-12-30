@@ -8,6 +8,8 @@ logger = logging.getLogger(__name__)
 CP_VARIATION_SELECTOR_TEXT = 0xFE0E
 CP_VARIATION_SELECTOR_EMOJI = 0xFE0F
 
+_LATIN_FONT_SIZE = 2652
+_LATIN_FONT_SHA256 = "a902a037018a606021cc5f22506ded0f16a5d0ef519b8eef06a5011dbe22fc34"
 _CHINESE_FONT_SIZE = 71180
 _CHINESE_FONT_SHA256 = "da058164e94e893cce97fbed09160b23fc222b34b1671674f2aa8eac78c97d05"
 
@@ -203,53 +205,58 @@ lips,🫦
                     best_key = key
                     best = candidate
             if best["family"] == "Montserrat" and "localized" not in best:
-                best["localized"] = cls._localized_font(best["font"], best["size"])
+                cls._localize_font(best)
             return best.get("localized", best["font"])
         fallback_records = cls._get_builtin_font_records()
         if fallback_records:
             return fallback_records[0]["font"]
         return lv.font_montserrat_12
 
+    @staticmethod
+    def _preloaded_font(name, size, checksum):
+        from hashlib import sha256
+
+        # /data is writable. Only pass the shipped subset to TinyTTF.
+        # The desktop runs directly from internal_filesystem instead.
+        for root in ("data/fonts/", "../internal_filesystem_data/fonts/"):
+            try:
+                with open(root + name, "rb") as source:
+                    data = source.read(size + 1)
+                if len(data) == size and sha256(data).digest().hex() == checksum:
+                    return data
+            except (OSError, MemoryError):
+                pass
+        return b""
+
     @classmethod
     def supports_chinese(cls):
         """Check the preloaded Simplified Chinese font once per boot."""
         if cls._chinese_data is None:
-            from hashlib import sha256
-
-            # /data is writable. Only pass the shipped subset to TinyTTF.
-            # The desktop runs directly from internal_filesystem instead.
-            cls._chinese_data = b""
-            for path in ("data/fonts/zh-Hans.ttf", "../internal_filesystem_data/fonts/zh-Hans.ttf"):
-                try:
-                    with open(path, "rb") as source:
-                        data = source.read(_CHINESE_FONT_SIZE + 1)
-                    if len(data) == _CHINESE_FONT_SIZE and sha256(data).digest().hex() == _CHINESE_FONT_SHA256:
-                        cls._chinese_data = data
-                        break
-                except (OSError, MemoryError):
-                    pass
+            cls._chinese_data = cls._preloaded_font("zh-Hans.ttf", _CHINESE_FONT_SIZE, _CHINESE_FONT_SHA256)
+            if cls._chinese_data:
+                for record in cls._builtin_font_records or ():
+                    if "localized" in record:
+                        cls._append_fallback(record, cls._chinese_data)
         return bool(cls._chinese_data)
 
+    @staticmethod
+    def _append_fallback(record, data):
+        if data:
+            fallback = lv.tiny_ttf_create_data(data, len(data), record["size"])
+            if fallback is not None:
+                record["tail"].fallback = fallback
+                record["tail"] = fallback
+
     @classmethod
-    def _localized_font(cls, base, size):
+    def _localize_font(cls, record):
         # Montserrat is read-only. Copy its descriptor so existing glyphs
         # and symbols still take the fast path, with TinyTTF for gaps only.
         # Keep one copy of the font data across all sizes and app lifetimes.
         if cls._latin_data is None:
-            try:
-                cls._latin_data = cls._read_ttf("builtin/res/fonts/latin.ttf")
-            except OSError:
-                cls._latin_data = b""
-        cls.supports_chinese()
-        font = lv.font_t(base)
-        tail = font
-        for data in (cls._latin_data, cls._chinese_data):
-            if data:
-                fallback = lv.tiny_ttf_create_data(data, len(data), size)
-                if fallback is not None:
-                    tail.fallback = fallback
-                    tail = fallback
-        return font
+            cls._latin_data = cls._preloaded_font("latin.ttf", _LATIN_FONT_SIZE, _LATIN_FONT_SHA256)
+        record["localized"] = record["tail"] = lv.font_t(record["font"])
+        cls._append_fallback(record, cls._latin_data)
+        cls._append_fallback(record, cls._chinese_data)
 
     @classmethod
     def listFonts(cls, emojis=False):

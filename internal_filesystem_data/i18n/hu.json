@@ -3,7 +3,7 @@
   "(not persisted)": "(nem mentett)",
   "(not set)": "(nincs beállítva)",
   "About": "Névjegy",
-  "Add network": "Hálózat hozzáadása",
+  "Add manually": "Kézi hozzáadás",
   "Allows connecting a USB keyboard, mouse or display adapter using a USB OTG cable. Stops debug REPL on USB-CDC, but WebREPL and TTL UART remain.": "USB OTG kábellel billentyűzetet, egeret vagy kijelzőadaptert csatlakoztathat. Az USB-CDC hibakereső REPL leáll. A WebREPL és a TTL UART elérhető marad.",
   "App \"{}\" threw an exception. It might be glitchy. Maybe there's an update that fixes it?": "Hiba történt a(z) \"{}\" alkalmazásban. Lehet, hogy hibásan működik. Keressen frissítést.",
   "AppStore": "Áruház",

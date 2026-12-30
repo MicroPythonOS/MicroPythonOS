@@ -1,4 +1,5 @@
 import logging
+import os
 import ujson
 
 from .shared_preferences import SharedPreferences
@@ -16,11 +17,28 @@ _language = None
 _messages = {}
 
 
+def _catalog_path(code):
+    for root in ("data/i18n/", "../internal_filesystem_data/i18n/"):
+        path = root + code + ".json"
+        try:
+            os.stat(path)
+            return path
+        except OSError:
+            pass
+    return None
+
+
+def _available_catalog(code):
+    path = _catalog_path(code)
+    if path and code == "zh-Hans":
+        from .ui.font_manager import FontManager
+        if not FontManager.supports_chinese():
+            return None
+    return path
+
+
 def available_languages():
-    from .ui.font_manager import FontManager
-    if FontManager.supports_chinese():
-        return LANGUAGES
-    return tuple(item for item in LANGUAGES if item[1] != "zh-Hans")
+    return tuple(item for item in LANGUAGES if item[1] == "en" or _available_catalog(item[1]))
 
 
 def get_language():
@@ -31,17 +49,20 @@ def get_language():
 
 def use_language(code):
     global _language, _messages
-    if not any(code == item[1] for item in available_languages()):
+    path = None
+    if code != "en" and any(code == item[1] for item in LANGUAGES):
+        path = _available_catalog(code)
+    if not path:
         code = "en"
     if code == _language:
         return False
 
     messages = {}
-    if code != "en":
+    if path:
         try:
-            with open("builtin/res/i18n/" + code + ".json") as catalog:
+            with open(path) as catalog:
                 messages = ujson.load(catalog)
-            if not isinstance(messages, dict):
+            if not isinstance(messages, dict) or not all(isinstance(value, str) for value in messages.values()):
                 raise ValueError("Invalid language file")
         except (OSError, ValueError) as error:
             logging.getLogger(__name__).warning("Cannot load %s: %s", code, error)

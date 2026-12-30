@@ -3,7 +3,7 @@
   "(not persisted)": "(no se guarda)",
   "(not set)": "(sin configurar)",
   "About": "Acerca de",
-  "Add network": "Añadir red",
+  "Add manually": "Añadir manualmente",
   "Allows connecting a USB keyboard, mouse or display adapter using a USB OTG cable. Stops debug REPL on USB-CDC, but WebREPL and TTL UART remain.": "Conecta un teclado, ratón o adaptador de pantalla mediante USB OTG. Desactiva el REPL de depuración por USB-CDC. WebREPL y UART TTL siguen disponibles.",
   "App \"{}\" threw an exception. It might be glitchy. Maybe there's an update that fixes it?": "Error en \"{}\". La aplicación podría fallar. Comprueba si hay actualizaciones.",
   "AppStore": "Tienda",

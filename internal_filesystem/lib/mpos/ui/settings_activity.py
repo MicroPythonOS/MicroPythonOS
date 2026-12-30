@@ -22,6 +22,19 @@ def _value_label_for(setting, stored_value):
     only exists in the picker activity itself, never on the list view.
     """
     ui_options = setting.get("ui_options")
+    if setting.get("ui") == "checkboxes" and ui_options:
+        if stored_value is None:
+            return None
+        selected = [v.strip() for v in str(stored_value).split(",") if v.strip()]
+        if not selected:
+            return "(none)"
+        selected_set = set(selected)
+        labels = [label for label, value in ui_options if value in selected_set]
+        known = set(value for _, value in ui_options)
+        for value in selected:
+            if value not in known:
+                labels.append(value)
+        return ", ".join(labels)
     if ui_options:
         for label, value in ui_options:
             if value == stored_value:
@@ -92,7 +105,8 @@ class SettingsActivity(Activity):
             logger.error("SettingsActivity cannot render without prefs")
             return
 
-        for setting in self.settings:
+        for original in self.settings:
+            setting = original
             if "should_show" in setting:
                 should_show = setting["should_show"]
                 if callable(should_show):
@@ -108,7 +122,7 @@ class SettingsActivity(Activity):
             setting_cont.set_style_border_width(1, lv.PART.MAIN)
             setting_cont.set_style_pad_all(mpos.ui.DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
             setting_cont.add_flag(lv.obj.FLAG.CLICKABLE)
-            setting["cont"] = setting_cont  # Store container reference for visibility control
+            original["cont"] = setting["cont"] = setting_cont  # Store container reference for visibility control
 
             # Title label (bold, larger)
             title = lv.label(setting_cont)
@@ -127,7 +141,7 @@ class SettingsActivity(Activity):
             value.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
             value.set_style_text_color(lv.color_hex(0x666666), lv.PART.MAIN)
             value.set_pos(0, 20)
-            setting["value_label"] = value  # Store reference for updating
+            original["value_label"] = setting["value_label"] = value  # Store reference for updating
             setting_cont.add_event_cb(lambda e, s=setting: self.startSettingActivity(s), lv.EVENT.CLICKED, None)
             mpos.ui.add_focus_border(setting_cont)
 

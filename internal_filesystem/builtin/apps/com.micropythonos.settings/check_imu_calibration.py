@@ -1,11 +1,11 @@
-from mpos.ui.font_manager import FontManager
-from mpos.i18n import tr
 """Check IMU Calibration Activity.
 
 Shows current IMU calibration quality with real-time sensor values,
 variance, expected value comparison, and overall quality score.
 """
 
+from mpos.ui.font_manager import FontManager
+from mpos.i18n import tr
 import lvgl as lv
 import sys
 from mpos import Activity, SensorManager, DisplayMetrics

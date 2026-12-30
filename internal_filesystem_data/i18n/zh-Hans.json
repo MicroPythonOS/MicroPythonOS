@@ -3,7 +3,7 @@
   "(not persisted)": "（不保存）",
   "(not set)": "（未设置）",
   "About": "关于",
-  "Add network": "添加网络",
+  "Add manually": "添加网络",
   "Allows connecting a USB keyboard, mouse or display adapter using a USB OTG cable. Stops debug REPL on USB-CDC, but WebREPL and TTL UART remain.": "可通过 USB OTG 连接键盘、鼠标或显示适配器。USB-CDC 调试终端将停止，WebREPL 和 TTL UART 仍可用。",
   "App \"{}\" threw an exception. It might be glitchy. Maybe there's an update that fixes it?": "应用“{}”发生异常，可能无法正常运行。请检查更新。",
   "AppStore": "应用商店",

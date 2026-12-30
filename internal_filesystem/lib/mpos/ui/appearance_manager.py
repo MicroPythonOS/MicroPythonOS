@@ -1,8 +1,6 @@
 import logging
 import lvgl as lv
 
-from .font_manager import FontManager
-
 logger = logging.getLogger(__name__)
 
 class AppearanceManager:
@@ -75,6 +73,7 @@ class AppearanceManager:
         # Get the display driver from the active screen
         screen = lv.screen_active()
         disp = screen.get_display()
+        from .font_manager import FontManager
         lv.theme_default_init(
             disp,
             primary_color,

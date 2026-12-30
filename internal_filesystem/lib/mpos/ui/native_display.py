@@ -47,6 +47,7 @@ period would quantize the frame rate to 30fps.
 import lvgl as lv
 
 import mpos.ui
+from mpos.power_manager import PowerManager
 
 try:
     from mpos.ui.render_guard import has_render_headroom
@@ -220,6 +221,8 @@ class NativeDisplay:
         timer. A caller that owns the pixels (a buffer borrowed from another
         task) must keep them alive until it gets a True.
         """
+        if PowerManager.get_state() == PowerManager.STATE_OFF:
+            return False
         if not has_render_headroom():
             return False
         lv.refr_now(None)

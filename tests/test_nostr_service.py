@@ -548,6 +548,7 @@ class TestNostrManagerConnectivity(unittest.TestCase):
         from com_micropythonos_nostr import nostr_service
 
         original_relay_manager = nostr_service.RelayManager
+        closed = []
 
         class _FakeNoConnectRelayManager:
             def __init__(self):
@@ -558,6 +559,10 @@ class TestNostrManagerConnectivity(unittest.TestCase):
 
             async def open_connections(self, ssl_options=None, proxy=None):
                 pass
+
+            async def close_connections(self):
+                closed.append(self)
+                raise OSError("close failed")
 
             def connected_relays(self):
                 return 0
@@ -573,6 +578,7 @@ class TestNostrManagerConnectivity(unittest.TestCase):
             asyncio.run(self.mgr._run())
             self.assertIsNone(self.mgr._main_task)
             self.assertFalse(self.mgr.keep_running)
+            self.assertEqual(closed, [self.mgr.relay_manager])
         finally:
             nostr_service.RelayManager = original_relay_manager
 

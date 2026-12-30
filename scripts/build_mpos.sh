@@ -306,6 +306,12 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 echo "Applying 24 KiB MicroPython task stack patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_task_stack_24k.patch
 
+# On the ESP32-P4 the native games run on the MicroPython task itself (the
+# ESP32-S3 gives them the core's 48 KiB worker task), and Duke's deepest path
+# needs about 38 KiB, so the P4 board gets 48 KiB.
+echo "Applying 48 KiB MicroPython task stack patch for ESP32-P4..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_task_stack_48k_p4.patch
+
 # A native module's BSS/rodata has to be addressable with 32 bits for engines
 # that keep pointers in 32-bit words (Duke3D's Build renderer). On x86_64 the
 # unix port maps it below 4 GB and falls back to the heap when that fails.
@@ -316,6 +322,8 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 # R_XTENSA_32 addends must be honoured (e.g. newlib _ctype_+1).
 echo "Applying Xtensa mpy_ld GOT fixes..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_xtensa_got.patch
+echo "Applying RISC-V mpy_ld .srodata support..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_riscv_srodata.patch
 
 echo "Applying lvgl_micropython/lib/lvgl bmp scaling fix patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropython/lib_lvgl_lv_bmp.c.patch
@@ -534,6 +542,9 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	# it.
 	echo "Applying MicroPython ESP32-S3 no-btree patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32s3_no_btree.patch
+	# The classic ESP32 app slots are fixed as well, and have no room for it.
+	echo "Applying MicroPython ESP32 no-btree patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32_no_btree.patch
 
 	# A blocking machine.I2S write held the GIL until its audio had played, up
 	# to half a second at a time, so the screen froze while a sound played.
@@ -653,6 +664,9 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		esac
 	fi
 
+	# Leave test-only mocks out of the firmware image to keep the fixed app
+	# slots within budget; the test runner stages them on the device.
+	export MPOS_LEAN_FROZEN=1
 	manifest=$(readlink -f "$codebasedir"/manifests/manifest.py)
 	frozenmanifest="FROZEN_MANIFEST=$manifest" # Comment this out if you want to make a build without any frozen files, just an empty MicroPython + whatever files you have on the internal storage
 	echo "Note that you can also prevent the builtin filesystem from being mounted by umounting it and creating a builtin/ folder."
@@ -913,6 +927,13 @@ elif [ "$target" == "unix" -o "$target" == "macOS" ]; then
 	# was measured unusable: config-parser spin, exclusive card access).
 	echo "Applying lvgl_micropython unix dynamic-link patch..."
 	apply_patch "$codebasedir"/lvgl_micropython "$codebasedir"/patches/unix_desktop_dynamic.patch
+
+	# select.poll() crashed the desktop binary when a 5th socket was polled
+	# together with an object that has no file descriptor, such as a TLS socket.
+	# Only the unix port compiles this code (it keeps file descriptors in an
+	# array for the system's poll()); ESP32 builds don't have it.
+	echo "Applying unix poll patch for objects without a file descriptor..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_poll_objects_without_fd.patch
 
 	# If it's still running, kill it, otherwise "text file busy"
 	pkill -9 -f /lvgl_micropy_unix
