@@ -42,6 +42,10 @@ class Activity:
         pass
     def onDestroy(self, screen):
         pass
+    def onScreenOff(self):
+        pass
+    def onScreenOn(self):
+        pass
 
     def setContentView(self, screen):
         # Lazy import avoids circular import during mpos/ui package initialization.

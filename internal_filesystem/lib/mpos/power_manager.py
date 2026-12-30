@@ -71,6 +71,8 @@ class PowerManager:
     EVENT_CHARGER_INSERTED = "charger_inserted"
     EVENT_CHARGER_REMOVED = "charger_removed"
     EVENT_BATTERY_LOW = "battery_low"
+    EVENT_SCREEN_OFF = "screen_off"
+    EVENT_SCREEN_ON = "screen_on"
 
     LOW_BATTERY_THRESHOLD = 5
     LOW_BATTERY_NOTIFICATION_ID = "system.battery_low"
@@ -179,6 +181,24 @@ class PowerManager:
                 callback(name)
             except Exception as e:
                 logger.warning("PowerManager event listener failed for %s: %s", name, e)
+
+    @staticmethod
+    def _notify_screen_state(screen_on):
+        try:
+            from .ui.view import screen_stack
+        except Exception:
+            return
+        if not screen_stack:
+            return
+        activity = screen_stack[-1][0]
+        if activity is None:
+            return
+        callback = getattr(activity, "onScreenOn" if screen_on else "onScreenOff", None)
+        if callable(callback):
+            try:
+                callback()
+            except Exception as e:
+                logger.warning("Activity screen state callback failed: %s", e)
 
     @staticmethod
     def _handle_battery_low():
@@ -310,6 +330,7 @@ class PowerManager:
 
     @staticmethod
     def wake():
+        was_off = PowerManager._state == PowerManager.STATE_OFF
         if PowerManager._state != PowerManager.STATE_ACTIVE:
             PowerManager._state = PowerManager.STATE_ACTIVE
             DisplayManager._set_power_brightness(None)
@@ -318,6 +339,9 @@ class PowerManager:
         if DisplayManager.has_brightness_control():
             PowerManager._trigger_activity()
         PowerManager._last_idle_ms = 0
+        if was_off:
+            PowerManager._notify_screen_state(True)
+            PowerManager._emit(PowerManager.EVENT_SCREEN_ON)
 
     @staticmethod
     def dim():
@@ -333,9 +357,13 @@ class PowerManager:
 
     @staticmethod
     def _enter_off():
+        was_off = PowerManager._state == PowerManager.STATE_OFF
         PowerManager._state = PowerManager.STATE_OFF
         DisplayManager._set_power_brightness(0)
         PowerManager._show_overlay()
+        if not was_off:
+            PowerManager._notify_screen_state(False)
+            PowerManager._emit(PowerManager.EVENT_SCREEN_OFF)
 
     @staticmethod
     def sleep_now():

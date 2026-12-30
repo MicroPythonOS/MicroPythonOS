@@ -6,7 +6,7 @@ import unittest
 import lvgl as lv
 
 from mpos import DisplayManager, PowerManager, SharedPreferences
-from mpos.ui import screen_off_overlay, view
+from mpos.ui import screen_off_overlay, topmenu, view
 from mpos.ui.testing import GraphicalTestCase, get_widget_coords, simulate_click
 
 PREFS_DIR = "prefs/com.micropythonos.settings"
@@ -232,6 +232,53 @@ class TestKeepScreenOn(PowerOverlayTestCase):
             self.assertFalse(PowerManager.has_wake_lock())
         finally:
             view.screen_stack[:] = saved_stack
+
+
+class TestScreenStateNotifications(PowerOverlayTestCase):
+
+    def test_activity_receives_screen_off_and_on(self):
+        events = []
+
+        class _ScreenActivity(_ActivityBase):
+            def onScreenOff(self):
+                events.append("off")
+
+            def onScreenOn(self):
+                events.append("on")
+
+        saved_stack = view.screen_stack[:]
+        try:
+            view.setContentView(_ScreenActivity(), lv.obj())
+            self._turn_off()
+            self.assertEqual(events, ["off"])
+            PowerManager.wake()
+            self.wait_for_render()
+            self.assertEqual(events, ["off", "on"])
+        finally:
+            view.screen_stack[:] = saved_stack
+
+    def test_notification_bar_timers_pause_while_off(self):
+        class _FakeTimer:
+            def __init__(self):
+                self.paused = 0
+                self.resumed = 0
+
+            def pause(self):
+                self.paused += 1
+
+            def resume(self):
+                self.resumed += 1
+
+        saved_timers = topmenu._screen_timers
+        timers = [_FakeTimer(), _FakeTimer()]
+        topmenu._screen_timers = timers
+        try:
+            PowerManager._emit(PowerManager.EVENT_SCREEN_OFF)
+            self.assertEqual([timer.paused for timer in timers], [1, 1])
+            PowerManager._emit(PowerManager.EVENT_SCREEN_ON)
+            self.assertEqual([timer.resumed for timer in timers], [1, 1])
+        finally:
+            topmenu._screen_timers = saved_timers
 
 
 class _NoDisplayBackend:

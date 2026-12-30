@@ -46,6 +46,28 @@ drawer_notifications_container = None
 drawer = None
 
 _notifications_listener_registered = False
+_screen_timers = []
+
+
+def _set_screen_timers_paused(paused):
+    for timer in _screen_timers:
+        try:
+            if paused:
+                timer.pause()
+            else:
+                timer.resume()
+        except Exception:
+            pass
+
+
+def _on_screen_power_event(event):
+    if event == PowerManager.EVENT_SCREEN_OFF:
+        _set_screen_timers_paused(True)
+    elif event == PowerManager.EVENT_SCREEN_ON:
+        _set_screen_timers_paused(False)
+
+
+PowerManager.add_event_listener(_on_screen_power_event)
 
 _drawer_slider = None          # brightness slider; receives focus when the drawer opens
 _drawer_focusables = []        # widgets added to / removed from the focus group when drawer opens/closes
@@ -380,7 +402,7 @@ def create_notification_bar():
             #battery_label.set_text(f"{round(percent)}%")
             #battery_label.remove_flag(lv.obj.FLAG.HIDDEN)
         update_battery_icon() # run it immediately instead of waiting for the timer
-        lv.timer_create(update_battery_icon, BATTERY_ICON_UPDATE_INTERVAL, None)
+        _screen_timers.append(lv.timer_create(update_battery_icon, BATTERY_ICON_UPDATE_INTERVAL, None))
 
     # Update time
     def update_time(timer):
@@ -413,10 +435,12 @@ def create_notification_bar():
         else:
             temp_label.set_text("42°C")
 
-    lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None)
-    lv.timer_create(update_temperature, TEMPERATURE_UPDATE_INTERVAL, None)
+    _screen_timers.append(lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None))
+    _screen_timers.append(lv.timer_create(update_temperature, TEMPERATURE_UPDATE_INTERVAL, None))
     #lv.timer_create(update_memfree, MEMFREE_UPDATE_INTERVAL, None)
-    lv.timer_create(update_wifi_icon, WIFI_ICON_UPDATE_INTERVAL, None)
+    _screen_timers.append(lv.timer_create(update_wifi_icon, WIFI_ICON_UPDATE_INTERVAL, None))
+    if PowerManager.get_state() == PowerManager.STATE_OFF:
+        _set_screen_timers_paused(True)
 
     _register_notifications_listener()
     _refresh_notification_widgets()
