@@ -11,6 +11,9 @@
 #include <stdint.h>
 #include <stdio.h>
 
+// The glibc-only tables and stdio globals; the ESP32-P4 build uses newlib
+// headers, whose ctype macros read the _ctype_ table in duke_libc.c.
+#if !defined(__riscv)
 // glibc's ctype bit layout (_ISbit in <ctype.h>): the first eight flags live
 // in the high byte of the unsigned short, the last four in the low byte.
 #define GLIBC_IS_UPPER 0x0100
@@ -100,6 +103,8 @@ const int **__ctype_tolower_loc(void) {
     g_ctype_tolower_pointer = g_ctype_tolower;
     return &g_ctype_tolower_pointer;
 }
+
+#endif
 
 #undef getc
 int getc(FILE *stream) {

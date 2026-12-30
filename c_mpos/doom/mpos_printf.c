@@ -459,14 +459,16 @@ int putchar(int c) {
     return c;
 }
 
-#if defined(MPOS_CORE)
+#if defined(MPOS_CORE) && !defined(MPOS_NATMOD)
 // The core's stdio buffers a savegame's bytes (see core_libc.c) and needs the
-// real flush here; the console has nothing to flush.
+// real flush here; the console has nothing to flush. Duke's native module
+// defines MPOS_CORE too (for the engine's badge defaults) but has no core
+// stdio, so it falls through to the no-op below.
 int mpos_core_fflush(void *stream);
 #endif
 
 int fflush(void *stream) {
-#if defined(MPOS_CORE)
+#if defined(MPOS_CORE) && !defined(MPOS_NATMOD)
     return mpos_core_fflush(stream);
 #else
     (void)stream;

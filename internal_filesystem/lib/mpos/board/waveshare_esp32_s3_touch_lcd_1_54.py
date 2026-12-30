@@ -230,6 +230,21 @@ def power_off():
 # === PWR BUTTON (GPIO5, active-low, shared with the ETA6098 key input) ===
 _pwr_pin = machine.Pin(5, machine.Pin.IN, machine.Pin.PULL_UP)
 
+
+def prepare_suspend():
+    from mpos import PowerManager
+    if PowerManager.is_wake_source_enabled(PowerManager.WAKE_POWER_BUTTON):
+        power_off()
+    else:
+        import esp32
+        esp32.wake_on_ext0(pin=None)
+
+
+from mpos import PowerManager
+PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+
+
 try:
     import _thread
 

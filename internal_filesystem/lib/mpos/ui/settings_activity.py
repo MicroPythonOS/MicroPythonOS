@@ -20,6 +20,19 @@ def _value_label_for(setting, stored_value):
     only exists in the picker activity itself, never on the list view.
     """
     ui_options = setting.get("ui_options")
+    if setting.get("ui") == "checkboxes" and ui_options:
+        if stored_value is None:
+            return None
+        selected = [v.strip() for v in str(stored_value).split(",") if v.strip()]
+        if not selected:
+            return "(none)"
+        selected_set = set(selected)
+        labels = [label for label, value in ui_options if value in selected_set]
+        known = set(value for _, value in ui_options)
+        for value in selected:
+            if value not in known:
+                labels.append(value)
+        return ", ".join(labels)
     if ui_options:
         for label, value in ui_options:
             if value == stored_value:
