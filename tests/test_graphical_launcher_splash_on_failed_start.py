@@ -8,6 +8,8 @@ that splash state and return to the normal icon grid.
 
 import unittest
 
+import lvgl as lv
+
 import mpos.ui
 
 from mpos import AppManager
@@ -86,6 +88,25 @@ class TestLauncherSplashRecovery(unittest.TestCase):
             launcher._splash_fullname,
             "Launcher splash state should be cleared after failed app launch",
         )
+
+    def test_tile_opens_and_returns_without_intermediate_slides(self):
+        launcher, home, _, _ = mpos.ui.screen_stack[-1]
+        fullname = "com.micropythonos.settings"
+        launcher._launch_app(fullname)
+        launcher._launch_app(fullname)
+        wait_for_render(3)
+        self.assertEqual(len(mpos.ui.screen_stack), 2)
+        activity, screen, _, _ = mpos.ui.screen_stack[-1]
+        self.assertEqual(activity.appFullName, fullname)
+        self.assertTrue(lv.screen_active() == screen)
+        self.assertIsNone(lv.display_get_default().get_screen_prev())
+        self.assertIsNone(launcher._splash_screen)
+        self.assertTrue(mpos.ui.view.finish_current_activity())
+        self.assertTrue(lv.screen_active() == home)
+        self.assertIsNone(lv.display_get_default().get_screen_prev())
+        self.assertIsNone(launcher._splash_fullname)
+        wait_for_render(40)
+        self.assertEqual(len(mpos.ui.screen_stack), 1)
 
     def test_failed_app_start_clears_splash_mode(self):
         self._assert_failed_launch_recovers_launcher(

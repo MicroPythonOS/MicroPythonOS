@@ -24,8 +24,8 @@ BATTERY_ICON_UPDATE_INTERVAL = 15000 # not too often, but not too short, otherwi
 TEMPERATURE_UPDATE_INTERVAL = 2000
 MEMFREE_UPDATE_INTERVAL = 5000 # not too frequent because there's a forced gc.collect() to give it a reliable value
 
-BAR_ANIM_DURATION = 1000
-DRAWER_ANIM_DURATION = 1000
+BAR_ANIM_DURATION = 0
+DRAWER_ANIM_DURATION = 0
 
 scroll_start_y = None
 _press_start_y = None
@@ -280,7 +280,7 @@ def open_drawer():
     _pre_drawer_focused = group.get_focused() if group else None
     open_bar()
     drawer_open = True
-    _drawer_panel.show()
+    _drawer_panel.show(animate=bool(DRAWER_ANIM_DURATION))
     _drawer_panel.widget.scroll_to(0, 0, False)  # make sure it's at the top
     _add_focusables_to_group(_drawer_focusables)
     _add_focusables_to_group(_drawer_notif_focusables)
@@ -298,7 +298,7 @@ def close_drawer(to_launcher=False, animate=True):
     if not to_launcher and fg is not None and "launcher" not in fg:
         if __debug__: logger.debug("close_drawer: also closing bar because to_launcher is %s and foreground_app_name is %s", to_launcher, fg)
         close_bar(animate=False)
-    _drawer_panel.hide(animate=animate)
+    _drawer_panel.hide(animate=animate and bool(DRAWER_ANIM_DURATION))
     _remove_focusables_from_group(_drawer_focusables)
     _remove_focusables_from_group(_drawer_notif_focusables)
     gc.collect()
@@ -317,7 +317,7 @@ def open_bar():
         if __debug__: logger.debug("bar already open")
         return
     bar_open = True
-    _bar_panel.show()
+    _bar_panel.show(animate=bool(BAR_ANIM_DURATION))
     _add_focusables_to_group(_bar_focusables)
 
 def close_bar(animate=True):
@@ -325,7 +325,7 @@ def close_bar(animate=True):
     if _bar_panel is None or not bar_open:
         return
     bar_open = False
-    _bar_panel.hide(animate=animate)
+    _bar_panel.hide(animate=animate and bool(BAR_ANIM_DURATION))
     _remove_focusables_from_group(_bar_focusables)
     gc.collect()
 
