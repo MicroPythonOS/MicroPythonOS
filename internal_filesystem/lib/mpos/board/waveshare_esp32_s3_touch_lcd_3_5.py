@@ -122,9 +122,14 @@ try:
 
     from mpos import BatteryManager
     pmu = AXP2101(i2c_bus, addr=PMU_ADDR)
+    pmu.setLowBatWarnThreshold(5)
     BatteryManager.read_raw_adc = lambda *args: 0
     BatteryManager.has_battery = lambda *args: True
     BatteryManager.get_battery_percentage = pmu.getBatteryPercent
+    BatteryManager.read_battery_voltage = lambda *args: pmu.getBattVoltage() / 1000
+    BatteryManager.is_charging = lambda *args: pmu.isCharging()
+    BatteryManager.is_usb_present = lambda *args: pmu.isVbusIn()
+    BatteryManager.pmu = pmu
 except Exception as e:
     logger.error("AXP2101 init failed: %s" % (e))
 

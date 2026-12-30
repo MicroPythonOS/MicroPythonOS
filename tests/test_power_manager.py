@@ -3,7 +3,7 @@
 import os
 import unittest
 
-from mpos import DisplayManager, PowerManager, SharedPreferences
+from mpos import BatteryManager, DisplayManager, NotificationManager, PowerManager, SharedPreferences
 
 PREFS_DIR = "prefs/com.micropythonos.settings"
 PREFS_FILE = PREFS_DIR + "/config.json"
@@ -343,6 +343,97 @@ class TestBrightnessAndSettings(PowerManagerTestCase):
         self.assertEqual(self._prefs().get_int("display_brightness"), 40)
         self.assertEqual(display.calls, calls_after_init)
         self.assertEqual(display.level, 100)
+
+
+class TestBatteryAndPowerEvents(PowerManagerTestCase):
+
+    def setUp(self):
+        super().setUp()
+        from mpos.power_manager import PowerBackend
+        self._PowerBackend = PowerBackend
+        self._saved_listeners = list(PowerManager._event_listeners)
+        self._saved_battery_low_notified = PowerManager._battery_low_notified
+        self._saved_charging = BatteryManager.is_charging
+        self._saved_usb_present = BatteryManager.is_usb_present
+        self._saved_percentage = BatteryManager.get_battery_percentage
+        self._saved_notify = NotificationManager.notify
+        self._saved_cancel = NotificationManager.cancel
+        self._notifications = []
+        self._cancelled = []
+        NotificationManager.notify = lambda notification: self._notifications.append(notification)
+        NotificationManager.cancel = lambda notification_id: self._cancelled.append(notification_id)
+        BatteryManager.get_battery_percentage = lambda *args, **kwargs: 4
+        PowerManager._event_listeners = []
+        PowerManager._battery_low_notified = False
+
+    def tearDown(self):
+        PowerManager._event_listeners = self._saved_listeners
+        PowerManager._battery_low_notified = self._saved_battery_low_notified
+        BatteryManager.is_charging = self._saved_charging
+        BatteryManager.is_usb_present = self._saved_usb_present
+        BatteryManager.get_battery_percentage = self._saved_percentage
+        NotificationManager.notify = self._saved_notify
+        NotificationManager.cancel = self._saved_cancel
+        super().tearDown()
+
+    def test_default_backend_uses_battery_manager_charge_state(self):
+        BatteryManager.is_charging = lambda: True
+        BatteryManager.is_usb_present = lambda: False
+        backend = self._PowerBackend()
+        self.assertTrue(backend.is_charging())
+        self.assertFalse(backend.is_usb_present())
+        BatteryManager.is_charging = lambda: False
+        BatteryManager.is_usb_present = lambda: True
+        self.assertFalse(backend.is_charging())
+        self.assertTrue(backend.is_usb_present())
+
+    def test_event_listeners_receive_events_and_errors_are_isolated(self):
+        seen = []
+
+        def first(name):
+            seen.append(("first", name))
+
+        def failing(name):
+            raise RuntimeError("listener failed")
+
+        def second(name):
+            seen.append(("second", name))
+
+        PowerManager.add_event_listener(first)
+        PowerManager.add_event_listener(failing)
+        PowerManager.add_event_listener(second)
+        PowerManager.add_event_listener(first)
+        PowerManager._emit(PowerManager.EVENT_CHARGER_INSERTED)
+        self.assertEqual(seen, [("first", "charger_inserted"), ("second", "charger_inserted")])
+        PowerManager.remove_event_listener(first)
+        PowerManager._emit(PowerManager.EVENT_CHARGER_REMOVED)
+        self.assertEqual(seen[-1], ("second", "charger_removed"))
+
+    def test_battery_low_notifies_once_per_crossing(self):
+        self._init(FakeDisplayBackend(level=100))
+        PowerManager._emit(PowerManager.EVENT_BATTERY_LOW)
+        PowerManager._emit(PowerManager.EVENT_BATTERY_LOW)
+        self.assertEqual(len(self._notifications), 1)
+        notification = self._notifications[0]
+        self.assertEqual(notification.notification_id, PowerManager.LOW_BATTERY_NOTIFICATION_ID)
+        self.assertEqual(notification.title, "Battery low")
+        self.assertEqual(notification.priority, notification.PRIORITY_HIGH)
+
+        BatteryManager.get_battery_percentage = lambda *args, **kwargs: 50
+        PowerManager._tick(0)
+        self.assertEqual(self._cancelled, [PowerManager.LOW_BATTERY_NOTIFICATION_ID])
+        self.assertFalse(PowerManager._battery_low_notified)
+
+        BatteryManager.get_battery_percentage = lambda *args, **kwargs: 4
+        PowerManager._emit(PowerManager.EVENT_BATTERY_LOW)
+        self.assertEqual(len(self._notifications), 2)
+
+    def test_battery_low_above_threshold_does_not_notify(self):
+        self._init(FakeDisplayBackend(level=100))
+        BatteryManager.get_battery_percentage = lambda *args, **kwargs: 20
+        PowerManager._emit(PowerManager.EVENT_BATTERY_LOW)
+        self.assertEqual(self._notifications, [])
+        self.assertFalse(PowerManager._battery_low_notified)
 
 
 if __name__ == "__main__":

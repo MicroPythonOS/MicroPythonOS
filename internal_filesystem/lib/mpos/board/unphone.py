@@ -361,6 +361,12 @@ else:
     # Found I2C device at address: 107 ($0x6B) -> Power management unit (PMU/BMU)
 
     unphone = UnPhone(i2c=i2c_bus)
+    try:
+        from mpos import BatteryManager
+
+        BatteryManager.is_usb_present = lambda *args, **kwargs: unphone.usb_power_connected()
+    except Exception as e:
+        logger.error("BatteryManager USB status setup failed: %s", e)
 
 
 # Manually set MISO pin to input with pull-up to avoid it floating and causing issues on the SPI bus,

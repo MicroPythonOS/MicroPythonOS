@@ -59,7 +59,8 @@ def init_pmu(m_i2c):
     # Enable the required interrupt function
     pmu.enableIRQ(
         #AXP2101.XPOWERS_AXP2101_BAT_INSERT_IRQ    | AXP2101.XPOWERS_AXP2101_BAT_REMOVE_IRQ      |   # BATTERY is not removable
-        #AXP2101.XPOWERS_AXP2101_VBUS_INSERT_IRQ   | AXP2101.XPOWERS_AXP2101_VBUS_REMOVE_IRQ     |   # VBUS don't think this will be used
+        AXP2101.XPOWERS_AXP2101_VBUS_INSERT_IRQ   | AXP2101.XPOWERS_AXP2101_VBUS_REMOVE_IRQ     |
+        AXP2101.XPOWERS_AXP2101_WARNING_LEVEL1_IRQ |
         AXP2101.XPOWERS_AXP2101_PKEY_SHORT_IRQ    | AXP2101.XPOWERS_AXP2101_PKEY_LONG_IRQ       |   # POWER KEY
         AXP2101.XPOWERS_AXP2101_BAT_CHG_DONE_IRQ  | AXP2101.XPOWERS_AXP2101_BAT_CHG_START_IRQ       # CHARGE
     )
@@ -73,11 +74,14 @@ def init_pmu(m_i2c):
     pmu.setChargerTerminationCurr(AXP2101.XPOWERS_AXP2101_CHG_ITERM_25MA)
     # T-Watch-S3 uses a high-voltage(4.35V) battery by default but let's use a bit less (4.2V) to increase battery life
     pmu.setChargeTargetVoltage(AXP2101.XPOWERS_AXP2101_CHG_VOL_4V2)
+    pmu.setLowBatWarnThreshold(5)
     # Quick and dirty patch of BatteryManager to use the PMU:
     BatteryManager.read_raw_adc =  lambda *args: 0
     BatteryManager.has_battery = lambda *args: True
     BatteryManager.get_battery_percentage = pmu.getBatteryPercent
     BatteryManager.read_battery_voltage = lambda *args: pmu.getBattVoltage() / 1000
+    BatteryManager.is_charging = lambda *args: pmu.isCharging()
+    BatteryManager.is_usb_present = lambda *args: pmu.isVbusIn()
     BatteryManager.pmu = pmu # make the PMU object accessible just in case
     if __debug__: logger.debug("Initializing AXP2101 PMU completed.")
 
@@ -94,13 +98,34 @@ GPSManager.rxPin = Pin(41, Pin.IN)
 GPSManager.connectionType = "uart"
 GPSManager.connectionSpeed = 38400
 
-from mpos import BatteryManager
+from mpos import BatteryManager, PowerManager
 m_i2c = I2C(1, sda=Pin(10), scl=Pin(11), freq=400000, timeout=IMU_I2C_TIMEOUT_US)
 
 try:
     init_pmu(m_i2c)
 except Exception as e:
     logger.error("Exception while initializing PMU: %s" % (e))
+
+_pmu_charger_present = None
+if getattr(BatteryManager, "pmu", None) is not None:
+    try:
+        _pmu_charger_present = bool(BatteryManager.pmu.isVbusIn())
+    except Exception:
+        _pmu_charger_present = None
+
+
+def _update_charger_event(pmu):
+    global _pmu_charger_present
+    present = bool(pmu.isVbusIn())
+    previous = _pmu_charger_present
+    _pmu_charger_present = present
+    if previous is None or present == previous:
+        return
+    if present:
+        PowerManager._emit(PowerManager.EVENT_CHARGER_INSERTED)
+    else:
+        PowerManager._emit(PowerManager.EVENT_CHARGER_REMOVED)
+
 
 async def pmu_irq_watchdog():
     # Workaround for IRQ's that don't always get cleared (race condition?)
@@ -124,15 +149,18 @@ def _pmu_irq_task(_arg):
             return
         if pmu.isPekeyShortPressIrq():
             if __debug__: logger.debug("PMU interrupt: PEKEY short press")
-            if pmu.isEnableALDO2():
-                pmu.disableALDO2() # backlight
-                pmu.disableALDO3() # touch chip
-                # Would be good to put the ESP32 in a sleep state, turn off wifi etc...
+            if PowerManager.get_state() == PowerManager.STATE_OFF:
+                PowerManager.wake()
             else:
-                pmu.enableALDO3() # touch chip (takes about 1 second to become operational)
-                pmu.enableALDO2() # backlight
+                PowerManager.sleep_now()
+            PowerManager._emit(PowerManager.EVENT_POWER_KEY_SHORT)
         if pmu.isPekeyLongPressIrq():
             if __debug__: logger.debug("PMU interrupt: PEKEY long press")
+            PowerManager._emit(PowerManager.EVENT_POWER_KEY_LONG)
+        if pmu.isVbusInsertIrq() or pmu.isVbusRemoveIrq():
+            _update_charger_event(pmu)
+        if pmu.isDropWarningLevel1Irq():
+            PowerManager._emit(PowerManager.EVENT_BATTERY_LOW)
     except Exception as e:
         logger.error("Exception in PMU IRQ task: %s" % (e))
     finally:
