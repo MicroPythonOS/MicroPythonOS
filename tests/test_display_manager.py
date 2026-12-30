@@ -1,6 +1,7 @@
 """Unit tests for mpos.display_manager.DisplayManager."""
 
 import os
+import time
 import unittest
 
 from mpos import DisplayManager, PowerManager, SharedPreferences
@@ -27,6 +28,26 @@ class FakeDisplayBackend:
             self.level = int(percent)
         elif self.mode == "onoff":
             self.level = 1 if percent else 0
+
+
+class DelayedDisplayBackend(FakeDisplayBackend):
+
+    def __init__(self, level=100, delay_ms=10):
+        super().__init__(level=level)
+        self.delay_ms = delay_ms
+        self.pending = None
+        self.apply_at = 0
+
+    def set_backlight(self, percent):
+        self.calls.append(percent)
+        self.pending = int(percent)
+        self.apply_at = time.ticks_add(time.ticks_ms(), self.delay_ms)
+
+    def get_backlight(self):
+        if self.pending is not None and time.ticks_diff(time.ticks_ms(), self.apply_at) >= 0:
+            self.level = self.pending
+            self.pending = None
+        return self.level
 
 
 class NoDisplayBackend:
@@ -143,6 +164,15 @@ class TestBacklightDetection(DisplayManagerTestCase):
         self.assertFalse(DisplayManager.has_brightness_control())
         self.assertFalse(DisplayManager.has_brightness_levels())
         self.assertEqual(backend.calls, [])
+
+    def test_probe_waits_for_delayed_backlight_update(self):
+        self._write_prefs({"display_brightness": 80})
+        backend = DelayedDisplayBackend(level=40, delay_ms=10)
+        DisplayManager.init(backend=backend)
+        self.assertTrue(DisplayManager.has_brightness_control())
+        self.assertTrue(DisplayManager.has_brightness_levels())
+        time.sleep_ms(30)
+        self.assertEqual(backend.get_backlight(), 80)
 
     def test_backend_can_declare_levels(self):
         class DeclaringBackend(FakeDisplayBackend):

@@ -5,6 +5,7 @@ backend. PowerManager applies temporary dim and off overrides through it.
 """
 
 import logging
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +15,7 @@ BRIGHTNESS_KEY = "display_brightness"
 DEFAULT_BRIGHTNESS = 100
 _PROBE_LEVEL_PERCENT = 30
 _PROBE_TOLERANCE = 5
+_PROBE_SETTLE_MS = 20
 
 
 def _get_main_display():
@@ -140,6 +142,7 @@ class DisplayManager:
         probe = None
         try:
             backend.set_backlight(_PROBE_LEVEL_PERCENT)
+            time.sleep_ms(_PROBE_SETTLE_MS)
             probe = backend.get_backlight()
         except Exception:
             probe = None
