@@ -19,6 +19,16 @@ _SLIDE_PICTURE_HEADROOM = 64 * 1024
 _slide_pictures = []
 
 
+def _set_activity_wake_lock(activity, enabled):
+    if activity is None or not getattr(activity, "keep_screen_on", False):
+        return
+    from ..power_manager import PowerManager
+    if enabled:
+        PowerManager.acquire_wake_lock("activity")
+    else:
+        PowerManager.release_wake_lock("activity")
+
+
 def _snapshot_for_slide(screen):
     width = screen.get_width()
     height = screen.get_height()
@@ -106,6 +116,7 @@ def setContentView(new_activity, new_screen):
     global screen_stack, _orphan_screen
     if screen_stack:
         current_activity, current_screen, current_focusgroup, _ = screen_stack[-1]
+        _set_activity_wake_lock(current_activity, False)
         try:
             current_activity.onPause(current_screen)
         except Exception as e:
@@ -150,12 +161,14 @@ def setContentView(new_activity, new_screen):
         transition_ms = 0
     lv.screen_load_anim(new_screen, animation, transition_ms or 0, 0, auto_del)
     _drop_keys_pressed_on_the_previous_screen()
+    _set_activity_wake_lock(new_activity, True)
     if new_activity:
         try:
             new_activity.onResume(new_screen)
         except Exception as e:
             logger.error("onResume caught exception:")
             sys.print_exception(e)
+            _set_activity_wake_lock(new_activity, False)
             from mpos.ui.errordialog import show_app_error_dialog
             show_app_error_dialog(
                 new_activity.appFullName, e, is_lifecycle=True
@@ -168,11 +181,13 @@ def remove_and_stop_all_activities():
         remove_and_stop_current_activity()
     # Every app is gone. Drop the cached TTF fonts.
     FontManager._clear_cache()
+    lv.image.cache_drop(None)
 
 def remove_and_stop_current_activity():
     global _orphan_screen
     current_activity, current_screen, current_focusgroup, _ = screen_stack.pop()
     if current_activity:
+        _set_activity_wake_lock(current_activity, False)
         try:
             current_activity.onPause(current_screen)
         except Exception as e:
@@ -270,6 +285,7 @@ def finish_current_activity():
             except lv.LvReferenceError:
                 pass
 
+    _set_activity_wake_lock(prev_activity, True)
     if prev_activity:
         prev_activity.onResume(prev_screen)
 

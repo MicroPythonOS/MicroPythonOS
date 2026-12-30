@@ -109,12 +109,24 @@ def _new_console_reader(fallback_stream):
     return _StreamCharReader(fallback_stream)
 
 
+# MPOS: "await " can also be in a comment, a string or a nested async def. Only a
+# top-level await needs the async wrapper, which turns definitions into locals.
+def _needs_async_wrapper(code):
+    if "await " not in code:
+        return False
+    try:
+        compile(code, "<stdin>", "exec")
+        return False
+    except (NameError, SyntaxError):  # NameError: built without compile()
+        return True
+
+
 async def execute(code, g, s):
     if not code.strip():
         return
 
     try:
-        if "await " in code:
+        if _needs_async_wrapper(code):
             # Execute the code snippet in an async context.
             if m := _RE_IMPORT.match(code) or _RE_FROM_IMPORT.match(code):
                 code = "global {}\n    {}".format(m.group(3) or m.group(1), code)
