@@ -9,6 +9,10 @@ Board Support:
 - Waveshare ESP32-S3-Touch-LCD-3.5: the power button in the drawer switches the board off, and PWR starts it again. Before, only RESET could wake it.
 - Waveshare ESP32-S3-Touch-LCD-3.5: added the PCF85063 external RTC driver so the clock is restored at boot and updated on NTP sync.
 
+Builtin Apps:
+- WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
+- WiFi: names and passwords with `;`, `:`, `,`, `"` or a backslash are read correctly from a QR code. Before, a password was cut off at a semicolon.
+
 Build:
 - ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
 - ESP32: test-only `mpos.testing.mocks`/`unittest` and desktop-only `drivers.indev.sdl_keyboard`/`mpos.board.linux`/`mpos.coverage` are no longer frozen into the firmware, keeping the fixed app slots within budget; the test runner stages `unittest` and the mocks on the device for on-device runs.
@@ -33,6 +37,7 @@ Frameworks:
 - LoRa: Fri3d 2026 and LilyGO T-Deck use the upstream micropython-lib SX1262 driver through a hardware-chip-select SPI adapter that sends each command as one transfer, replacing the forked driver.
 - TimeZone: `get_abbreviation()` returns the abbreviation in effect, such as `MST` or `MDT`.
 - `mpos.platform`: an ESP32-P4 of chip revision v3.x uses `esp32p4-rev3` as its platform key for native app files, the same split as the firmware images; v0.x/v1.x keep `esp32p4`. A `rv32imc` native module serves both chip revisions.
+- CameraActivity: a scanned QR code with non-ASCII text, such as an accented letter, is returned as text instead of hexadecimal numbers.
 
 Platform:
 - Serial console: pasted code that has `await` only in a nested `async def`, a comment or a string keeps its definitions. Before, they were lost, so `MPOSController.ota_install()` waited 600 s without sending the update request.
