@@ -105,6 +105,7 @@ class Settings(SettingsActivity):
             {"title": "Startup sound", "key": "startup_sound", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "on", "should_show": AudioManager.find_output_by_kind("buzzer")},
             {"title": "Theme Color", "key": "theme_primary_color", "placeholder": "HTML hex color, like: EC048C", "ui": "dropdown", "ui_options": theme_colors, "changed_callback": self.theme_changed, "default_value": AppearanceManager.DEFAULT_PRIMARY_COLOR},
             {"title": "Timezone", "key": "timezone", "ui": "dropdown", "ui_options": [(tz, tz) for tz in TimeZone.get_timezones()], "changed_callback": lambda *args: TimeZone.refresh_timezone_preference()},
+            {"title": "Wake Sources", "key": PowerManager.WAKE_SOURCES_KEY, "ui": "checkboxes", "ui_options": PowerManager.get_available_wake_sources(), "default_value": PowerManager.default_wake_sources_pref(), "changed_callback": lambda *args: PowerManager.reload_settings(), "should_show": bool(PowerManager.get_available_wake_sources())},
             {"title": "Number Format", "key": "number_format", "ui": "dropdown", "ui_options": NumberFormat.get_format_options(), "changed_callback": lambda *args: NumberFormat.refresh_preference(), "default_value": "comma_dot"},
             # Advanced settings, alphabetically:
             # `allow_deselect=True` because saving an empty string here is

@@ -436,5 +436,130 @@ class TestBatteryAndPowerEvents(PowerManagerTestCase):
         self.assertFalse(PowerManager._battery_low_notified)
 
 
+class TestWakeSourcesAndCause(PowerManagerTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self._saved_sources = list(PowerManager._wake_sources)
+        self._saved_enabled = (
+            set(PowerManager._enabled_wake_sources)
+            if PowerManager._enabled_wake_sources is not None
+            else None
+        )
+        PowerManager.clear_wake_sources()
+
+    def tearDown(self):
+        PowerManager._wake_sources = self._saved_sources
+        PowerManager._enabled_wake_sources = self._saved_enabled
+        super().tearDown()
+
+    def test_register_and_list_wake_sources_alphabetically(self):
+        self.assertEqual(PowerManager.get_available_wake_sources(), [])
+        PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
+        PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+        PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+        self.assertEqual(
+            PowerManager.get_available_wake_sources(),
+            [
+                ("Power button", "power_button"),
+                ("Touch", "touch"),
+                ("Wrist raise", "wrist_raise"),
+            ],
+        )
+        self.assertEqual(PowerManager.default_wake_sources_pref(), "power_button,touch")
+
+    def test_wake_sources_persist_and_reload(self):
+        PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+        PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+        PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
+        self._init(FakeDisplayBackend(level=100))
+        self.assertEqual(PowerManager.get_enabled_wake_sources(), {"power_button", "touch"})
+        self.assertTrue(PowerManager.is_wake_source_enabled(PowerManager.WAKE_TOUCH))
+        self.assertFalse(PowerManager.is_wake_source_enabled(PowerManager.WAKE_WRIST_RAISE))
+
+        self._write_prefs({PowerManager.WAKE_SOURCES_KEY: "power_button,wrist_raise"})
+        PowerManager.reload_settings()
+        self.assertEqual(PowerManager.get_enabled_wake_sources(), {"power_button", "wrist_raise"})
+        self.assertFalse(PowerManager.is_wake_source_enabled(PowerManager.WAKE_TOUCH))
+        self.assertTrue(PowerManager.is_wake_source_enabled(PowerManager.WAKE_WRIST_RAISE))
+
+        self._write_prefs({PowerManager.WAKE_SOURCES_KEY: ""})
+        PowerManager.reload_settings()
+        self.assertEqual(PowerManager.get_enabled_wake_sources(), set())
+
+    def test_unregistered_source_defaults_to_enabled(self):
+        self._init(FakeDisplayBackend(level=100))
+        self.assertTrue(PowerManager.is_wake_source_enabled(PowerManager.WAKE_TOUCH))
+
+    def test_wrist_raise_wakes_only_on_down_to_face_up_transition(self):
+        PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=True)
+        self._init(FakeDisplayBackend(level=100))
+        PowerManager.sleep_now()
+        self.assertEqual(PowerManager.get_state(), PowerManager.STATE_OFF)
+
+        # Resting flat face-up does not falsely wake.
+        self.assertFalse(PowerManager._check_wrist_raise((0.0, 0.0, 9.8)))
+        self.assertEqual(PowerManager.get_state(), PowerManager.STATE_OFF)
+
+        # Lowering wrist marks wrist down, still off.
+        self.assertFalse(PowerManager._check_wrist_raise((9.5, 0.5, 1.0)))
+        self.assertEqual(PowerManager.get_state(), PowerManager.STATE_OFF)
+
+        # Raising wrist face-up wakes the screen.
+        self.assertTrue(PowerManager._check_wrist_raise((0.5, -0.5, 9.6)))
+        self.assertEqual(PowerManager.get_state(), PowerManager.STATE_ACTIVE)
+
+    def test_wrist_raise_ignored_when_disabled(self):
+        PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
+        self._init(FakeDisplayBackend(level=100))
+        PowerManager.sleep_now()
+        self.assertFalse(PowerManager._check_wrist_raise((9.5, 0.0, 1.0)))
+        self.assertFalse(PowerManager._check_wrist_raise((0.0, 0.0, 9.8)))
+        self.assertEqual(PowerManager.get_state(), PowerManager.STATE_OFF)
+
+    def test_wake_cause_reporting(self):
+        import sys
+        from mpos.testing.mocks import create_mock_module
+        saved_sys = sys.modules.get("sys")
+        saved_machine = sys.modules.get("machine")
+        try:
+            sys.modules["sys"] = create_mock_module("sys", platform="linux", modules=sys.modules)
+            self.assertFalse(PowerManager.woke_from_deep_sleep())
+            self.assertEqual(PowerManager.get_wake_cause(), PowerManager.WAKE_CAUSE_NONE)
+
+            fake_machine = create_mock_module(
+                "machine",
+                DEEPSLEEP_RESET=4,
+                TIMER_WAKE=4,
+                EXT0_WAKE=2,
+                EXT1_WAKE=3,
+                PIN_WAKE=2,
+                TOUCHPAD_WAKE=5,
+                ULP_WAKE=6,
+                reset_cause=lambda: 4,
+                wake_reason=lambda: 2,
+            )
+            sys.modules["sys"] = create_mock_module("sys", platform="esp32", modules=sys.modules)
+            sys.modules["machine"] = fake_machine
+            self.assertTrue(PowerManager.woke_from_deep_sleep())
+            self.assertEqual(PowerManager.get_wake_cause(), PowerManager.WAKE_CAUSE_PIN)
+
+            fake_machine.wake_reason = lambda: 4
+            self.assertEqual(PowerManager.get_wake_cause(), PowerManager.WAKE_CAUSE_TIMER)
+
+            fake_machine.reset_cause = lambda: 1
+            self.assertFalse(PowerManager.woke_from_deep_sleep())
+            self.assertEqual(PowerManager.get_wake_cause(), PowerManager.WAKE_CAUSE_NONE)
+        finally:
+            if saved_sys is not None:
+                sys.modules["sys"] = saved_sys
+            else:
+                sys.modules.pop("sys", None)
+            if saved_machine is not None:
+                sys.modules["machine"] = saved_machine
+            else:
+                sys.modules.pop("machine", None)
+
+
 if __name__ == "__main__":
     unittest.main()

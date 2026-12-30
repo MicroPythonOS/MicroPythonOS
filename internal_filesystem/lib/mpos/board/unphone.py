@@ -546,7 +546,16 @@ def power_off():
 
 
 def prepare_suspend():
-    unphone._wake_on_power_switch()
+    from mpos import PowerManager
+    if PowerManager.is_wake_source_enabled(PowerManager.WAKE_POWER_BUTTON):
+        unphone._wake_on_power_switch()
+    else:
+        esp32.wake_on_ext0(pin=None)
+
+
+from mpos import PowerManager
+PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
 
 
 if __debug__: logger.debug("\nunphone.py init finished\n")

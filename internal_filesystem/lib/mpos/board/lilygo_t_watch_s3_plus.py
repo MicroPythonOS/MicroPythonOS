@@ -128,14 +128,24 @@ def _update_charger_event(pmu):
 
 
 def prepare_suspend():
-    pmu = getattr(BatteryManager, "pmu", None)
-    if pmu is not None:
-        try:
-            pmu.clearIrqStatus()
-        except Exception:
-            pass
+    enabled = PowerManager.get_enabled_wake_sources()
     import esp32
-    esp32.wake_on_ext0(pin=Pin(21, Pin.IN, Pin.PULL_UP), level=esp32.WAKEUP_ALL_LOW)
+    esp32.wake_on_ext0(pin=None)
+    if PowerManager.WAKE_POWER_BUTTON in enabled:
+        pmu = getattr(BatteryManager, "pmu", None)
+        if pmu is not None:
+            try:
+                pmu.clearIrqStatus()
+            except Exception:
+                pass
+        esp32.wake_on_ext0(pin=Pin(21, Pin.IN, Pin.PULL_UP), level=esp32.WAKEUP_ALL_LOW)
+    elif PowerManager.WAKE_TOUCH in enabled:
+        esp32.wake_on_ext0(pin=Pin(16, Pin.IN, Pin.PULL_UP), level=esp32.WAKEUP_ALL_LOW)
+
+
+PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=True)
 
 
 async def pmu_irq_watchdog():
@@ -161,7 +171,8 @@ def _pmu_irq_task(_arg):
         if pmu.isPekeyShortPressIrq():
             if __debug__: logger.debug("PMU interrupt: PEKEY short press")
             if PowerManager.get_state() == PowerManager.STATE_OFF:
-                PowerManager.wake()
+                if PowerManager.is_wake_source_enabled(PowerManager.WAKE_POWER_BUTTON):
+                    PowerManager.wake()
             else:
                 PowerManager.sleep_now()
             PowerManager._emit(PowerManager.EVENT_POWER_KEY_SHORT)

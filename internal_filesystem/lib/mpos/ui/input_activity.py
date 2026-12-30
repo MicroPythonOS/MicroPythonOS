@@ -99,6 +99,8 @@ class InputActivity(Activity):
     textarea = None
     dropdown = None
     radio_container = None
+    checkbox_container = None
+    _checkboxes = None
     slider = None
     _scan_warning_label = None
     _scanned_text = None
@@ -161,6 +163,19 @@ class InputActivity(Activity):
                 if initial_value == option_value:
                     self.active_radio_index = i
                     cb.add_state(lv.STATE.CHECKED)
+        elif ui and ui == "checkboxes" and ui_options:
+            self.checkbox_container = lv.obj(input_screen)
+            self.checkbox_container.set_width(lv.pct(100))
+            self.checkbox_container.set_height(lv.SIZE_CONTENT)
+            self.checkbox_container.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+            selected = set(v.strip() for v in str(initial_value).split(",") if v.strip())
+            self._checkboxes = []
+            for option_text, option_value in ui_options:
+                cb = lv.checkbox(self.checkbox_container)
+                cb.set_text(option_text)
+                if option_value in selected:
+                    cb.add_state(lv.STATE.CHECKED)
+                self._checkboxes.append((cb, option_value))
         elif ui and ui == "dropdown" and ui_options:
             self.dropdown = lv.dropdown(input_screen)
             self.dropdown.set_width(lv.pct(100))
@@ -375,6 +390,11 @@ class InputActivity(Activity):
             if selected_idx >= 0:
                 return ui_options[selected_idx][1]
             return ""
+        elif ui and ui == "checkboxes" and ui_options:
+            return ",".join(
+                val for cb, val in (self._checkboxes or ())
+                if cb.get_state() & lv.STATE.CHECKED
+            )
         elif ui and ui == "dropdown" and ui_options:
             selected_index = self.dropdown.get_selected()
             if __debug__: logger.debug("selected item: %s", selected_index)

@@ -145,6 +145,10 @@ from mpos import SensorManager
 
 SensorManager.init(i2c_bus, address=IMU_ADDR, mounted_position=SensorManager.FACING_EARTH)
 
+from mpos import PowerManager
+PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
+
 # === AUDIO (ES8311 codec, onboard speaker connector + microphone) ===
 # I2S pins from Waveshare's demo code (01_audio_out / 04_es8311_example):
 # MCLK=12, BCLK=13, LRCK/WS=15, ESP32->codec (playback)=16, codec->ESP32
