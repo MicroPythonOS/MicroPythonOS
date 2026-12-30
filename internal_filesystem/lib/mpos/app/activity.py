@@ -9,6 +9,7 @@ class Activity:
     # controls) can set this to False: the OS then takes the top and left edge
     # swipes out of the hit test instead of opening the drawer or going back.
     system_gestures_enabled = True
+    keep_screen_on = False
 
     def __init__(self):
         self.intent = None  # Store the intent that launched this activity
@@ -40,6 +41,10 @@ class Activity:
     def onStop(self, screen):
         pass
     def onDestroy(self, screen):
+        pass
+    def onScreenOff(self):
+        pass
+    def onScreenOn(self):
         pass
 
     def setContentView(self, screen):

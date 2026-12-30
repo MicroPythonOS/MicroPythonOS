@@ -73,7 +73,10 @@ class SettingActivity(Activity):
         # consistent before and after a save.
         value_label = self.setting.get("value_label")
         if value_label:
-            if not new_value:
+            if self.setting.get("ui") == "checkboxes":
+                from .settings_activity import _value_label_for
+                value_label.set_text(str(_value_label_for(self.setting, new_value)))
+            elif not new_value:
                 value_label.set_text(tr("(not set)"))
             else:
                 display = new_value

@@ -7,6 +7,26 @@ from mpos.ui import back_screen, screen_stack, topmenu
 
 
 class TestLanguageSettings(unittest.TestCase):
+    def test_translated_rows_keep_widget_handles(self):
+        from mpos import SettingsActivity
+        import lvgl as lv
+
+        row = {"title": "Font size", "key": "font_size"}
+        activity = SettingsActivity()
+        activity.settings = [row]
+        activity.prefs = SharedPreferences(i18n.SETTINGS + ".test")
+        screen = lv.obj()
+        previous = i18n.get_language(), i18n._messages
+        try:
+            i18n._language, i18n._messages = "test", {"Font size": "Taille"}
+            activity.onResume(screen)
+            self.assertEqual(row["title"], "Font size")
+            self.assertEqual(row["cont"].get_child(0).get_text(), "Taille")
+            self.assertIs(row["value_label"], row["cont"].get_child(1))
+        finally:
+            i18n._language, i18n._messages = previous
+            screen.delete()
+
     @unittest.skipIf(sys.platform == "esp32", "Desktop preferences only")
     def test_switch_languages(self):
         AppManager.start_app("com.micropythonos.settings")

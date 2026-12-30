@@ -1,14 +1,14 @@
-from mpos.ui.font_manager import FontManager
-from mpos.i18n import tr
 """Calibrate IMU Activity.
 
 Guides user through IMU calibration process:
 1. Show calibration instructions
-2. Check stationarity when user clicks tr("Calibrate Now")
+2. Check stationarity when user clicks "Calibrate Now"
 3. Perform calibration
 4. Show results
 """
 
+from mpos.ui.font_manager import FontManager
+from mpos.i18n import tr
 import lvgl as lv
 import time
 import sys
