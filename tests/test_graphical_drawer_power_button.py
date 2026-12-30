@@ -86,6 +86,34 @@ class TestDrawerPowerButton(unittest.TestCase):
         self.assertEqual(self.calls, ["deepsleep"])
         self.assertEqual(power_manager.logger.warnings, [])
 
+    def test_verified_pmu_off_skips_deepsleep(self):
+        saved_backend = power_manager.PowerManager._backend
+        power_manager.PowerManager._backend = None
+        try:
+            self._press_power(create_mock_module(
+                BOARD_MODULE,
+                power_off=lambda: self.calls.append("power_off"),
+                can_pmu_off=True,
+                can_wake_after_pmu_off=True,
+            ))
+        finally:
+            power_manager.PowerManager._backend = saved_backend
+        self.assertEqual(self.calls, ["power_off"])
+
+    def test_unverified_pmu_wake_still_deepsleeps(self):
+        saved_backend = power_manager.PowerManager._backend
+        power_manager.PowerManager._backend = None
+        try:
+            self._press_power(create_mock_module(
+                BOARD_MODULE,
+                power_off=lambda: self.calls.append("power_off"),
+                can_pmu_off=True,
+                can_wake_after_pmu_off=False,
+            ))
+        finally:
+            power_manager.PowerManager._backend = saved_backend
+        self.assertEqual(self.calls, ["power_off", "deepsleep"])
+
     def test_sleeps_when_there_is_no_board_module(self):
         self._press_power()
         self.assertEqual(self.calls, ["deepsleep"])

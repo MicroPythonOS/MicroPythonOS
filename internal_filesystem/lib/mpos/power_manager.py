@@ -28,10 +28,13 @@ def _get_main_display():
 class PowerBackend:
     """Default power backend."""
 
-    def power_off(self):
+    def _board_module(self):
         import sys
         from .device_info import DeviceInfo
-        board_mod = sys.modules.get("mpos.board." + DeviceInfo.get_hardware_id())
+        return sys.modules.get("mpos.board." + DeviceInfo.get_hardware_id())
+
+    def power_off(self):
+        board_mod = self._board_module()
         if board_mod is not None and hasattr(board_mod, "power_off"):
             board_mod.power_off()
 
@@ -50,10 +53,12 @@ class PowerBackend:
             return None
 
     def can_pmu_off(self):
-        return False
+        board_mod = self._board_module()
+        return bool(getattr(board_mod, "can_pmu_off", False))
 
     def can_wake_after_pmu_off(self):
-        return False
+        board_mod = self._board_module()
+        return bool(getattr(board_mod, "can_wake_after_pmu_off", False))
 
 
 class PowerManager:
@@ -423,11 +428,20 @@ class PowerManager:
             if backend is None:
                 backend = PowerBackend()
             hook = getattr(backend, "power_off", None)
+            hook_ok = False
             if callable(hook):
                 try:
                     hook()
+                    hook_ok = True
                 except Exception as e:
                     logger.warning("board power_off hook: %s", e)
+            can_pmu_off = getattr(backend, "can_pmu_off", None)
+            can_wake = getattr(backend, "can_wake_after_pmu_off", None)
+            if (hook_ok and callable(can_pmu_off) and can_pmu_off()
+                    and callable(can_wake) and can_wake()):
+                if __debug__:
+                    logger.debug("PMU power off handled by board hook.")
+                return
             if __debug__:
                 logger.debug("Entering deep sleep...")
             import machine
