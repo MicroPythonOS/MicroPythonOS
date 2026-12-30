@@ -560,6 +560,49 @@ class TestWakeSourcesAndCause(PowerManagerTestCase):
             else:
                 sys.modules.pop("machine", None)
 
+    def test_fast_wake_app_only_on_deep_sleep_with_configured_app(self):
+        import sys
+        from mpos.testing.mocks import create_mock_module
+
+        class Prefs:
+            def __init__(self, value):
+                self.value = value
+
+            def get_string(self, key, default=None):
+                return self.value if key == "auto_start_app" else default
+
+        saved_sys = sys.modules.get("sys")
+        saved_machine = sys.modules.get("machine")
+        fake_machine = create_mock_module(
+            "machine",
+            DEEPSLEEP_RESET=4,
+            reset_cause=lambda: 4,
+        )
+        try:
+            sys.modules["sys"] = create_mock_module("sys", platform="esp32", modules=sys.modules)
+            sys.modules["machine"] = fake_machine
+            self.assertEqual(
+                PowerManager.get_fast_wake_app(Prefs("com.quasikili.quasi_clock")),
+                "com.quasikili.quasi_clock",
+            )
+            self.assertIsNone(PowerManager.get_fast_wake_app(Prefs(None)))
+            self.assertIsNone(PowerManager.get_fast_wake_app(Prefs("")))
+            self.assertIsNone(PowerManager.get_fast_wake_app(Prefs("com.micropythonos.howto")))
+
+            fake_machine.reset_cause = lambda: 1
+            self.assertIsNone(
+                PowerManager.get_fast_wake_app(Prefs("com.quasikili.quasi_clock"))
+            )
+        finally:
+            if saved_sys is not None:
+                sys.modules["sys"] = saved_sys
+            else:
+                sys.modules.pop("sys", None)
+            if saved_machine is not None:
+                sys.modules["machine"] = saved_machine
+            else:
+                sys.modules.pop("machine", None)
+
 
 if __name__ == "__main__":
     unittest.main()
