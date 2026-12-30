@@ -34,6 +34,7 @@ class TestDoomPackage(unittest.TestCase):
             "doom_overlay.py",
             "esp32s3.xip",
             "icon_64x64.png",
+            "module_rv32imc.mpy",
             "module_x64.mpy",
         ]))
         for name in names:
@@ -79,6 +80,7 @@ class TestDoomPackage(unittest.TestCase):
             manifest = json.loads(f.read())
         native = manifest["native"]
         self.assertEqual(native["esp32s3"], ["esp32s3.xip"])
+        self.assertEqual(native["rv32imc"], ["module_rv32imc.mpy"])
         self.assertEqual(native["x64"], ["module_x64.mpy"])
         for names in native.values():
             for name in names:

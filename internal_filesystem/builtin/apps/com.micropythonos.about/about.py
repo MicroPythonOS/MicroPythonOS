@@ -35,6 +35,8 @@ class About(Activity):
         img.set_src("M:builtin/res/MicroPythonOS-logo-white-long-w296.png") # from the MPOS-logo repo
         img.set_blend_mode(lv.BLEND_MODE.DIFFERENCE)
         if DisplayMetrics.width() < 310:
+            img.set_width(lv.pct(100))
+            img.set_inner_align(lv.image.ALIGN.CENTER)
             img.set_scale((DisplayMetrics.width() - 2 * self._gap) * 256 // 296)
 
         # Basic OS info

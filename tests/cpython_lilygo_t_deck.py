@@ -1,5 +1,6 @@
 import ast
 from pathlib import Path
+import random
 import sys
 import types
 import unittest
@@ -22,9 +23,11 @@ def load_function(path, name, modules):
 
 
 class DetectionTests(unittest.TestCase):
-    def detect(self, scans):
-        """scans: list of address lists returned by successive bus scans."""
+    def detect(self, scans, touch_ids=None):
+        """scans: list of address lists returned by successive bus scans.
+        touch_ids: what successive reads of the touch product id return (or raise)."""
         events = []
+        ids = None if touch_ids is None else list(touch_ids)
 
         class Pin:
             IN = 0
@@ -48,6 +51,13 @@ class DetectionTests(unittest.TestCase):
                 events.append(("scan", self.pins))
                 return remaining.pop(0) if remaining else []
 
+            def readfrom_mem(self, address, register, length, *, addrsize=8):
+                events.append(("read", address, register, length, addrsize))
+                value = b"911\x00" if ids is None else ids.pop(0)
+                if isinstance(value, Exception):
+                    raise value
+                return value
+
         machine = types.SimpleNamespace(Pin=Pin, SoftI2C=Bus)
         fake_time = types.SimpleNamespace(sleep_ms=lambda ms: None)
         modules = {"machine": machine, "time": fake_time}
@@ -60,10 +70,12 @@ class DetectionTests(unittest.TestCase):
         self.assertTrue(found)
         self.assertIn(("pin", 10, 1, 1), events)
         self.assertNotIn(("init", 10, 0), events)  # peripherals stay powered
+        self.assertIn(("read", 0x14, 0x8140, 4, 16), events)
 
     def test_other_touch_address(self):
-        found, _ = self.detect([[0x5D, 0x55]])
+        found, events = self.detect([[0x5D, 0x55]])
         self.assertTrue(found)
+        self.assertIn(("read", 0x5D, 0x8140, 4, 16), events)
 
     def test_waits_for_slow_keyboard(self):
         found, events = self.detect([[0x5D], [0x5D], [0x5D, 0x55]])
@@ -82,6 +94,37 @@ class DetectionTests(unittest.TestCase):
         self.assertIn(("init", 10, 0), events)
         released = {e[1] for e in events if e[0] == "pin" and e[2] == 0 and e[1] in (8, 18)}
         self.assertEqual(released, {8, 18})
+
+    def test_stuck_line_is_not_t_deck(self):
+        # A camera that survived a reset holds GPIO18 low on the Waveshare 3.5":
+        # every address then seems to answer.
+        found, events = self.detect([list(range(0x08, 0x78))] * 10)
+        self.assertFalse(found)
+        self.assertEqual(sum(1 for e in events if e[0] == "scan"), 1)
+        self.assertIn(("init", 10, 0), events)
+
+    def test_moving_line_is_not_t_deck(self):
+        # The same camera line can also change during the scan. Then both
+        # addresses can seem to answer, but the touch has no product id.
+        for touch_id in (b"\x00\x00\x00\x00", b"\xff\xff\xff\xff", b"\x39\x31\x00\x00", OSError(19)):
+            found, events = self.detect([[0x23, 0x55, 0x5D]] * 10, [touch_id] * 10)
+            self.assertFalse(found)
+            self.assertIn(("init", 10, 0), events)
+            released = {e[1] for e in events if e[0] == "pin" and e[2] == 0 and e[1] in (8, 18)}
+            self.assertEqual(released, {8, 18})
+
+    def test_random_answers_are_not_t_deck(self):
+        noise = random.Random(457)
+        for chance in (0.05, 0.25, 0.5, 0.75, 0.95):
+            for _ in range(200):
+                scans = [[a for a in range(0x08, 0x78) if noise.random() < chance] for _ in range(5)]
+                ids = [bytes(noise.getrandbits(8) for _ in range(4)) for _ in range(5)]
+                self.assertFalse(self.detect(scans, ids)[0])
+
+    def test_failed_product_id_read_is_tried_again(self):
+        found, events = self.detect([[0x5D, 0x55]] * 3, [OSError(110), b"\x00\x00\x00\x00", b"911\x00"])
+        self.assertTrue(found)
+        self.assertEqual(sum(1 for e in events if e[0] == "scan"), 3)
 
 
 class FakeKeypadDriver:
@@ -276,10 +319,13 @@ class LoRaTcxoTests(unittest.TestCase):
     def test_t_deck_sets_1v8_tcxo(self):
         source = (ROOT / "internal_filesystem/lib/mpos/board/lilygo_t_deck.py").read_text()
         self.assertIn("LoRaManager.tcxoVoltage = 1.8", source)
+        self.assertIn("tcxo_millivolts=int(LoRaManager.tcxoVoltage * 1000)", source)
 
-    def test_lora_chat_uses_board_tcxo(self):
+    def test_lora_chat_configures_through_upstream_api(self):
         source = (ROOT / "internal_filesystem/apps/com.micropythonos.lora_chat/lora_chat.py").read_text()
-        self.assertIn("self.lora_device.begin(freq=869.450, bw=62.5, sf=10, cr=8, syncWord=0x12, preambleLength=8, implicit=False, crcOn=True, tcxoVoltage=LoRaManager.tcxoVoltage,", source)
+        self.assertIn("self.lora_device.configure({", source)
+        self.assertIn('"freq_khz": 869450', source)
+        self.assertNotIn("drivers.lora.sx1262", source)
 
 
 class BoardFileTests(unittest.TestCase):
@@ -314,8 +360,11 @@ class BoardFileTests(unittest.TestCase):
         cs = next(k.value for k in lora_device.keywords if k.arg == "cs")
         self.assertIsInstance(cs, ast.Name)
         self.assertEqual(cs.id, "RADIO_CS")
-        radio = next(call for call in calls if isinstance(call.func, ast.Name) and call.func.id == "SX1262")
-        self.assertIsNone(ast.literal_eval(radio.args[4]))
+        radio = next(call for call in calls if isinstance(call.func, ast.Name) and call.func.id == "make_radio")
+        kwargs = {k.arg: k.value for k in radio.keywords}
+        self.assertEqual(kwargs["irq"].id, "RADIO_DIO1")
+        self.assertEqual(kwargs["busy"].id, "RADIO_BUSY")
+        self.assertEqual(kwargs["reset"].id, "RADIO_RST")
 
     def test_detection_runs_before_t_watch_and_t_display_probes(self):
         source = (ROOT / "internal_filesystem/lib/mpos/main.py").read_text()

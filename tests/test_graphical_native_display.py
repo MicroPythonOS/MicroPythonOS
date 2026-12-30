@@ -13,6 +13,7 @@ import unittest
 import lvgl as lv
 
 import mpos.ui
+from mpos import PowerManager
 from mpos.ui import native_display
 from mpos.ui.native_display import NativeDisplay
 
@@ -205,6 +206,29 @@ class TestNativeDisplay(unittest.TestCase):
         finally:
             native_display.lv = real_lv
             native_display.has_render_headroom = real_headroom
+        self.assertEqual(calls, [])
+
+    def test_flush_does_nothing_while_screen_is_off(self):
+        calls = []
+
+        class _Lv:
+            @staticmethod
+            def refr_now(arg):
+                calls.append(arg)
+
+        real_lv = native_display.lv
+        real_headroom = native_display.has_render_headroom
+        saved_state = PowerManager._state
+        native_display.lv = _Lv
+        native_display.has_render_headroom = lambda: True
+        PowerManager._state = PowerManager.STATE_OFF
+        try:
+            result = self.pump.flush()
+        finally:
+            native_display.lv = real_lv
+            native_display.has_render_headroom = real_headroom
+            PowerManager._state = saved_state
+        self.assertFalse(result)
         self.assertEqual(calls, [])
 
     def test_present_flushes_once_per_frame(self):

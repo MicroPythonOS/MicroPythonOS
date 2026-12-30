@@ -41,6 +41,25 @@ class TestGraphicalAboutApp(unittest.TestCase):
         except:
             pass
 
+    def test_logo_fits_portrait_banner(self):
+        from mpos import DisplayMetrics
+        display = lv.display_get_default()
+        original = DisplayMetrics.width(), DisplayMetrics.height()
+        try:
+            display.set_resolution(240, 320)
+            DisplayMetrics.set_resolution(240, 320)
+            self.assertTrue(AppManager.start_app("com.micropythonos.about"))
+            self.assertTrue(wait_for_text("Hardware ID:", timeout=10))
+            screen = lv.screen_active()
+            screen.update_layout()
+            banner = screen.get_child(0)
+            logo = banner.get_child(0)
+            self.assertTrue(logo.get_width() <= screen.get_content_width())
+            self.assertEqual(logo.get_inner_align(), lv.image.ALIGN.CENTER)
+        finally:
+            display.set_resolution(*original)
+            DisplayMetrics.set_resolution(*original)
+
     def test_about_app_shows_correct_hardware_id(self):
         """
         Test that About app displays the correct Hardware ID.

@@ -133,12 +133,22 @@ class TestTwoWebsockets(unittest.TestCase):
             self.assertTrue(self.nr_connected, len(self.WS_URLS))
 
     def newthread(self):
-        asyncio.run(self.main())
+        try:
+            asyncio.run(asyncio.wait_for(self.main(), 10))
+        finally:
+            self.loop_ended = True
 
     def test_it(self):
+        self.loop_ended = False
         _thread.stack_size(TaskManager.good_stack_size())
         _thread.start_new_thread(self.newthread, ())
-        time.sleep(10)
+        # The OS runs the same asyncio task queue in this thread again as soon as
+        # the test returns, and two threads in it at once corrupt it. So wait until
+        # the other thread has left the event loop.
+        start_time = time.time()
+        while not self.loop_ended and (time.time() - start_time) < 20:
+            time.sleep(0.1)
+        self.assertTrue(self.loop_ended, "The event loop thread did not end")
 
 
 

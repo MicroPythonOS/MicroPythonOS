@@ -21,6 +21,9 @@ class TestMediaPlayer(unittest.TestCase):
         while len(screen_stack) > 1:
             remove_and_stop_current_activity()
 
+    def test_media_player_keeps_the_screen_on(self):
+        self.assertTrue(media_player.MediaPlayer.keep_screen_on)
+
     def test_compute_stats(self):
         stats = media_player.compute_stats([10] * 100)
         self.assertEqual(stats["frames"], 100)
