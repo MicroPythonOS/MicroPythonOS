@@ -702,6 +702,16 @@ def rig_measure(rig, frame=None, references=None, capture_fn=None, controller_fa
     references = references or {}
     factory = controller_factory or _controller
     if frame is None and not references:
+        wake_code = (
+            "import mpos\n"
+            "try:\n"
+            "    mpos.PowerManager.wake()\n"
+            "except Exception:\n"
+            "    try:\n"
+            "        mpos.ui.main_display.set_backlight(100)\n"
+            "    except Exception:\n"
+            "        pass\n"
+        )
         for name in names:
             port = cfg.screens[name].get("port")
             if not port:
@@ -709,7 +719,7 @@ def rig_measure(rig, frame=None, references=None, capture_fn=None, controller_fa
             controller = factory(port)
             controller.start()
             try:
-                controller.exec("import mpos; mpos.PowerManager.wake()", timeout=10)
+                controller.exec(wake_code, timeout=10)
             finally:
                 try:
                     controller.stop()
