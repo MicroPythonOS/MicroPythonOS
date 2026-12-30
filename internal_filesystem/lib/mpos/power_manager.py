@@ -1,24 +1,23 @@
 """Display power state and idle policy.
 
-One owner of the display's power state: user brightness, dim and off. Boards
-can replace the backend to describe their own capabilities; by default the
-brightness is driven through ``main_display``.
+PowerManager owns dimming, turning the screen off, wake locks and the power-off
+path. Brightness and hardware backlight control live in DisplayManager;
+PowerManager applies temporary dim and off brightness overrides through it.
 """
 
 import logging
 
+from .display_manager import DisplayManager
+
 logger = logging.getLogger(__name__)
 
 SETTINGS_PREFS = "com.micropythonos.settings"
-BRIGHTNESS_KEY = "display_brightness"
 DIM_TIMEOUT_KEY = "screen_dim_timeout"
 OFF_TIMEOUT_KEY = "screen_off_timeout"
 
-DEFAULT_BRIGHTNESS = 100
 DEFAULT_DIM_TIMEOUT_MS = 30000
 DEFAULT_OFF_TIMEOUT_MS = 60000
 DIM_LEVEL_PERCENT = 30
-_PROBE_TOLERANCE = 5
 
 
 def _get_main_display():
@@ -27,21 +26,7 @@ def _get_main_display():
 
 
 class PowerBackend:
-    """Default display backend, delegating to ``main_display``."""
-
-    def set_backlight(self, percent):
-        display = _get_main_display()
-        if display is not None:
-            display.set_backlight(percent)
-
-    def get_backlight(self):
-        display = _get_main_display()
-        if display is None:
-            return -1
-        getter = getattr(display, "get_backlight", None)
-        if not callable(getter):
-            return -1
-        return getter()
+    """Default power backend."""
 
     def power_off(self):
         import sys
@@ -74,9 +59,6 @@ class PowerManager:
     _initialized = False
     _backend = None
     _state = STATE_ACTIVE
-    _display_control = False
-    _levels = False
-    _user_brightness = DEFAULT_BRIGHTNESS
     _dim_timeout_ms = DEFAULT_DIM_TIMEOUT_MS
     _off_timeout_ms = DEFAULT_OFF_TIMEOUT_MS
     _wake_locks = set()
@@ -99,16 +81,13 @@ class PowerManager:
         PowerManager._last_idle_ms = None
         PowerManager._policy_running = False
         PowerManager._initialized = True
+        if DisplayManager._power_brightness is not None:
+            DisplayManager._set_power_brightness(None)
         PowerManager._load_settings()
-        display_control, levels = PowerManager._detect_display(backend)
-        PowerManager._display_control = display_control
-        PowerManager._levels = levels
-        if display_control:
-            PowerManager._apply_backlight(PowerManager._user_brightness)
 
     @staticmethod
     def start_policy():
-        if PowerManager._policy_running or not PowerManager._display_control:
+        if PowerManager._policy_running or not DisplayManager.has_brightness_control():
             return
         PowerManager._policy_running = True
         from .task_manager import TaskManager
@@ -131,12 +110,6 @@ class PowerManager:
     def _load_settings():
         from .shared_preferences import SharedPreferences
         prefs = SharedPreferences(SETTINGS_PREFS)
-        brightness = prefs.get_int(BRIGHTNESS_KEY, DEFAULT_BRIGHTNESS)
-        if brightness < 0:
-            brightness = 0
-        elif brightness > 100:
-            brightness = 100
-        PowerManager._user_brightness = brightness
         dim = prefs.get_int(DIM_TIMEOUT_KEY, DEFAULT_DIM_TIMEOUT_MS)
         off = prefs.get_int(OFF_TIMEOUT_KEY, DEFAULT_OFF_TIMEOUT_MS)
         if dim < 0:
@@ -149,61 +122,8 @@ class PowerManager:
         PowerManager._off_timeout_ms = off
 
     @staticmethod
-    def _detect_display(backend):
-        try:
-            original = backend.get_backlight()
-        except Exception:
-            return False, False
-        if original is None or original < 0:
-            return False, False
-        declared = None
-        supports = getattr(backend, "supports_levels", None)
-        if callable(supports):
-            try:
-                declared = supports()
-            except Exception:
-                declared = None
-        probe = None
-        try:
-            backend.set_backlight(DIM_LEVEL_PERCENT)
-            probe = backend.get_backlight()
-        except Exception:
-            probe = None
-        finally:
-            try:
-                backend.set_backlight(original)
-            except Exception:
-                pass
-        if probe is None or probe < 0:
-            return False, False
-        if declared is not None:
-            return True, bool(declared)
-        if DIM_LEVEL_PERCENT - _PROBE_TOLERANCE <= probe <= DIM_LEVEL_PERCENT + _PROBE_TOLERANCE:
-            return True, True
-        if probe == 1 or probe is True:
-            return True, False
-        if probe != original:
-            return True, True
-        return False, False
-
-    @staticmethod
-    def has_display_control():
-        return PowerManager._display_control
-
-    @staticmethod
-    def has_levels():
-        return PowerManager._levels
-
-    @staticmethod
     def get_state():
         return PowerManager._state
-
-    @staticmethod
-    def get_user_brightness():
-        if not PowerManager._initialized:
-            from .shared_preferences import SharedPreferences
-            return SharedPreferences(SETTINGS_PREFS).get_int(BRIGHTNESS_KEY, DEFAULT_BRIGHTNESS)
-        return PowerManager._user_brightness
 
     @staticmethod
     def get_dim_timeout():
@@ -214,19 +134,10 @@ class PowerManager:
         return PowerManager._off_timeout_ms
 
     @staticmethod
-    def _apply_backlight(percent):
-        backend = PowerManager._backend
-        if backend is None:
-            return
-        try:
-            backend.set_backlight(percent)
-        except Exception as e:
-            logger.warning("set_backlight failed: %s", e)
-
-    @staticmethod
     def _dim_brightness():
-        dimmed = PowerManager._user_brightness * DIM_LEVEL_PERCENT // 100
-        if PowerManager._user_brightness > 0 and dimmed < 1:
+        user = DisplayManager.get_brightness()
+        dimmed = user * DIM_LEVEL_PERCENT // 100
+        if user > 0 and dimmed < 1:
             dimmed = 1
         return dimmed
 
@@ -289,69 +200,44 @@ class PowerManager:
             logger.warning("could not hide wake overlay: %s", e)
 
     @staticmethod
-    def set_user_brightness(percent, persist=True):
-        try:
-            value = int(percent)
-        except (TypeError, ValueError):
-            return
-        if value < 0:
-            value = 0
-        elif value > 100:
-            value = 100
-        PowerManager._user_brightness = value
-        if persist:
-            from .shared_preferences import SharedPreferences
-            prefs = SharedPreferences(SETTINGS_PREFS)
-            editor = prefs.edit()
-            editor.put_int(BRIGHTNESS_KEY, value)
-            editor.commit()
-        if not PowerManager._initialized:
-            return
-        if PowerManager._state != PowerManager.STATE_ACTIVE:
-            PowerManager.wake()
-        elif PowerManager._display_control:
-            PowerManager._apply_backlight(value)
-
-    @staticmethod
     def wake():
         if PowerManager._state != PowerManager.STATE_ACTIVE:
             PowerManager._state = PowerManager.STATE_ACTIVE
-            if PowerManager._display_control:
-                PowerManager._apply_backlight(PowerManager._user_brightness)
+            DisplayManager._set_power_brightness(None)
         if PowerManager._overlay_shown:
             PowerManager._hide_overlay()
-        if PowerManager._display_control:
+        if DisplayManager.has_brightness_control():
             PowerManager._trigger_activity()
         PowerManager._last_idle_ms = 0
 
     @staticmethod
     def dim():
-        if not PowerManager._display_control:
+        if not DisplayManager.has_brightness_control():
             return
-        if not PowerManager._levels:
+        if not DisplayManager.has_brightness_levels():
             PowerManager.sleep_now()
             return
         if PowerManager._overlay_shown:
             PowerManager._hide_overlay()
         PowerManager._state = PowerManager.STATE_DIM
-        PowerManager._apply_backlight(PowerManager._dim_brightness())
+        DisplayManager._set_power_brightness(PowerManager._dim_brightness())
 
     @staticmethod
     def _enter_off():
         PowerManager._state = PowerManager.STATE_OFF
-        PowerManager._apply_backlight(0)
+        DisplayManager._set_power_brightness(0)
         PowerManager._show_overlay()
 
     @staticmethod
     def sleep_now():
-        if not PowerManager._display_control:
+        if not DisplayManager.has_brightness_control():
             return
         PowerManager._last_idle_ms = PowerManager._read_inactive_time()
         PowerManager._enter_off()
 
     @staticmethod
     def notify_user_activity():
-        if not PowerManager._display_control:
+        if not DisplayManager.has_brightness_control():
             return
         if PowerManager._state != PowerManager.STATE_ACTIVE:
             PowerManager.wake()
@@ -373,7 +259,7 @@ class PowerManager:
         PowerManager._wake_locks.remove(owner)
         if (not PowerManager._wake_locks
                 and PowerManager._state == PowerManager.STATE_ACTIVE
-                and PowerManager._display_control):
+                and DisplayManager.has_brightness_control()):
             PowerManager._trigger_activity()
 
     @staticmethod
@@ -382,7 +268,7 @@ class PowerManager:
 
     @staticmethod
     def _tick(idle_ms=None):
-        if not PowerManager._display_control:
+        if not DisplayManager.has_brightness_control():
             return
         if PowerManager._wake_locks:
             if PowerManager._state != PowerManager.STATE_ACTIVE:
@@ -415,10 +301,10 @@ class PowerManager:
         if PowerManager._off_timeout_ms and idle_ms >= PowerManager._off_timeout_ms:
             PowerManager._enter_off()
             return
-        if (PowerManager._levels and PowerManager._dim_timeout_ms
+        if (DisplayManager.has_brightness_levels() and PowerManager._dim_timeout_ms
                 and idle_ms >= PowerManager._dim_timeout_ms):
             PowerManager._state = PowerManager.STATE_DIM
-            PowerManager._apply_backlight(PowerManager._dim_brightness())
+            DisplayManager._set_power_brightness(PowerManager._dim_brightness())
 
     @staticmethod
     def power_off():
