@@ -12,6 +12,7 @@ Two things were leaked:
     screen_load_anim(..., auto_del=True) to do it either.
 """
 
+import binascii
 import gc
 import sys
 import unittest
@@ -22,6 +23,13 @@ import mpos.ui.view as view
 from mpos.ui.testing import GraphicalTestCase
 
 _ESP32 = sys.platform == "esp32"
+
+_ICON_PNG = binascii.a2b_base64(
+    b"iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAYklEQVR42u3QQREAAAgDoEW3+czh"
+    b"yYMCJNO+JkCAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAEC"
+    b"BAgQIECAAAECBAgQIECAAAECBNy3ccXiSsRTziAAAAAASUVORK5CYII="
+)
+_DECODED_ICON = 64 * 64 * 4
 
 
 def _is_deleted(obj):
@@ -111,6 +119,29 @@ class TestNavigationLeaks(GraphicalTestCase):
 
         self.assertTrue(_is_deleted(first), "screen below the top was not freed")
         self.assertTrue(_is_deleted(second), "screen on display was not freed")
+
+    def _show_icon_and_remove_all(self):
+        screen = lv.obj()
+        lv.image(screen).set_src(lv.image_dsc_t({"data_size": len(_ICON_PNG), "data": _ICON_PNG}))
+        view.setContentView(_StubActivity(), screen)
+        self._settle()
+        view.remove_and_stop_all_activities()
+
+    def test_remove_all_activities_frees_decoded_images(self):
+        self._show_icon_and_remove_all()
+
+        gc.collect()
+        before = gc.mem_alloc()
+        rounds = 5
+        for _ in range(rounds):
+            self._show_icon_and_remove_all()
+        gc.collect()
+        leaked = gc.mem_alloc() - before
+
+        self.assertTrue(
+            leaked < _DECODED_ICON,
+            "leaked %d bytes over %d rounds, one decoded icon is %d" % (leaked, rounds, _DECODED_ICON),
+        )
 
 
 if __name__ == "__main__":

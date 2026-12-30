@@ -1002,18 +1002,21 @@ def _install_test_unittest(port=None):
     frozen copy, and the runner's own assert self-check then repairs the
     module it already imported.
     """
-    source = os.path.join(FS_ROOT, "lib", "unittest", "__init__.py")
-    if not os.path.isfile(source):
-        return
+    sources = (
+        (os.path.join(FS_ROOT, "lib", "unittest", "__init__.py"), "/lib/unittest/__init__.py"),
+        (os.path.join(FS_ROOT, "lib", "mpos", "testing", "mocks.py"), "/lib/mpos_mocks.py"),
+    )
     try:
         subprocess.run(
             _mpremote_cmd(port, "exec",
                           "import os; os.path.isdir('/lib') or os.mkdir('/lib'); "
                           "os.path.isdir('/lib/unittest') or os.mkdir('/lib/unittest')"),
             capture_output=True, timeout=30)
-        subprocess.run(
-            _mpremote_cmd(port, "cp", source, ":/lib/unittest/__init__.py"),
-            capture_output=True, timeout=120)
+        for source, target in sources:
+            if os.path.isfile(source):
+                subprocess.run(
+                    _mpremote_cmd(port, "cp", source, ":" + target),
+                    capture_output=True, timeout=300)
     except Exception:
         # A device without room for it still runs; the runner reports the
         # stripped-unittest FATAL instead of a false green.

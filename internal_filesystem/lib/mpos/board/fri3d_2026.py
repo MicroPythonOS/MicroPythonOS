@@ -58,28 +58,19 @@ spi_bus = SPI.Bus(
 )
 
 # Would be better to do this only when the LoRa app starts:
+lora_spi_device = None
 try:
-    # Hardware CS on GPIO 45: the SX1262 driver sends each command and its data
-    # as one spi.write_readinto() call, so the SPI hardware asserts CS for the
-    # whole frame. With CS driven from Python, a display refresh could still be
-    # scheduled between cs.value(0) and the transfer (and, before that change,
-    # between every byte of the command), shifting display bytes into the
-    # radio. The BUSY wait stays outside the CS span (PR #222).
-    # 8 MHz, not 16 MHz: a one-shot GetPacketType transfer misreads its payload
-    # at 16 MHz on this board (the byte-wise path was fine because every byte
-    # got its own transaction), which makes begin() fail in setSyncWord().
+    # Hardware CS on GPIO 45: the SPI hardware asserts CS for each transfer and the
+    # adapter coalesces each SX1262 command into one transfer, so a display refresh on
+    # the shared bus cannot land inside a command. The BUSY wait stays outside the CS
+    # span (PR #222).
+    # 8 MHz, not 16 MHz: a one-shot GetPacketType transfer misreads its payload at
+    # 16 MHz on this board (the byte-wise path was fine because every byte got its own
+    # transaction).
     lora_spi_device = SPI.Device(spi_bus=spi_bus, freq=8000000, cs=45, polarity=0, phase=0, firstbit=SPI.Device.MSB, bits=8)
 except Exception as e:
     import sys
     sys.print_exception(e)
-else:
-    from drivers.lora.sx1262 import SX1262
-    rf_sw = Pin(46, Pin.OUT)
-    rf_sw.value(1)
-    if __debug__: logger.debug("RF_SW set to HIGH") # Logic high level means enable receiver mode
-    sx = SX1262(lora_spi_device, 40, 11, 41, None) # reset pin is actually driven by CH32 Expander but expects a value so set to 11 (IR receiver) here for now
-    from mpos import LoRaManager
-    LoRaManager.radioChip = sx
 
 display_bus = lcd_bus.SPIBus(
     spi_bus=spi_bus,
@@ -155,6 +146,26 @@ expander.config = 0x01 # 3v3 aux on + LCD off + Lora Off
 time.sleep_ms(100)
 expander.config = 0x13 # 3v3 aux + LCD on + Lora on
 
+if lora_spi_device is not None:
+    try:
+        from mpos.lora_spi import make_radio
+        from mpos import LoRaManager
+        rf_sw = Pin(46, Pin.OUT)
+        rf_sw.value(1)
+        if __debug__: logger.debug("RF_SW set to HIGH") # Logic high level means enable receiver mode
+        # Construct after the CH32 releases LoRa reset; the upstream driver talks to the
+        # chip in its constructor. Reset=None: the CH32 expander drives the reset pin.
+        LoRaManager.radioChip = make_radio(
+            lora_spi_device,
+            irq=40,
+            busy=41,
+            reset=None,
+            dio2_rf_sw=False,
+            tcxo_millivolts=int(LoRaManager.tcxoVoltage * 1000),
+        )
+    except Exception as e:
+        logger.warning("Fri3d 2026 LoRa init failed: %s", e)
+
 # see ./lvgl_micropython/api_drivers/py_api_drivers/frozen/display/display_driver_framework.py
 mpos.ui.main_display = st7789.ST7789(
     data_bus=display_bus,
@@ -173,6 +184,7 @@ mpos.ui.main_display.set_power(True)
 mpos.ui.main_display.set_backlight(100)
 mpos.ui.main_display.set_color_inversion(True)
 mpos.ui.main_display.set_backlight = lambda percent: setattr(expander, "lcd_brightness", percent)
+mpos.ui.main_display.get_backlight = lambda: expander.lcd_brightness
 
 # Touch handling:
 # touch pad interrupt TP Int is on ESP.IO13

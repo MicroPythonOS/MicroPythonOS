@@ -1,0 +1,19 @@
+diff --git a/tools/mpy_ld.py b/tools/mpy_ld.py
+--- a/tools/mpy_ld.py
++++ b/tools/mpy_ld.py
+@@ -1103,8 +1103,14 @@
+             if s.data_size == 0:
+                 # Ignore empty sections
+                 pass
+-            elif s.name.startswith((".literal", ".text", ".rodata", ".data.rel.ro", ".bss")):
++            elif s.name.startswith((".literal", ".text", ".rodata", ".srodata", ".data.rel.ro", ".bss")):
+                 sec = Section.from_elfsec(s, felf)
++                if sec.name.startswith(".srodata"):
++                    # RISC-V medany objects (the Debian libgcc that links the
++                    # ESP32-P4 native module) put small constants in .srodata;
++                    # it is ordinary read-only data, just named for the small
++                    # data area.
++                    sec.name = ".rodata" + sec.name[len(".srodata"):]
+                 sections_shndx[idx] = sec
+                 if s.name.startswith(".literal"):
+                     env.literal_sections.append(sec)
