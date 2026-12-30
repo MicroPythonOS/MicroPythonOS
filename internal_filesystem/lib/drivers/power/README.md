@@ -1,1 +1,2 @@
 - AXP2101.py and I2CInterface.py are sourced from https://github.com/lewisxhe/XPowersLib/tree/master/Micropython/src commit 830eb6b (pre-release V0.3.4)
+- AXP2101.py only keeps the functions and class constants that MicroPythonOS needs, to save space in the firmware. If you need another one, copy it from that commit.
