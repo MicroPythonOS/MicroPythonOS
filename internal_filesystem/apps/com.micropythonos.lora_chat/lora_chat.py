@@ -5,7 +5,6 @@ except Exception as e:
     print(f"Activating simulation mode because could not import Pin, SPI from machine: {e}")
     simulation_mode = True
 
-from drivers.lora.sx1262 import SX1262
 import lvgl as lv
 
 from mpos import Activity, FontManager, MposKeyboard, TaskManager, LoRaManager
@@ -14,6 +13,8 @@ class LoRaChat(Activity):
 
     alltext = ""
     lora_device = None
+    _radio_thread_running = False
+    _running = False
 
     # Widgets:
     messages = None
@@ -29,12 +30,15 @@ class LoRaChat(Activity):
         return "b\"" + "".join(parts) + "\""
 
     @staticmethod
-    def _ellipsize_center(text, head=8, tail=20):
-        if len(text) <= head + tail + 3:
-            return text
-        return text[:head] + "..." + text[-tail:]
+    def _ellipsize_center(message, head=8, tail=20):
+        if len(message) <= head + tail + 3:
+            return message
+        return message[:head] + "..." + message[-tail:]
 
     def onCreate(self):
+        self._tx_queue = []
+        self._radio_thread_running = False
+        self._running = False
         main_content = lv.obj()
         main_content.set_flex_flow(lv.FLEX_FLOW.COLUMN)
         main_content.set_style_pad_gap(10, 0)
@@ -66,16 +70,21 @@ class LoRaChat(Activity):
 
     def onResume(self, screen):
         super().onResume(screen)
-        print("LoRa Chat foregrounded, starting receive_thread")
-        import _thread
-        _thread.stack_size(TaskManager.good_stack_size())
-        _thread.start_new_thread(self.receive_thread, ())
+        print("LoRa Chat foregrounded, starting radio thread")
+        if simulation_mode:
+            print("Not starting LoRa because simulation mode")
+            return
+        self._running = True
+        if not self._radio_thread_running:
+            self._radio_thread_running = True
+            import _thread
+            _thread.stack_size(TaskManager.good_stack_size())
+            _thread.start_new_thread(self.radio_thread, ())
 
     def onPause(self, screen):
         super().onPause(screen)
-        print("LoRa Chat backgrounded, putting LoRa to sleep")
-        if not simulation_mode:
-            LoRaManager.radioChip.sleep(retainConfig=False)
+        print("LoRa Chat backgrounded, stopping radio thread")
+        self._running = False
 
     def send_callback(self, event):
         message = self.input_textarea.get_text()
@@ -91,74 +100,36 @@ class LoRaChat(Activity):
             to_send = bytes(message)
         else:
             to_send = str(message).encode("utf8")
-        print(f"Sending {to_send} (type={type(to_send)}, len={len(to_send)})")
+        print(f"Queued {to_send} (type={type(to_send)}, len={len(to_send)})")
 
         if simulation_mode:
             print("Not actually sending because simulation mode")
             return
+        self._tx_queue.append(to_send)
 
-        _, result = self.lora_device.send(to_send)
-        print(f"send result {result}: {SX1262.STATUS[result]}")
-
-        if result == 0:
-            # The callback for TX_DONE is never called and the device gets stuck in TX mode unless
-            # startReceive is set here. Maybe it should even be unconditional, or at least retried?
+    def _handle_packet(self, packet):
+        try:
+            raw = bytes(packet)
+            print("RX len=%d rssi=%s snr=%s hex=%s" % (
+                len(raw), getattr(packet, "rssi", None), getattr(packet, "snr", None), raw.hex()))
             try:
-                import time
-                time.sleep_ms(200)
-                if self.lora_device.getIrqStatus() & SX1262.TX_DONE:
-                    self.lora_device.clearIrqStatus()
-                    self.lora_device.startReceive()
-            except Exception:
-                pass
+                decoded_msg = raw.decode("utf8")
+            except UnicodeError:
+                decoded_msg = self._format_bytes_python_hex(raw)
+                decoded_msg = self._ellipsize_center(decoded_msg, head=10, tail=20)
+            print("decoded_msg repr:", repr(decoded_msg))
+            self.alltext += "Received: " + decoded_msg + "\n"
+            lv.async_call(lambda _: self.messages.set_text(self.alltext), None)
+        except Exception as e:
+            print("packet handler got exception:", repr(e), "type:", type(e))
 
-    def receive_callback(self, events):
-        print(f"receive_callback for events: {events}")
-        print(f"getRSSI: {self.lora_device.getRSSI()}")
-        print(f"getSNR: {self.lora_device.getSNR()}")
-        print(f"getStatus: {self.lora_device.getStatus()}")
-        print(f"getPacketStatus: {self.lora_device.getPacketStatus()}")
-        if events & SX1262.TX_DONE:
-            print('TX done.')
-        elif events & SX1262.RX_DONE:
-            print('RX done.')
-            try:
-                print("self.lora_device.recv")
-                msg, err = self.lora_device.recv()
-                status = SX1262.STATUS[err]
-                print(f"after self.lora_device.recv, status: {status}")
-                if len(msg) > 0:
-                    print(msg)
-                    print(
-                        "msg type:",
-                        type(msg),
-                        "len:",
-                        len(msg),
-                        "hex:",
-                        msg.hex() if isinstance(msg, (bytes, bytearray)) else "(not bytes)",
-                    )
-                    if isinstance(msg, bytes):
-                        try:
-                            decoded_msg = msg.decode("utf8")
-                        except UnicodeError as e:
-                            #print("decode failed, using hex:", repr(e))
-                            decoded_msg = self._format_bytes_python_hex(msg)
-                            decoded_msg = self._ellipsize_center(decoded_msg, head=10, tail=20)
-                    else:
-                        decoded_msg = str(msg)
-                    print("decoded_msg repr:", repr(decoded_msg))
-                    self.alltext += "Received: " + decoded_msg + "\n"
-                    lv.async_call(lambda _: self.messages.set_text(self.alltext), None)
-                else:
-                    print("len(msg) was 0")
-            except Exception as e:
-                print("receive_callback got exception:", repr(e), "type:", type(e))
-
-    def receive_thread(self):
+    def radio_thread(self):
         print("starting lora in 1 second")
         import time
         time.sleep(1)
-
+        if not self._running:
+            self._radio_thread_running = False
+            return
         if simulation_mode:
             print("Not starting LoRa because simulation mode")
             return
@@ -170,22 +141,62 @@ class LoRaChat(Activity):
             rf_sw.value(1) ; print("RF_SW set to HIGH") # Logic high level means enable receiver mode
 
         self.lora_device = LoRaManager.radioChip
+        if self.lora_device is None:
+            print("No LoRa radio available")
+            self._radio_thread_running = False
+            return
 
-        # Custom LoRa Chat settings to avoid overlap with Meshtastic and MeshCore:
-        # syncWord 0x12 is for peer-to-peer
-        # sf=10 for longer range but also longer transmission time
-        # cr=8 is 4/8: maximal error correction, but slower
-        self.lora_device.begin(freq=869.450, bw=62.5, sf=10, cr=8, syncWord=0x12, preambleLength=8, implicit=False, crcOn=True, tcxoVoltage=LoRaManager.tcxoVoltage, useRegulatorLDO=False, blocking=True, currentLimit=140.0, power=22)
-        # Meshtastic settings for Europe (868Mhz) at default LongFast profile (untested)
-        # https://meshtastic.org/docs/configuration/radio/lora/
-        #self.lora_device.begin(freq=869.525, bw=250, sf=12, cr=8, syncWord=0x2B, preambleLength=16, implicit=False, crcOn=True, tcxoVoltage=3.0, useRegulatorLDO=False, blocking=True, currentLimit=140.0, power=22)
-
-        # MeshCore settings:
-        #self.lora_device.begin(freq=869.618, bw=62.5, sf=8, cr=8, syncWord=0x12, preambleLength=8, implicit=False, crcOn=True, tcxoVoltage=3.0, useRegulatorLDO=False, blocking=True, currentLimit=140.0, power=22)
-        self.lora_device.setBlockingCallback(False, self.receive_callback)
-
-        if DeviceInfo.hardware_id == "fri3d_2026":
-            self.lora_device.setDio2AsRfSwitch(False)
-            rf_sw.value(1) ; print("RF_SW set to HIGH")
-
-        print("lora started")
+        try:
+            # Custom LoRa Chat settings to avoid overlap with Meshtastic and MeshCore:
+            # syncWord 0x12 is for peer-to-peer
+            # sf=10 for longer range but also longer transmission time
+            # cr=8 is 4/8: maximal error correction, but slower
+            self.lora_device.configure({
+                "freq_khz": 869450,
+                "bw": 62.5,
+                "sf": 10,
+                "coding_rate": 8,
+                "syncword": 0x12,
+                "preamble_len": 8,
+                "output_power": 22,
+            })
+            self.lora_device.calibrate_image()
+            self.lora_device.start_recv(continuous=True)
+            print("lora started")
+            last_poll = time.ticks_ms()
+            while self._running:
+                while self._tx_queue:
+                    data = self._tx_queue.pop(0)
+                    print(f"Sending {data}")
+                    try:
+                        self.lora_device.prepare_send(data)
+                        self.lora_device.start_send()
+                        start = time.ticks_ms()
+                        limit = self.lora_device.get_time_on_air_us(len(data)) // 1000 + 2000
+                        while time.ticks_diff(time.ticks_ms(), start) < limit:
+                            result = self.lora_device.poll_send()
+                            if result is not True:
+                                print(f"send result {result}")
+                                break
+                            time.sleep_ms(10)
+                        self.lora_device.start_recv(continuous=True)
+                    except Exception as e:
+                        print("send failed:", repr(e))
+                if not self._running:
+                    break
+                now = time.ticks_ms()
+                if self.lora_device.irq_triggered() or time.ticks_diff(now, last_poll) >= 500:
+                    last_poll = now
+                    packet = self.lora_device.poll_recv()
+                    if packet is not None and packet is not True and packet is not False:
+                        self._handle_packet(packet)
+                time.sleep_ms(20)
+        except Exception as e:
+            print("LoRa radio thread stopped:", repr(e))
+        finally:
+            self._radio_thread_running = False
+            if self.lora_device is not None and not self._running:
+                try:
+                    self.lora_device.sleep(warm_start=True)
+                except Exception as e:
+                    print("LoRa sleep failed:", repr(e))
