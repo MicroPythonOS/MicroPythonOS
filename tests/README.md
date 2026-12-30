@@ -149,13 +149,14 @@ python3 scripts/mpos_screen_camera.py capture-reference --port /dev/ttyACM0 --ou
 python3 scripts/mpos_screen_camera.py verify --port /dev/ttyACM0 --reference tmp/camtests/reference.png
 ```
 
-### Two screens in one camera frame
+### Multiple screens in one camera frame
 
-With more than one board on the rig, a single webcam frame can hold both
-screens. Give each board a `region` (the panel's area in the camera frame,
-`x,y,w,h`) so SIFT only matches features inside that panel — needed when both
+With more than one board on the rig, a single webcam frame can hold two or
+more screens. Give each board a `region` (the panel's area in the camera frame,
+`x,y,w,h`) so SIFT only matches features inside that panel — needed when
 boards show the same UI, and it keeps a cached homography valid per screen.
-`rig-verify` captures one frame and scores every screen in it:
+The `screens` map accepts any number of boards; `rig-verify` captures one frame
+and scores every screen in it:
 
 ```json
 {
@@ -170,9 +171,11 @@ boards show the same UI, and it keeps a cached homography valid per screen.
                 "min_eff_px_per_screen_px": 0.70},
  "screens": {
   "fri3d": {"port": "/dev/serial/by-id/usb-Espressif_Systems_Espressif_Device_90706901f1300000-if00",
-            "region": [150, 210, 460, 330]},
+            "region": [0, 250, 340, 250]},
+  "watch": {"port": "/dev/serial/by-id/usb-Espressif_Systems_Espressif_Device_d0cf133336300000-if00",
+            "region": [600, 220, 240, 240]},
   "p4": {"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5D32047284-if00",
-         "region": [900, 110, 900, 540],
+         "region": [920, 180, 660, 420],
          "thresholds": {"min_ncc_gray": 0.28, "min_ncc_gradient": 0.55,
                         "min_eff_px_per_screen_px": 0.80}}
  }
