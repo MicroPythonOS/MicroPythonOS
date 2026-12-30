@@ -10,6 +10,33 @@ class TestSystemLayout(unittest.TestCase):
         AppManager.restart_launcher()
         wait_for_render(20)
 
+    def test_clock_reserves_room_for_wide_digits(self):
+        bar = topmenu.notification_bar
+        clock = bar.get_child(0)
+        saved = clock.get_text()
+        try:
+            widths = []
+            for text in ("00:00:00", "11:11:11", "23:59:59"):
+                clock.set_text(text)
+                bar.update_layout()
+                widths.append(clock.get_width())
+            self.assertEqual(min(widths), max(widths))
+        finally:
+            clock.set_text(saved)
+
+    def test_app_theme_preserves_font_size(self):
+        class Theme:
+            def get_string(self, key, default=None):
+                return default
+
+        saved = AppearanceManager._system_font_size
+        try:
+            AppearanceManager._system_font_size = "large"
+            AppearanceManager.init(Theme())
+            self.assertEqual(AppearanceManager._system_font_size, "large")
+        finally:
+            AppearanceManager._system_font_size = saved
+
     def test_grid(self):
         screen = lv.screen_active()
         first = screen.get_child(0)

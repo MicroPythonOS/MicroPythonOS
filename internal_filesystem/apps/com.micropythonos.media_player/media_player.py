@@ -114,6 +114,7 @@ def fps_from_name(path):
 
 class MediaPlayer(Activity):
 
+    keep_screen_on = True
     FULL_W = 320
     FULL_H = 240
     HALF_W = 160

@@ -56,7 +56,6 @@ class AppearanceManager:
     @classmethod
     def init(cls, prefs):
         # Load light/dark mode preference
-        cls._system_font_size = prefs.get_string("system_font_size", "auto")
         theme_light_dark = prefs.get_string("theme_light_dark", "light")
         theme_dark_bool = (theme_light_dark == "dark")
         cls._is_light_mode = not theme_dark_bool
@@ -143,7 +142,8 @@ class AppearanceManager:
         if preference != cls._system_font_size:
             cls._system_font_size = preference
             from . import topmenu
-            topmenu.refresh_layout()
+            if topmenu.notification_bar is not None:
+                topmenu.refresh_layout()
 
     @classmethod
     def system_font_size(cls, preference=None):

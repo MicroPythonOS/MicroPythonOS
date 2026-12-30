@@ -257,12 +257,18 @@ for _k in list(globals().keys()):
     code += test_content + "\n"
     code += """\
 suite = unittest.TestSuite()
+_uncollected = []
 for _k in dir():
     _v = globals()[_k]
     if isinstance(_v, type):
         try:
             if issubclass(_v, unittest.TestCase):
                 suite.addTest(_v)
+            else:
+                for _a in dir(_v):
+                    if _a.startswith("test") and callable(getattr(_v, _a)):
+                        _uncollected.append(_k)
+                        break
         except Exception:
             pass
 """
@@ -270,8 +276,11 @@ for _k in dir():
     code += "    print('TEST WAS A FAILURE')\n"
     code += "else:\n"
     code += "    result = unittest.TextTestRunner().run(suite)\n"
-    code += ("    print('TEST WAS A SUCCESS' if result.wasSuccessful() "
-             "else 'TEST WAS A FAILURE')\n")
+    code += ("    if result.testsRun == 0 and _uncollected:\n"
+             "        print('MPOS_TEST_RUNNER FATAL: test classes not collected as "
+             "unittest.TestCase: %s' % _uncollected)\n"
+             "    print('TEST WAS A SUCCESS' if result.wasSuccessful() and "
+             "(result.testsRun or not _uncollected) else 'TEST WAS A FAILURE')\n")
     return code
 
 
@@ -347,9 +356,24 @@ def _build_import_runner_code(tests_dir=None, coverage=False, coverage_paths=Non
     code += "    else:\n"
     code += "        sys.modules.pop('_runner_test', None)\n"
     code += "        import _runner_test as _test_mod\n"
+    code += ("        _uncollected = []\n"
+             "        for _k in dir(_test_mod):\n"
+             "            _v = getattr(_test_mod, _k)\n"
+             "            if isinstance(_v, type):\n"
+             "                try:\n"
+             "                    if not issubclass(_v, unittest.TestCase):\n"
+             "                        for _a in dir(_v):\n"
+             "                            if _a.startswith('test') and callable(getattr(_v, _a)):\n"
+             "                                _uncollected.append(_k)\n"
+             "                                break\n"
+             "                except Exception:\n"
+             "                    pass\n")
     code += "        result = unittest.main(module=_test_mod)\n"
-    code += ("        print('TEST WAS A SUCCESS' if result.wasSuccessful() "
-             "else 'TEST WAS A FAILURE')\n")
+    code += ("        if result.testsRun == 0 and _uncollected:\n"
+             "            print('MPOS_TEST_RUNNER FATAL: test classes not collected as "
+             "unittest.TestCase: %s' % _uncollected)\n"
+             "        print('TEST WAS A SUCCESS' if result.wasSuccessful() and "
+             "(result.testsRun or not _uncollected) else 'TEST WAS A FAILURE')\n")
     if coverage:
         code += ("    _cov_rpt = {}\n"
                  "    try:\n"

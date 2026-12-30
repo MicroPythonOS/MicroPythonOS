@@ -6,6 +6,8 @@ import mpos.time
 import mpos.shared_preferences
 from ..audio.audiomanager import AudioManager
 from ..battery_manager import BatteryManager
+from ..display_manager import DisplayManager
+from ..power_manager import PowerManager
 from .display_metrics import DisplayMetrics
 from .appearance_manager import AppearanceManager
 from .input_manager import InputManager
@@ -39,12 +41,35 @@ drawer_open = False
 bar_open = False
 # Widgets:
 notification_bar = None
+time_label = None
 notification_icon_label = None   # bell indicator in the top bar (label only – no image in the bar)
 drawer_notifications_title = None
 drawer_notifications_container = None
 drawer = None
 
 _notifications_listener_registered = False
+_screen_timers = []
+
+
+def _set_screen_timers_paused(paused):
+    for timer in _screen_timers:
+        try:
+            if paused:
+                timer.pause()
+            else:
+                timer.resume()
+        except Exception:
+            pass
+
+
+def _on_screen_power_event(event):
+    if event == PowerManager.EVENT_SCREEN_OFF:
+        _set_screen_timers_paused(True)
+    elif event == PowerManager.EVENT_SCREEN_ON:
+        _set_screen_timers_paused(False)
+
+
+PowerManager.add_event_listener(_on_screen_power_event)
 
 _drawer_slider = None          # brightness slider; receives focus when the drawer opens
 _volume_slider = None
@@ -315,7 +340,7 @@ def close_bar(animate=True):
 
 
 def create_notification_bar():
-    global notification_bar, notification_icon_label, _bar_panel
+    global notification_bar, notification_icon_label, _bar_panel, time_label
     # The bar is a singleton; recreating it would leak timers that reference
     # the old labels and eventually crash when they fire.
     if notification_bar is not None:
@@ -382,7 +407,7 @@ def create_notification_bar():
             #battery_label.set_text(f"{round(percent)}%")
             #battery_label.remove_flag(lv.obj.FLAG.HIDDEN)
         update_battery_icon() # run it immediately instead of waiting for the timer
-        lv.timer_create(update_battery_icon, BATTERY_ICON_UPDATE_INTERVAL, None)
+        _screen_timers.append(lv.timer_create(update_battery_icon, BATTERY_ICON_UPDATE_INTERVAL, None))
 
     # Update time
     def update_time(timer):
@@ -415,10 +440,12 @@ def create_notification_bar():
         else:
             temp_label.set_text("42°C")
 
-    lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None)
-    lv.timer_create(update_temperature, TEMPERATURE_UPDATE_INTERVAL, None)
+    _screen_timers.append(lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None))
+    _screen_timers.append(lv.timer_create(update_temperature, TEMPERATURE_UPDATE_INTERVAL, None))
     #lv.timer_create(update_memfree, MEMFREE_UPDATE_INTERVAL, None)
-    lv.timer_create(update_wifi_icon, WIFI_ICON_UPDATE_INTERVAL, None)
+    _screen_timers.append(lv.timer_create(update_wifi_icon, WIFI_ICON_UPDATE_INTERVAL, None))
+    if PowerManager.get_state() == PowerManager.STATE_OFF:
+        _set_screen_timers_paused(True)
 
     _register_notifications_listener()
     _refresh_notification_widgets()
@@ -513,25 +540,16 @@ def create_drawer():
     top_group.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
 
     # ── Brightness row ───────────────────────────────────────────────────────
-    prefs = mpos.shared_preferences.SharedPreferences("com.micropythonos.settings")
-    brightness_int = prefs.get_int("display_brightness", 100)
-    if mpos.ui.main_display:
-        mpos.ui.main_display.set_backlight(brightness_int)
+    brightness_int = DisplayManager.get_brightness()
 
     _drawer_slider = _add_drawer_slider(top_group, "Brightness", 1, brightness_int)
 
     def brightness_slider_changed(e):
         brightness_int = _drawer_slider.get_value()
-        if mpos.ui.main_display:
-            mpos.ui.main_display.set_backlight(brightness_int)
+        DisplayManager.set_brightness(brightness_int, persist=False)
     def brightness_slider_released(e):
         brightness_int = _drawer_slider.get_value()
-        prefs = mpos.shared_preferences.SharedPreferences("com.micropythonos.settings")
-        old_brightness_int = prefs.get_int("display_brightness")
-        if old_brightness_int != brightness_int:
-            editor = prefs.edit()
-            editor.put_int("display_brightness", brightness_int)
-            editor.commit()
+        DisplayManager.set_brightness(brightness_int)
     _drawer_slider.add_event_cb(brightness_slider_changed, lv.EVENT.VALUE_CHANGED, None)
     _drawer_slider.add_event_cb(brightness_slider_released, lv.EVENT.RELEASED, None)
 
@@ -629,28 +647,7 @@ def create_drawer():
     poweroff_label.set_text(lv.SYMBOL.POWER)
     poweroff_label.center()
     def poweroff_cb(e):
-        if __debug__: logger.debug("Power off action...")
-        from .view import remove_and_stop_current_activity
-        remove_and_stop_current_activity()
-        import sys
-        if sys.platform == "esp32":
-            import machine
-            # Give the board definition a chance to cut its own power
-            # (e.g. release a battery power latch) before deep sleep.
-            try:
-                from .. import DeviceInfo
-                board_mod = sys.modules.get("mpos.board." + DeviceInfo.get_hardware_id())
-                if hasattr(board_mod, "power_off"):
-                    board_mod.power_off()
-            except Exception as ex:
-                logger.warning("board power_off hook: %s", ex)
-            if __debug__: logger.debug("Entering deep sleep...")
-            machine.deepsleep()
-        else:
-            import mpos ; mpos.TaskManager.stop()
-            lv.deinit()
-            import os
-            os.system("kill $PPID")
+        PowerManager.power_off()
     poweroff_btn.add_event_cb(poweroff_cb, lv.EVENT.CLICKED, None)
     poweroff_btn.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     _register_focus_callbacks(poweroff_btn)
@@ -715,6 +712,9 @@ def refresh_layout():
     side = DisplayMetrics.min_dimension()
     inset = max(5, side // 24)
     notification_bar.set_style_text_font(font, lv.PART.MAIN)
+    bounds = lv.point_t()
+    lv.text_get_size(bounds, "00:00:00", font, 0, 0, 32767, lv.TEXT_FLAG.NONE)
+    time_label.set_style_min_width(bounds.x, lv.PART.MAIN)
     notification_bar.set_style_pad_hor(inset, lv.PART.MAIN)
     notification_bar.set_style_pad_column(inset, lv.PART.MAIN)
     drawer.set_style_text_font(font, lv.PART.MAIN)

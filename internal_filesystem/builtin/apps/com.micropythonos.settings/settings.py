@@ -2,7 +2,7 @@
 import logging
 import lvgl as lv
 
-from mpos import Activity, AppearanceManager, AppManager, AudioManager, InputManager, Intent, NumberFormat, SettingsActivity, TimeZone, USBManager
+from mpos import Activity, AppearanceManager, AppManager, AudioManager, DisplayManager, InputManager, Intent, NumberFormat, PowerManager, SettingsActivity, TimeZone, USBManager
 from mpos.notification_manager import DEFAULT_NOTIFICATION_SOUND, NOTIFICATION_SOUND_OPTIONS, NotificationManager
 
 logger = logging.getLogger(__name__)
@@ -119,6 +119,7 @@ class Settings(SettingsActivity):
                 "placeholder": "Input/output devices",
             },
             # Basic settings, alphabetically:
+            {"title": "Display Brightness", "key": "display_brightness", "ui": "slider", "min": 5, "max": 100, "default_value": 100, "changed_callback": DisplayManager.set_brightness, "should_show": DisplayManager.has_brightness_levels()},
             {
                 "title": "Font size", "key": "system_font_size", "ui": "radiobuttons",
                 "ui_options": [("Small", "small"), ("Automatic", "auto"), ("Large", "large")],
@@ -127,9 +128,12 @@ class Settings(SettingsActivity):
             {"title": "Haptic feedback", "key": "haptic_feedback", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "off", "should_show": InputManager.has_haptic_feedback()},
             {"title": "Light/Dark Theme", "key": "theme_light_dark", "ui": "radiobuttons", "ui_options":  [("Light", "light"), ("Dark", "dark")], "changed_callback": self.theme_changed},
             {"title": "Notification", "key": "notification_sound", "ui": "radiobuttons", "ui_options": NOTIFICATION_SOUND_OPTIONS, "default_value": DEFAULT_NOTIFICATION_SOUND, "selected_callback": NotificationManager.preview_sound},
+            {"title": "Screen Dim", "key": "screen_dim_timeout", "ui": "dropdown", "ui_options": [("Never", "0"), ("5 seconds", "5000"), ("10 seconds", "10000"), ("30 seconds", "30000")], "default_value": "30000", "changed_callback": lambda *args: PowerManager.reload_settings(), "should_show": DisplayManager.has_brightness_levels()},
+            {"title": "Screen Off", "key": "screen_off_timeout", "ui": "dropdown", "ui_options": [("Never", "0"), ("15 seconds", "15000"), ("30 seconds", "30000"), ("1 minute", "60000"), ("2 minutes", "120000"), ("5 minutes", "300000")], "default_value": "60000", "changed_callback": lambda *args: PowerManager.reload_settings(), "should_show": DisplayManager.has_brightness_control()},
             {"title": "Startup sound", "key": "startup_sound", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "on", "should_show": AudioManager.find_output_by_kind("buzzer")},
             {"title": "Theme Color", "key": "theme_primary_color", "placeholder": "HTML hex color, like: EC048C", "ui": "dropdown", "ui_options": theme_colors, "changed_callback": self.theme_changed, "default_value": AppearanceManager.DEFAULT_PRIMARY_COLOR},
             {"title": "Timezone", "key": "timezone", "ui": "dropdown", "ui_options": [(tz, tz) for tz in TimeZone.get_timezones()], "changed_callback": lambda *args: TimeZone.refresh_timezone_preference()},
+            {"title": "Wake Sources", "key": PowerManager.WAKE_SOURCES_KEY, "ui": "checkboxes", "ui_options": PowerManager.get_available_wake_sources(), "default_value": PowerManager.default_wake_sources_pref(), "changed_callback": lambda *args: PowerManager.reload_settings(), "should_show": bool(PowerManager.get_available_wake_sources())},
             {"title": "Number Format", "key": "number_format", "ui": "dropdown", "ui_options": NumberFormat.get_format_options(), "changed_callback": lambda *args: NumberFormat.refresh_preference(), "default_value": "comma_dot"},
             # Advanced settings, alphabetically:
             # `allow_deselect=True` because saving an empty string here is
@@ -148,8 +152,6 @@ class Settings(SettingsActivity):
             {"title": "Restart to Bootloader", "key": "boot_mode", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("Normal", "normal"), ("Bootloader", "bootloader")], "changed_callback": self.reset_into_bootloader},
             {"title": "Format internal data partition", "key": "format_internal_data_partition", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("No, do not format", "no"), ("Yes, erase all settings, files and non-builtin apps", "yes")], "changed_callback": self.format_internal_data_partition},
             {"title": "Format sdcard FAT32", "key": "format_sdcard_fat32", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("No, do not format", "no"), ("Yes, format sdcard as FAT32", "yes")], "changed_callback": self.format_sdcard_fat32},
-            # This is currently only in the drawer but would make sense to have it here for completeness:
-            #{"title": "Display Brightness", "key": "display_brightness", "placeholder": "A value from 0 to 100."},
             # Maybe also add font size (but ideally then all fonts should scale up/down)
             ])
         return intent

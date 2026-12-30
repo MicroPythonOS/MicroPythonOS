@@ -18,7 +18,7 @@ import mpos
 import mpos.ui
 import mpos.ui.topmenu
 
-from mpos import AppearanceManager, AppManager, BuildInfo, DeviceInfo, DisplayMetrics, SharedPreferences, TaskManager
+from mpos import AppearanceManager, AppManager, BuildInfo, DeviceInfo, DisplayManager, DisplayMetrics, PowerManager, SharedPreferences, TaskManager
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ def _get_boot_splash_src():
     except Exception:
         return "M:builtin/res/MicroPythonOS-logo-white-long-w296.png"
 
-def init_rootscreen():
+def init_rootscreen(show_splash=True):
     """Initialize the root screen and set display metrics."""
     screen = lv.screen_active()
     disp = screen.get_display()
@@ -49,6 +49,8 @@ def init_rootscreen():
     DisplayMetrics.set_resolution(width, height)
     DisplayMetrics.set_dpi(dpi)
     if __debug__: logger.debug("init_rootscreen set resolution to %sx%s at %s DPI", width, height, dpi)
+    if not show_splash:
+        return
 
     # Show logo
     img = lv.image(screen)
@@ -153,7 +155,13 @@ def detect_lilygo_t_deck():
             if (0x5D in found) == (0x14 in found):
                 break
             if 0x55 in found:
-                return True
+                # A camera line that changes during the scan can look like both
+                # chips. It cannot give the GT911's product id.
+                try:
+                    if bus.readfrom_mem(0x5D if 0x5D in found else 0x14, 0x8140, 4, addrsize=16) == b"911\x00":
+                        return True
+                except OSError as e:
+                    if __debug__: logger.debug("No GT911 product id: %s", e)
             time.sleep_ms(200)
     except (OSError, ValueError) as e:
         if __debug__: logger.debug("lilygo_t_deck detection failed: %s", e)
@@ -456,6 +464,9 @@ if lv.display_get_default() is None:
     # loop, with no REPL to debug from.
     raise RuntimeError("Board file mpos.board.%s registered no display, exit initialization!" % board)
 
+DisplayManager.init()
+PowerManager.init()
+
 # Allow LVGL M:/path/to/file or M:relative/path/to/file to work for image set_src etc
 import mpos.fs_driver
 fs_drv = lv.fs_drv_t()
@@ -463,8 +474,19 @@ mpos.fs_driver.fs_register(fs_drv, 'M')
 
 prefs = SharedPreferences("com.micropythonos.settings") # if not value is set, it will start the HowTo app
 
+fast_wake_app = None
+if PowerManager.woke_from_deep_sleep():
+    fast_wake_app = PowerManager.get_fast_wake_app(prefs)
+    if fast_wake_app is not None:
+        logger.warning(
+            "deep-sleep wake (%s): fast path to %s",
+            PowerManager.get_wake_cause(),
+            fast_wake_app,
+        )
+
+AppearanceManager.refresh_system_font(prefs)
 AppearanceManager.init(prefs)
-init_rootscreen() # shows the boot logo
+init_rootscreen(show_splash=fast_wake_app is None) # shows the boot logo on a normal boot
 mpos.ui.topmenu.create_notification_bar()
 mpos.ui.topmenu.create_drawer()
 mpos.ui.handle_back_swipe()
@@ -514,22 +536,32 @@ import utime
 _t0 = utime.ticks_ms()
 launcher_app = AppManager.get_launcher()
 logger.warning("refresh_apps took %d ms", utime.ticks_diff(utime.ticks_ms(), _t0))
-if launcher_app is None:
-    logger.warning("No launcher app found")
-else:
-    started_launcher = AppManager.start_app(launcher_app.fullname)
-    # Then start auto_start_app_early if configured
-    auto_start_app_early = prefs.get_string("auto_start_app_early", "com.micropythonos.howto")
-    if auto_start_app_early and launcher_app.fullname != auto_start_app_early:
-        result = AppManager.start_app(auto_start_app_early)
-        if result is not True:
-            logger.warning("could not run %s app", auto_start_app_early)
+if fast_wake_app is not None:
+    if AppManager.get(fast_wake_app) is not None and AppManager.start_app(fast_wake_app) is True:
+        started_launcher = True
+        logger.warning(
+            "fast wake startup took %d ms",
+            utime.ticks_diff(utime.ticks_ms(), _t0),
+        )
     else:
-        auto_start_app = prefs.get_string("auto_start_app", None)
-        if auto_start_app and launcher_app.fullname != auto_start_app and auto_start_app_early != auto_start_app:
-            result = AppManager.start_app(auto_start_app)
+        fast_wake_app = None
+if fast_wake_app is None:
+    if launcher_app is None:
+        logger.warning("No launcher app found")
+    else:
+        started_launcher = AppManager.start_app(launcher_app.fullname)
+        # Then start auto_start_app_early if configured
+        auto_start_app_early = prefs.get_string("auto_start_app_early", "com.micropythonos.howto")
+        if auto_start_app_early and launcher_app.fullname != auto_start_app_early:
+            result = AppManager.start_app(auto_start_app_early)
             if result is not True:
-                logger.warning("could not run %s app", auto_start_app)
+                logger.warning("could not run %s app", auto_start_app_early)
+        else:
+            auto_start_app = prefs.get_string("auto_start_app", None)
+            if auto_start_app and launcher_app.fullname != auto_start_app and auto_start_app_early != auto_start_app:
+                result = AppManager.start_app(auto_start_app)
+                if result is not True:
+                    logger.warning("could not run %s app", auto_start_app)
 
 # Start boot services (apps declaring boot_completed in manifest)
 try:

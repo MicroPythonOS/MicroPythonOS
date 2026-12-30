@@ -145,9 +145,11 @@ def _log_run_start():
 GAME_WIDTH = 320
 GAME_HEIGHT = 200
 
-# Where the engine comes from. An installed app carries ``esp32s3.xip`` and the
+# Where the engine comes from. An ESP32-S3 app carries ``esp32s3.xip`` and the
 # loader turns it into a contiguous littlefs2e extent inside the filesystem
-# partition; there is no separate core slot.
+# partition; there is no separate core slot. An ESP32-P4 (and a desktop) runs
+# the MicroPython native module instead (``module_rv32imc.mpy`` /
+# ``module_x64.mpy``).
 CORE_PARTITION = "vfs"
 
 # Duke's logic runs at 30 tics and a 320x200 frame is what limits the picture;
@@ -948,6 +950,12 @@ def _make_engine():
         raise RuntimeError(
             "Duke Nukem 3D needs a newer MicroPythonOS (mpos.platform is missing)")
     if sys.platform == "esp32":
+        # A badge runs its SoC's flash-resident core when the package has one
+        # (ESP32-S3); an ESP32-P4 has no core build and runs the native module
+        # from PSRAM.
+        _path, name = find_engine()
+        if name is not None and not name.endswith(".xip"):
+            return _NatmodEngine()
         return _CoreEngine()
     return _NatmodEngine()
 
