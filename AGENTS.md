@@ -207,6 +207,12 @@ Hardware facts that cost time to rediscover:
 - **"Merge what you can unless it has issues" includes design, ownership and scope.** For an external PR to a builtin app or a core subsystem, check the linked issues and the maintainer's comments before the code review. When in doubt, comment and leave it open.
 - **Say what you merged.** When merging a PR locally, post a short comment with the decision and the commit hash, so the thread does not end on an unanswered question.
 
+### Public API and issue triage
+
+- **Check Android / system ownership before endorsing a new public API.** MicroPythonOS follows Android's app model: the OS owns system chrome and apps supply data through managers (`NotificationManager`, Settings preferences), not raw LVGL widgets or visibility overrides. Do not invite a contributor to write a public-API PR until the ownership/design question is settled on the issue. If second thoughts arise later, own the change of mind promptly and politely, merge any independent helpers, and offer a concrete path forward.
+- **An API freeze is not a reason to rush new APIs in.** Freezing API level 1 locks the *existing* public contract; adding a new API later is backward-compatible, while freezing the wrong API is permanent. Review new public APIs on their merits, not by the freeze deadline.
+- **Keep OS-internal helpers internal.** Settings/launcher/topmenu helpers and theme-specific constants (`topmenu.refresh_layout()`, `BACK_SWIPE_*`, appearance colors, etc.) are not app-facing API; keep them unexported/`_`-prefixed and do not describe them as public API in PR comments or freeze notices.
+
 ### Debugging shared-object / identity bugs
 
 The AppStore and AppManager share App objects by reference — `self.apps`, `_by_fullname`, and `_app_list` may all point to the same instance. Mutating any attribute on one path silently changes it everywhere. When tracing a bug where a value is "wrong" despite looking correct in isolation:
