@@ -332,6 +332,18 @@ class PowerManager:
             return False
 
     @staticmethod
+    def get_fast_wake_app(prefs=None):
+        if not PowerManager.woke_from_deep_sleep():
+            return None
+        if prefs is None:
+            from .shared_preferences import SharedPreferences
+            prefs = SharedPreferences(SETTINGS_PREFS)
+        app = prefs.get_string("auto_start_app", None)
+        if not app or app == "com.micropythonos.howto":
+            return None
+        return app
+
+    @staticmethod
     def get_state():
         return PowerManager._state
 
