@@ -9,10 +9,13 @@ class WifiBootService(Service):
 
     def onStart(self, intent):
         import _thread
+        from ..net.connectivity_manager import HAS_NETWORK_MODULE, ConnectivityManager
         from ..net.wifi_service import WifiService
         from ..task_manager import TaskManager
         _thread.stack_size(TaskManager.good_stack_size())
         _thread.start_new_thread(WifiService.auto_connect, ())
+        if HAS_NETWORK_MODULE:
+            ConnectivityManager.get()
 
 
 class TimeSyncBootService(Service):

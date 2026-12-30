@@ -32,6 +32,7 @@ class MockThreadModule:
 _auto_connect_calls = []
 
 class MockWifiService:
+    hotspot_enabled = False
     wifi_busy = False
 
     @staticmethod
@@ -152,6 +153,72 @@ class TestReconnectTrigger(unittest.TestCase):
         self.ConnectivityManager._instance = None
         MockTimer.reset_all()
 
+    def test_boot_retries_without_an_app_opening_the_manager(self):
+        from mpos.app.system_services import WifiBootService
+        WifiBootService().onStart(None)
+        self.assertEqual(len(_auto_connect_calls), 1)
+        timer = MockTimer.get_timer(1)
+        self.assertIsNotNone(timer)
+        for _ in range(3):
+            timer.callback(timer)
+        self.assertEqual(len(_auto_connect_calls), 2)
+
+    def test_one_early_retry_per_outage_then_normal_interval(self):
+        self.mock_network.set_connected(True)
+        cm = self.ConnectivityManager()
+        timer = MockTimer.get_timer(1)
+        for _ in range(2):
+            _auto_connect_calls.clear()
+            self.mock_network.set_connected(False)
+            for _ in range(3):
+                timer.callback(timer)
+            self.assertEqual(len(_auto_connect_calls), 0)
+            timer.callback(timer)
+            self.assertEqual(len(_auto_connect_calls), 1)
+            for _ in range(cm._RECONNECT_INTERVAL - 1):
+                timer.callback(timer)
+            self.assertEqual(len(_auto_connect_calls), 1)
+            timer.callback(timer)
+            self.assertEqual(len(_auto_connect_calls), 2)
+            self.mock_network.set_connected(True)
+            timer.callback(timer)
+
+    def test_busy_radio_defers_retry_until_next_free_check(self):
+        cm = self.ConnectivityManager()
+        timer = MockTimer.get_timer(1)
+        MockWifiService.wifi_busy = True
+        for _ in range(cm._RECONNECT_INTERVAL):
+            timer.callback(timer)
+        self.assertEqual(len(_auto_connect_calls), 0)
+        MockWifiService.wifi_busy = False
+        timer.callback(timer)
+        self.assertEqual(len(_auto_connect_calls), 1)
+
+    def test_manual_retry_during_scan_does_not_wait_for_backoff(self):
+        cm = self.ConnectivityManager()
+        timer = MockTimer.get_timer(1)
+        self.assertTrue(cm.request_reconnect())
+        self.assertEqual(len(_auto_connect_calls), 1)
+        MockWifiService.wifi_busy = True
+        cm.request_reconnect()
+        self.assertEqual(len(_auto_connect_calls), 1)
+        MockWifiService.wifi_busy = False
+        timer.callback(timer)
+        self.assertEqual(len(_auto_connect_calls), 2)
+        timer.callback(timer)
+        self.assertEqual(len(_auto_connect_calls), 2)
+
+    def test_hotspot_stays_active(self):
+        cm = self.ConnectivityManager()
+        timer = MockTimer.get_timer(1)
+        MockWifiService.hotspot_enabled = True
+        try:
+            for _ in range(cm._RECONNECT_INTERVAL):
+                timer.callback(timer)
+            self.assertEqual(len(_auto_connect_calls), 0)
+        finally:
+            MockWifiService.hotspot_enabled = False
+
     def test_reconnect_triggers_at_interval(self):
         """Test that auto_connect is called after RECONNECT_INTERVAL offline checks."""
         cm = self.ConnectivityManager()
@@ -247,6 +314,11 @@ class TestReconnectDesktopMode(unittest.TestCase):
         _restore_mocks()
         self.ConnectivityManager._instance = None
         MockTimer.reset_all()
+
+    def test_boot_does_not_start_a_desktop_monitor(self):
+        from mpos.app.system_services import WifiBootService
+        WifiBootService().onStart(None)
+        self.assertIsNone(MockTimer.get_timer(1))
 
     def test_no_reconnect_on_desktop(self):
         """Test that desktop mode never triggers reconnect."""
