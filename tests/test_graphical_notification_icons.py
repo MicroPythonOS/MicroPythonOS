@@ -47,6 +47,13 @@ class TestNotificationIcons(unittest.TestCase):
         icon = self.render(app_fullname=SETTINGS, icon=lv.SYMBOL.WARNING)
         self.assertEqual(icon.get_text(), lv.SYMBOL.WARNING)
 
+    def test_text_icon_fits_without_wrapping(self):
+        icon = self.render(icon="INFO")
+        bounds = lv.point_t()
+        lv.text_get_size(bounds, "INFO", icon.get_style_text_font(0), 0, 0, 32767, lv.TEXT_FLAG.NONE)
+        self.assertTrue(icon.get_content_width() >= bounds.x)
+        self.assertTrue(get_widget_coords(icon)["x2"] < get_widget_coords(icon.get_parent().get_child(1))["x1"])
+
     def test_explicit_images(self):
         app = AppManager.get(SETTINGS)
         descriptor = lv.image_dsc_t({"data_size": len(app.icon_data), "data": app.icon_data})

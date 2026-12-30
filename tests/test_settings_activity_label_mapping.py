@@ -89,6 +89,33 @@ class TestRowValueTextNonStringValues(unittest.TestCase):
         self.assertEqual(_row_value_text({"key": "n"}, "abc"), "abc")
 
 
+class TestCheckboxesLabelMapping(unittest.TestCase):
+
+    def test_checkboxes_maps_comma_separated_values_to_labels(self):
+        setting = {
+            "key": "wake_sources",
+            "ui": "checkboxes",
+            "ui_options": [
+                ("Power button", "power_button"),
+                ("Touch", "touch"),
+                ("Wrist raise", "wrist_raise"),
+            ],
+        }
+        self.assertEqual(
+            _value_label_for(setting, "wrist_raise,power_button"),
+            "Power button, Wrist raise",
+        )
+        self.assertEqual(_value_label_for(setting, "touch"), "Touch")
+        self.assertEqual(_value_label_for(setting, ""), "(none)")
+        self.assertEqual(_row_value_text(setting, ""), "(none)")
+        setting_with_default = dict(setting)
+        setting_with_default["default_value"] = "power_button,touch"
+        self.assertEqual(
+            _row_value_text(setting_with_default, None),
+            "(defaults to Power button, Touch)",
+        )
+
+
 class TestShouldShow(unittest.TestCase):
 
     def _should_show(self, setting):

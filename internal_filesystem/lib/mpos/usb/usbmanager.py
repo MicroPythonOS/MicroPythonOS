@@ -441,82 +441,101 @@ class USBManager:
     @classmethod
     def _swap_to(cls, display, name):
         import mpos.ui
-        from mpos import AppManager, DisplayMetrics, InputManager
+        from mpos import AppManager, DisplayManager, DisplayMetrics, InputManager, PowerManager
         from mpos.ui.view import remove_and_stop_all_activities
         old = mpos.ui.main_display
         logger.warning("sw teardown old=%s new=%s" % (type(old).__name__, type(display).__name__))
-        indevs = InputManager.list_indevs()
-        logger.warning("sw indevs=%d stack=%d" % (len(indevs), len(mpos.ui.view.screen_stack)))
-        cls._pump_suspend()
-        for indev in indevs:
-            indev.enable(False)
-        remove_and_stop_all_activities()
-        logger.warning("sw torn down stack=%d" % (len(mpos.ui.view.screen_stack)))
-        cls._load_blank(old)
-        logger.warning("sw inval off")
-        old.enable_invalidation(False)
-        logger.warning("sw inval off old ok")
-        display.enable_invalidation(False)
-        logger.warning("sw inval off new ok")
+        usb_lock = False
         if name == "usb":
-            try:
-                cls._panel_backlight = old.get_backlight()
-                logger.warning("sw panel bl=%s" % (cls._panel_backlight))
-            except Exception as e:
-                logger.error("sw panel bl read fail: %s" % (e))
-                cls._panel_backlight = None
-            try:
-                old.set_backlight(0)
-                logger.warning("sw panel blanked")
-            except Exception as e:
-                logger.error("panel blank fail: %s" % (e))
+            PowerManager.acquire_wake_lock("usb_display")
+            usb_lock = True
         try:
-            logger.warning("sw default")
-            display.set_default()
-            mpos.ui.main_display = display
-            if name == "panel":
-                level = cls._panel_backlight
-                if level is None or level < 0:
-                    level = cls._brightness_pref()
-                try:
-                    display.set_backlight(level)
-                except Exception as e:
-                    logger.error("panel bl restore fail: %s" % (e))
-            logger.warning("sw indevs")
-            cls._repoint_indevs(display, old)
+            indevs = InputManager.list_indevs()
+            logger.warning("sw indevs=%d stack=%d" % (len(indevs), len(mpos.ui.view.screen_stack)))
+            cls._pump_suspend()
+            for indev in indevs:
+                indev.enable(False)
+            remove_and_stop_all_activities()
+            logger.warning("sw torn down stack=%d" % (len(mpos.ui.view.screen_stack)))
+            cls._load_blank(old)
+            logger.warning("sw inval off")
+            old.enable_invalidation(False)
+            logger.warning("sw inval off old ok")
+            display.enable_invalidation(False)
+            logger.warning("sw inval off new ok")
             if name == "usb":
-                cls._wrap_all_touch(display, old)
-            else:
-                cls._unwrap_touch()
-            logger.warning("sw metrics")
-            DisplayMetrics.set_resolution(display.get_horizontal_resolution(), display.get_vertical_resolution())
-            DisplayMetrics.set_dpi(display.get_dpi())
-            logger.warning("sw topmenu")
-            mpos.ui.topmenu.move_to_display()
-            logger.warning("sw gestures")
-            # Gesture zones are recreated (one leaked set per switch, harmless).
-            mpos.ui.handle_back_swipe()
-            mpos.ui.handle_top_swipe()
-            logger.warning("sw launcher")
-            launcher = AppManager.get_launcher()
-            if launcher is None:
-                raise RuntimeError("no launcher")
-            logger.warning("sw starting %s" % (launcher.fullname))
-            ok = AppManager.start_app(launcher.fullname)
-            logger.warning("sw started=%s" % (ok))
-        finally:
-            logger.warning("sw inval on")
+                if DisplayManager.has_brightness_control():
+                    DisplayManager._apply_backlight(0)
+                    logger.warning("sw panel blanked")
+                else:
+                    try:
+                        cls._panel_backlight = old.get_backlight()
+                        logger.warning("sw panel bl=%s" % (cls._panel_backlight))
+                    except Exception as e:
+                        logger.error("sw panel bl read fail: %s" % (e))
+                        cls._panel_backlight = None
+                    try:
+                        old.set_backlight(0)
+                        logger.warning("sw panel blanked")
+                    except Exception as e:
+                        logger.error("panel blank fail: %s" % (e))
             try:
-                display.enable_invalidation(True)
-            except Exception as e:
-                logger.error("inval on fail: %s" % (e))
-            try:
-                old.enable_invalidation(True)
-            except Exception as e:
-                logger.error("old inval on fail: %s" % (e))
-            cls._pump_resume()
-        cls._active = name
-        logger.warning("switched to %s" % (name))
+                logger.warning("sw default")
+                display.set_default()
+                mpos.ui.main_display = display
+                if name == "panel":
+                    if DisplayManager.has_brightness_control():
+                        DisplayManager._apply_backlight(DisplayManager.get_brightness())
+                    else:
+                        level = cls._panel_backlight
+                        if level is None or level < 0:
+                            level = DisplayManager.get_brightness()
+                        try:
+                            display.set_backlight(level)
+                        except Exception as e:
+                            logger.error("panel bl restore fail: %s" % (e))
+                logger.warning("sw indevs")
+                cls._repoint_indevs(display, old)
+                if name == "usb":
+                    cls._wrap_all_touch(display, old)
+                else:
+                    cls._unwrap_touch()
+                logger.warning("sw metrics")
+                DisplayMetrics.set_resolution(display.get_horizontal_resolution(), display.get_vertical_resolution())
+                DisplayMetrics.set_dpi(display.get_dpi())
+                logger.warning("sw topmenu")
+                mpos.ui.topmenu.move_to_display()
+                logger.warning("sw gestures")
+                # Gesture zones are recreated (one leaked set per switch, harmless).
+                mpos.ui.handle_back_swipe()
+                mpos.ui.handle_top_swipe()
+                logger.warning("sw launcher")
+                launcher = AppManager.get_launcher()
+                if launcher is None:
+                    raise RuntimeError("no launcher")
+                logger.warning("sw starting %s" % (launcher.fullname))
+                ok = AppManager.start_app(launcher.fullname)
+                logger.warning("sw started=%s" % (ok))
+            finally:
+                logger.warning("sw inval on")
+                try:
+                    display.enable_invalidation(True)
+                except Exception as e:
+                    logger.error("inval on fail: %s" % (e))
+                try:
+                    old.enable_invalidation(True)
+                except Exception as e:
+                    logger.error("old inval on fail: %s" % (e))
+                cls._pump_resume()
+            cls._active = name
+            logger.warning("switched to %s" % (name))
+            if name == "panel":
+                PowerManager.release_wake_lock("usb_display")
+                usb_lock = False
+        except Exception:
+            if usb_lock:
+                PowerManager.release_wake_lock("usb_display")
+            raise
 
     @classmethod
     def _pump_suspend(cls):
@@ -545,14 +564,6 @@ class USBManager:
                 logger.warning("sw pump on")
         except Exception as e:
             logger.error("sw pump on fail: %s" % (e))
-
-    @classmethod
-    def _brightness_pref(cls):
-        try:
-            from mpos import SharedPreferences
-            return SharedPreferences("com.micropythonos.settings").get_int("display_brightness", 100)
-        except Exception:
-            return 100
 
     @classmethod
     def _repoint_indevs(cls, display, old):

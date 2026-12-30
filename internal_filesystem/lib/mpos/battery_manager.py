@@ -81,6 +81,14 @@ class BatteryManager:
         return _adc_pin is not None
 
     @staticmethod
+    def is_charging():
+        return None
+
+    @staticmethod
+    def is_usb_present():
+        return None
+
+    @staticmethod
     def read_raw_adc(force_refresh=False):
         """
         Read raw ADC value (0-4095) with adaptive caching.

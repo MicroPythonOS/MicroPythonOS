@@ -16,8 +16,9 @@ import lvgl as lv
 
 import mpos.ui
 import mpos.ui.focus_direction
-from drivers.indev.sdl_keyboard import (
-    KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_UP, MposSDLKeyboard)
+if sys.platform != "esp32":
+    from drivers.indev.sdl_keyboard import (
+        KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_UP, MposSDLKeyboard)
 
 
 class _Data:
