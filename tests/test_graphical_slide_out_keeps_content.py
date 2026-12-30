@@ -66,7 +66,6 @@ class TestGraphicalSlideOutKeepsContent(unittest.TestCase):
 
     def open(self):
         activity = _Painted()
-        activity.screen_transition_ms = 240
         activity.onCreate()
         wait_for_render(_SLIDE_FRAMES)
         return activity

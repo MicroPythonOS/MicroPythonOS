@@ -1,0 +1,18 @@
+diff --git a/ports/esp32/boards/ESP32_GENERIC_P4/mpconfigboard.h b/ports/esp32/boards/ESP32_GENERIC_P4/mpconfigboard.h
+--- a/ports/esp32/boards/ESP32_GENERIC_P4/mpconfigboard.h
++++ b/ports/esp32/boards/ESP32_GENERIC_P4/mpconfigboard.h
+@@ -13,6 +13,14 @@
+ 
+ #define MICROPY_HW_ENABLE_SDCARD            (1)
+ 
++// The native games (Doom, Duke Nukem 3D) run on the MicroPython task on the
++// ESP32-P4 (the ESP32-S3 gives them the core's 48 KiB worker task). Duke's
++// deepest path needs about 38 KiB, and its CON compiler overflows the
++// default 24 KiB stack.
++#ifndef MICROPY_TASK_STACK_SIZE
++#define MICROPY_TASK_STACK_SIZE             (48 * 1024)
++#endif
++
+ #ifndef USB_SERIAL_JTAG_PACKET_SZ_BYTES
+ #define USB_SERIAL_JTAG_PACKET_SZ_BYTES (64)
+ #endif

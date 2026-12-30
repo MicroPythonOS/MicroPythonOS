@@ -361,6 +361,12 @@ else:
     # Found I2C device at address: 107 ($0x6B) -> Power management unit (PMU/BMU)
 
     unphone = UnPhone(i2c=i2c_bus)
+    try:
+        from mpos import BatteryManager
+
+        BatteryManager.is_usb_present = lambda *args, **kwargs: unphone.usb_power_connected()
+    except Exception as e:
+        logger.error("BatteryManager USB status setup failed: %s", e)
 
 
 # Manually set MISO pin to input with pull-up to avoid it floating and causing issues on the SPI bus,
@@ -533,5 +539,23 @@ InputManager.register_indev(indev, button_keys=(
     lv.KEY.ESC, lv.KEY.NEXT, lv.KEY.ENTER))
 
 unphone.rgb(0, 1, 0)  # Green to indicate init is done
+
+
+def power_off():
+    unphone.turn_off()
+
+
+def prepare_suspend():
+    from mpos import PowerManager
+    if PowerManager.is_wake_source_enabled(PowerManager.WAKE_POWER_BUTTON):
+        unphone._wake_on_power_switch()
+    else:
+        esp32.wake_on_ext0(pin=None)
+
+
+from mpos import PowerManager
+PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+
 
 if __debug__: logger.debug("\nunphone.py init finished\n")

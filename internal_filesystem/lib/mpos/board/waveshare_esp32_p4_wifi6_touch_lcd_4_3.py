@@ -40,7 +40,6 @@ LCD_ROTATION = 270   # 270 or 90: landscape (which way is up; 90 is upside down 
 LCD_RST = 27
 LCD_BL = 26          # backlight enable, PWM dimmable, ACTIVE LOW (the BSP drives its LEDC channel inverted)
 
-DISPLAY_REFRESH_MS = const(16)
 TOUCH_POLL_MS = const(8)
 
 I2C_HOST = 0
@@ -113,7 +112,6 @@ mpos.ui.main_display = ST7701_DSI(
               180: lv.DISPLAY_ROTATION._180, 270: lv.DISPLAY_ROTATION._270}[LCD_ROTATION],
 )  # triggers lv.init()
 mpos.ui.main_display.init()
-lv.display_get_default().get_refr_timer().set_period(DISPLAY_REFRESH_MS)
 if __debug__: logger.debug("ST7701 panel ID: %s", mpos.ui.main_display.panel_id)
 
 mpos.ui.main_display.set_backlight = _set_backlight

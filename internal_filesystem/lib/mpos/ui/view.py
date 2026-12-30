@@ -15,9 +15,18 @@ screen_stack = []
 # screen load frees it through LVGL's auto_del.
 _orphan_screen = None
 
-_DEFAULT_TRANSITION_MS = 0
 _SLIDE_PICTURE_HEADROOM = 64 * 1024
 _slide_pictures = []
+
+
+def _set_activity_wake_lock(activity, enabled):
+    if activity is None or not getattr(activity, "keep_screen_on", False):
+        return
+    from ..power_manager import PowerManager
+    if enabled:
+        PowerManager.acquire_wake_lock("activity")
+    else:
+        PowerManager.release_wake_lock("activity")
 
 
 def _snapshot_for_slide(screen):
@@ -107,6 +116,7 @@ def setContentView(new_activity, new_screen):
     global screen_stack, _orphan_screen
     if screen_stack:
         current_activity, current_screen, current_focusgroup, _ = screen_stack[-1]
+        _set_activity_wake_lock(current_activity, False)
         try:
             current_activity.onPause(current_screen)
         except Exception as e:
@@ -139,7 +149,7 @@ def setContentView(new_activity, new_screen):
     # Most activities slide in. One that paints its own start-up sets this to
     # 0: a zero-duration load activates the screen at once, so a progress
     # repaint during a blocking start lands on it instead of the old screen.
-    transition_ms = getattr(new_activity, "screen_transition_ms", _DEFAULT_TRANSITION_MS)
+    transition_ms = getattr(new_activity, "screen_transition_ms", 500)
     if transition_ms:
         lv.screen_load_anim(
             new_screen, lv.SCREEN_LOAD_ANIM.OVER_LEFT, transition_ms, 0, auto_del)
@@ -147,12 +157,14 @@ def setContentView(new_activity, new_screen):
         lv.screen_load_anim(
             new_screen, lv.SCREEN_LOAD_ANIM.NONE, 0, 0, auto_del)
     _drop_keys_pressed_on_the_previous_screen()
+    _set_activity_wake_lock(new_activity, True)
     if new_activity:
         try:
             new_activity.onResume(new_screen)
         except Exception as e:
             logger.error("onResume caught exception:")
             sys.print_exception(e)
+            _set_activity_wake_lock(new_activity, False)
             from mpos.ui.errordialog import show_app_error_dialog
             show_app_error_dialog(
                 new_activity.appFullName, e, is_lifecycle=True
@@ -165,11 +177,13 @@ def remove_and_stop_all_activities():
         remove_and_stop_current_activity()
     # Every app is gone. Drop the cached TTF fonts.
     FontManager._clear_cache()
+    lv.image.cache_drop(None)
 
 def remove_and_stop_current_activity():
     global _orphan_screen
     current_activity, current_screen, current_focusgroup, _ = screen_stack.pop()
     if current_activity:
+        _set_activity_wake_lock(current_activity, False)
         try:
             current_activity.onPause(current_screen)
         except Exception as e:
@@ -233,10 +247,9 @@ def finish_current_activity():
 
     close_top_layer_msgboxes()
 
-    closing_activity, closing_screen, _, _ = screen_stack[-1]
-    transition_ms = getattr(closing_activity, "screen_transition_ms", _DEFAULT_TRANSITION_MS)
+    closing_screen = screen_stack[-1][1]
     picture = None
-    if transition_ms and closing_screen and closing_screen == lv.screen_active():
+    if closing_screen and closing_screen == lv.screen_active():
         try:
             picture = _snapshot_for_slide(closing_screen)
         except Exception as e:
@@ -255,8 +268,7 @@ def finish_current_activity():
     if __debug__: logger.debug("finish_current_activity got %s, %s, %s, %s", prev_activity, prev_screen, prev_focusgroup, prev_focused)
     # auto_del below deletes the screen just popped, so it is no longer orphaned.
     _orphan_screen = None
-    animation = lv.SCREEN_LOAD_ANIM.OVER_RIGHT if transition_ms else lv.SCREEN_LOAD_ANIM.NONE
-    lv.screen_load_anim(prev_screen, animation, transition_ms or 0, 0, True)
+    lv.screen_load_anim(prev_screen, lv.SCREEN_LOAD_ANIM.OVER_RIGHT, 500, 0, True)
     _drop_keys_pressed_on_the_previous_screen()
 
     default_group = lv.group_get_default()
@@ -269,6 +281,7 @@ def finish_current_activity():
             except lv.LvReferenceError:
                 pass
 
+    _set_activity_wake_lock(prev_activity, True)
     if prev_activity:
         prev_activity.onResume(prev_screen)
 

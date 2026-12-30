@@ -1,3 +1,4 @@
+import time
 import unittest
 from mpos.time_zone import TimeZone
 from mpos.time_zones import TIME_ZONE_MAP
@@ -42,6 +43,53 @@ class TestTimeZoneToPosix(unittest.TestCase):
             result = TimeZone.timezone_to_posix_time_zone(tz_name)
             self.assertIsInstance(result, str)
             self.assertTrue(len(result) > 0, f"Empty result for {tz_name}")
+
+
+class TestGetAbbreviation(unittest.TestCase):
+
+    WINTER = time.mktime((2026, 1, 15, 12, 0, 0, 0, 0))
+    SUMMER = time.mktime((2026, 7, 15, 12, 0, 0, 0, 0))
+
+    def setUp(self):
+        self._saved_preference = TimeZone.timezone_preference
+
+    def tearDown(self):
+        TimeZone.timezone_preference = self._saved_preference
+
+    def _check(self, timezone, winter, summer):
+        TimeZone.timezone_preference = timezone
+        self.assertEqual(TimeZone.get_abbreviation(self.WINTER), winter)
+        self.assertEqual(TimeZone.get_abbreviation(self.SUMMER), summer)
+
+    def test_daylight_saving(self):
+        self._check("America/Denver", "MST", "MDT")
+
+    def test_no_daylight_saving(self):
+        self._check("America/Phoenix", "MST", "MST")
+
+    def test_southern_hemisphere(self):
+        self._check("Australia/Sydney", "AEDT", "AEST")
+
+    def test_winter_time_is_the_daylight_name(self):
+        self._check("Europe/Dublin", "GMT", "IST")
+
+    def test_numeric_zones(self):
+        self._check("Asia/Dubai", "+04", "+04")
+        self._check("Atlantic/Azores", "-01", "+00")
+
+    def test_now(self):
+        TimeZone.timezone_preference = "America/Denver"
+        self.assertIn(TimeZone.get_abbreviation(), ("MST", "MDT"))
+
+    def test_all_timezones(self):
+        for timezone in TIME_ZONE_MAP:
+            TimeZone.timezone_preference = timezone
+            for t in (self.WINTER, self.SUMMER):
+                abbreviation = TimeZone.get_abbreviation(t)
+                self.assertTrue(
+                    2 < len(abbreviation) < 6 and "<" not in abbreviation,
+                    f"Bad abbreviation {abbreviation} for {timezone}",
+                )
 
 
 class TestGetTimezones(unittest.TestCase):

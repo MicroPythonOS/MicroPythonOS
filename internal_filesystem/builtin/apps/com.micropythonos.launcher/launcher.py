@@ -140,8 +140,6 @@ class Launcher(Activity):
         self._focus_last_or_first()
 
     def _launch_app(self, fullname):
-        if self._splash_screen is not None:
-            return
         self._last_started_fullname = fullname
 
         # Uncomment to disable the splash screen display when starting an app:
@@ -164,16 +162,13 @@ class Launcher(Activity):
                 splash_icon.align(lv.ALIGN.CENTER, 0, 0)
 
         self._splash_screen = splash_screen
-        lv.screen_load(splash_screen)
+        animation_time = 250
+        lv.screen_load_anim(splash_screen, lv.SCREEN_LOAD_ANIM.OVER_LEFT, animation_time, 0, False)
 
         # Wait until after the animation so LVGL renders the splash before the app starts
-        lv.timer_create(lambda t: self._do_start_app(t, fullname), 1, None).set_repeat_count(1)
+        timer = lv.timer_create(lambda t: self._do_start_app(t, fullname), 2*animation_time, None).set_repeat_count(1)
 
     def _do_start_app(self, timer, fullname):
-        if self._splash_screen is None or self._splash_screen != lv.screen_active():
-            self._cleanup_splash_screen()
-            return
-        lv.refr_now(None)
         start_result = AppManager.start_app(fullname)
         if __debug__: logger.debug("start_result=%s", start_result)
 
@@ -181,7 +176,7 @@ class Launcher(Activity):
         # screen reference (lv.screen_active() would be unreliable here if a
         # new app screen was partially pushed before failing).
         if start_result is False:
-            lv.screen_load(self._screen)
+            lv.screen_load_anim(self._screen, lv.SCREEN_LOAD_ANIM.OVER_RIGHT, 500, 0, True)
             self.onResume(self._screen)
         else:
             self._cleanup_splash_screen()

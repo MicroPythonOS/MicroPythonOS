@@ -135,13 +135,6 @@ class TestDrawerOpenClose(unittest.TestCase):
         NotificationManager.cancel_all()
         gc.collect()
 
-    def test_drawer_opens_and_closes_without_a_slide(self):
-        topmenu.open_drawer()
-        topmenu.drawer.update_layout()
-        self.assertEqual(topmenu.drawer.get_y(), AppearanceManager.NOTIFICATION_BAR_HEIGHT)
-        topmenu.close_drawer()
-        self.assertTrue(topmenu.drawer.has_flag(lv.obj.FLAG.HIDDEN))
-
     def test_open_drawer_sets_flag_and_shows_widget(self):
         topmenu.open_drawer()
         drawer = _wait_drawer_open(timeout=8)
