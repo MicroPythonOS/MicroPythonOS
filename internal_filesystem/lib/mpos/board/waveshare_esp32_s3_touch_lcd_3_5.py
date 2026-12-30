@@ -149,6 +149,21 @@ from mpos import PowerManager
 PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
 PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
 
+# === RTC (PCF85063 @ 0x51) ===
+try:
+    import drivers.rtc.pcf85063 as pcf85063
+    from mpos import TimeZone
+
+    _rtc_dev = i2c.I2C.Device(bus=i2c_bus, dev_id=pcf85063.I2C_ADDR, reg_bits=8)
+    _rtc = pcf85063.PCF85063(_rtc_dev)
+    if not _rtc.oscillator_stopped():
+        _dt = _rtc.datetime()
+        if _dt[0] >= 2024:
+            machine.RTC().datetime((_dt[0], _dt[1], _dt[2], _dt[3], _dt[4], _dt[5], _dt[6], 0))
+    TimeZone.rtc = _rtc
+except Exception as e:
+    logger.error("PCF85063 RTC init failed: %s" % (e))
+
 # === AUDIO (ES8311 codec, onboard speaker connector + microphone) ===
 # I2S pins from Waveshare's demo code (01_audio_out / 04_es8311_example):
 # MCLK=12, BCLK=13, LRCK/WS=15, ESP32->codec (playback)=16, codec->ESP32
