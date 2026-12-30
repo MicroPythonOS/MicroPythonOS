@@ -206,6 +206,8 @@ class NativeActivity(Activity):
         self.setContentView(self.screen)
 
     def onResume(self, screen):
+        from mpos import PowerManager
+        PowerManager.acquire_wake_lock("native")
         self._paused = False
         self._keypad_state(True)
         if not self._started:
@@ -246,6 +248,8 @@ class NativeActivity(Activity):
         self._close_audio()
         if self._surface is not None:
             self._surface.end()
+        from mpos import PowerManager
+        PowerManager.release_wake_lock("native")
 
     def onStop(self, screen):
         self._keypad_state(False)

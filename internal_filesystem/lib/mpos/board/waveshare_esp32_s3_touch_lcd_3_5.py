@@ -122,9 +122,14 @@ try:
 
     from mpos import BatteryManager
     pmu = AXP2101(i2c_bus, addr=PMU_ADDR)
+    pmu.setLowBatWarnThreshold(5)
     BatteryManager.read_raw_adc = lambda *args: 0
     BatteryManager.has_battery = lambda *args: True
     BatteryManager.get_battery_percentage = pmu.getBatteryPercent
+    BatteryManager.read_battery_voltage = lambda *args: pmu.getBattVoltage() / 1000
+    BatteryManager.is_charging = lambda *args: pmu.isCharging()
+    BatteryManager.is_usb_present = lambda *args: pmu.isVbusIn()
+    BatteryManager.pmu = pmu
 except Exception as e:
     logger.error("AXP2101 init failed: %s" % (e))
 
@@ -139,6 +144,25 @@ def power_off():
 from mpos import SensorManager
 
 SensorManager.init(i2c_bus, address=IMU_ADDR, mounted_position=SensorManager.FACING_EARTH)
+
+from mpos import PowerManager
+PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
+
+# === RTC (PCF85063 @ 0x51) ===
+try:
+    import drivers.rtc.pcf85063 as pcf85063
+    from mpos import TimeZone
+
+    _rtc_dev = i2c.I2C.Device(bus=i2c_bus, dev_id=pcf85063.I2C_ADDR, reg_bits=8)
+    _rtc = pcf85063.PCF85063(_rtc_dev)
+    if not _rtc.oscillator_stopped():
+        _dt = _rtc.datetime()
+        if _dt[0] >= 2024:
+            machine.RTC().datetime((_dt[0], _dt[1], _dt[2], _dt[3], _dt[4], _dt[5], _dt[6], 0))
+    TimeZone.rtc = _rtc
+except Exception as e:
+    logger.error("PCF85063 RTC init failed: %s" % (e))
 
 # === AUDIO (ES8311 codec, onboard speaker connector + microphone) ===
 # I2S pins from Waveshare's demo code (01_audio_out / 04_es8311_example):

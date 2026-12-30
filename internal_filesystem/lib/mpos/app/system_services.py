@@ -25,6 +25,13 @@ class TimeSyncBootService(Service):
             TaskManager.create_supervised_task(time.retry_time_sync)
 
 
+class PowerBootService(Service):
+
+    def onStart(self, intent):
+        from ..power_manager import PowerManager
+        PowerManager.start_policy()
+
+
 class WebServerBootService(Service):
 
     def onStart(self, intent):
@@ -51,5 +58,6 @@ class AIOReplService(Service):
 
 AppManager.register_service("boot_completed", WifiBootService, fullname="com.micropythonos.system")
 AppManager.register_service("boot_completed", TimeSyncBootService, fullname="com.micropythonos.system")
+AppManager.register_service("boot_completed", PowerBootService, fullname="com.micropythonos.system")
 AppManager.register_service("boot_completed", WebServerBootService, fullname="com.micropythonos.system")
 AppManager.register_service("boot_completed", AIOReplService, fullname="com.micropythonos.system")

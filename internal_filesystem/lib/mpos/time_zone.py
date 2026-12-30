@@ -33,6 +33,41 @@ class TimeZone:
         return TIME_ZONE_MAP[timezone]
 
     @staticmethod
+    def get_abbreviation(t=None):
+        """
+        Get the abbreviation of the timezone set in the settings, such as 'MST' or 'MDT'.
+
+        Args:
+            t (int or None): Time as returned by time.time(), or None for the current time.
+
+        Returns:
+            str: Abbreviation in effect at that time. Numeric zones give their offset (e.g., '+04').
+        """
+        import time
+        import localPTZtime
+        if not TimeZone.timezone_preference:
+            TimeZone.refresh_timezone_preference()
+        ptz = TimeZone.timezone_to_posix_time_zone(TimeZone.timezone_preference)
+        names = []
+        name = ""
+        in_brackets = False
+        for char in ptz.split(",")[0] + "0":
+            if char == "<":
+                in_brackets = True
+            elif char == ">":
+                in_brackets = False
+            elif in_brackets or char.isalpha():
+                name += char
+                continue
+            if name:
+                names.append(name)
+                name = ""
+        if len(names) == 1:
+            return names[0]
+        isdst = localPTZtime.tzoffset(time.time() if t is None else t, ptz)[1]
+        return names[1] if isdst else names[0]
+
+    @staticmethod
     def get_timezones():
         """
         Get a list of all available timezone names.
