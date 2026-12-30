@@ -28,10 +28,13 @@ def _get_main_display():
 class PowerBackend:
     """Default power backend."""
 
-    def power_off(self):
+    def _board_module(self):
         import sys
         from .device_info import DeviceInfo
-        board_mod = sys.modules.get("mpos.board." + DeviceInfo.get_hardware_id())
+        return sys.modules.get("mpos.board." + DeviceInfo.get_hardware_id())
+
+    def power_off(self):
+        board_mod = self._board_module()
         if board_mod is not None and hasattr(board_mod, "power_off"):
             board_mod.power_off()
 
@@ -50,10 +53,12 @@ class PowerBackend:
             return None
 
     def can_pmu_off(self):
-        return False
+        board_mod = self._board_module()
+        return bool(getattr(board_mod, "can_pmu_off", False))
 
     def can_wake_after_pmu_off(self):
-        return False
+        board_mod = self._board_module()
+        return bool(getattr(board_mod, "can_wake_after_pmu_off", False))
 
 
 class PowerManager:
@@ -66,6 +71,8 @@ class PowerManager:
     EVENT_CHARGER_INSERTED = "charger_inserted"
     EVENT_CHARGER_REMOVED = "charger_removed"
     EVENT_BATTERY_LOW = "battery_low"
+    EVENT_SCREEN_OFF = "screen_off"
+    EVENT_SCREEN_ON = "screen_on"
 
     LOW_BATTERY_THRESHOLD = 5
     LOW_BATTERY_NOTIFICATION_ID = "system.battery_low"
@@ -174,6 +181,24 @@ class PowerManager:
                 callback(name)
             except Exception as e:
                 logger.warning("PowerManager event listener failed for %s: %s", name, e)
+
+    @staticmethod
+    def _notify_screen_state(screen_on):
+        try:
+            from .ui.view import screen_stack
+        except Exception:
+            return
+        if not screen_stack:
+            return
+        activity = screen_stack[-1][0]
+        if activity is None:
+            return
+        callback = getattr(activity, "onScreenOn" if screen_on else "onScreenOff", None)
+        if callable(callback):
+            try:
+                callback()
+            except Exception as e:
+                logger.warning("Activity screen state callback failed: %s", e)
 
     @staticmethod
     def _handle_battery_low():
@@ -305,6 +330,7 @@ class PowerManager:
 
     @staticmethod
     def wake():
+        was_off = PowerManager._state == PowerManager.STATE_OFF
         if PowerManager._state != PowerManager.STATE_ACTIVE:
             PowerManager._state = PowerManager.STATE_ACTIVE
             DisplayManager._set_power_brightness(None)
@@ -313,6 +339,9 @@ class PowerManager:
         if DisplayManager.has_brightness_control():
             PowerManager._trigger_activity()
         PowerManager._last_idle_ms = 0
+        if was_off:
+            PowerManager._notify_screen_state(True)
+            PowerManager._emit(PowerManager.EVENT_SCREEN_ON)
 
     @staticmethod
     def dim():
@@ -328,9 +357,13 @@ class PowerManager:
 
     @staticmethod
     def _enter_off():
+        was_off = PowerManager._state == PowerManager.STATE_OFF
         PowerManager._state = PowerManager.STATE_OFF
         DisplayManager._set_power_brightness(0)
         PowerManager._show_overlay()
+        if not was_off:
+            PowerManager._notify_screen_state(False)
+            PowerManager._emit(PowerManager.EVENT_SCREEN_OFF)
 
     @staticmethod
     def sleep_now():
@@ -423,11 +456,20 @@ class PowerManager:
             if backend is None:
                 backend = PowerBackend()
             hook = getattr(backend, "power_off", None)
+            hook_ok = False
             if callable(hook):
                 try:
                     hook()
+                    hook_ok = True
                 except Exception as e:
                     logger.warning("board power_off hook: %s", e)
+            can_pmu_off = getattr(backend, "can_pmu_off", None)
+            can_wake = getattr(backend, "can_wake_after_pmu_off", None)
+            if (hook_ok and callable(can_pmu_off) and can_pmu_off()
+                    and callable(can_wake) and can_wake()):
+                if __debug__:
+                    logger.debug("PMU power off handled by board hook.")
+                return
             if __debug__:
                 logger.debug("Entering deep sleep...")
             import machine

@@ -540,4 +540,9 @@ InputManager.register_indev(indev, button_keys=(
 
 unphone.rgb(0, 1, 0)  # Green to indicate init is done
 
+
+def power_off():
+    unphone.turn_off()
+
+
 if __debug__: logger.debug("\nunphone.py init finished\n")
