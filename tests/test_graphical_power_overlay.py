@@ -280,6 +280,27 @@ class TestScreenStateNotifications(PowerOverlayTestCase):
         finally:
             topmenu._screen_timers = saved_timers
 
+    def test_touch_does_not_wake_when_touch_wake_source_disabled(self):
+        saved_sources = list(PowerManager._wake_sources)
+        saved_enabled = (
+            set(PowerManager._enabled_wake_sources)
+            if PowerManager._enabled_wake_sources is not None
+            else None
+        )
+        try:
+            PowerManager.clear_wake_sources()
+            PowerManager.register_wake_source(PowerManager.WAKE_POWER_BUTTON, "Power button", default=True)
+            PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=False)
+            PowerManager.init(backend=self.backend)
+            self._turn_off()
+            self.simulate_click(160, 120)
+            self.assertEqual(PowerManager.get_state(), PowerManager.STATE_OFF)
+            self.assertTrue(screen_off_overlay.is_visible())
+            self.assertEqual(self.clicks, [])
+        finally:
+            PowerManager._wake_sources = saved_sources
+            PowerManager._enabled_wake_sources = saved_enabled
+
 
 class _NoDisplayBackend:
 
@@ -338,6 +359,27 @@ class TestSettingsRows(PowerOverlayTestCase):
             self.assertFalse(rows["Display Brightness"]["should_show"])
             self.assertFalse(rows["Screen Dim"]["should_show"])
             self.assertTrue(rows["Screen Off"]["should_show"])
+
+            saved_sources = list(PowerManager._wake_sources)
+            try:
+                PowerManager.clear_wake_sources()
+                intent = activity.getIntent()
+                rows = {setting["title"]: setting for setting in intent.extras["settings"]}
+                self.assertTrue("Wake Sources" in rows)
+                self.assertFalse(rows["Wake Sources"]["should_show"])
+
+                PowerManager.register_wake_source(PowerManager.WAKE_TOUCH, "Touch", default=True)
+                PowerManager.register_wake_source(PowerManager.WAKE_WRIST_RAISE, "Wrist raise", default=False)
+                intent = activity.getIntent()
+                rows = {setting["title"]: setting for setting in intent.extras["settings"]}
+                self.assertTrue(rows["Wake Sources"]["should_show"])
+                self.assertEqual(rows["Wake Sources"]["ui"], "checkboxes")
+                self.assertEqual(
+                    rows["Wake Sources"]["ui_options"],
+                    [("Touch", "touch"), ("Wrist raise", "wrist_raise")],
+                )
+            finally:
+                PowerManager._wake_sources = saved_sources
         finally:
             view.screen_stack[:] = saved_stack
 

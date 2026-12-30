@@ -79,6 +79,18 @@ class PowerManager:
     EVENT_SCREEN_OFF = "screen_off"
     EVENT_SCREEN_ON = "screen_on"
 
+    WAKE_SOURCES_KEY = "wake_sources"
+    WAKE_POWER_BUTTON = "power_button"
+    WAKE_TOUCH = "touch"
+    WAKE_WRIST_RAISE = "wrist_raise"
+
+    WAKE_CAUSE_NONE = "none"
+    WAKE_CAUSE_TIMER = "timer"
+    WAKE_CAUSE_PIN = "pin"
+    WAKE_CAUSE_TOUCH = "touch"
+    WAKE_CAUSE_ULP = "ulp"
+    WAKE_CAUSE_UNKNOWN = "unknown"
+
     LOW_BATTERY_THRESHOLD = 5
     LOW_BATTERY_NOTIFICATION_ID = "system.battery_low"
 
@@ -96,6 +108,11 @@ class PowerManager:
     _policy_running = False
     _event_listeners = []
     _battery_low_notified = False
+    _wake_sources = []
+    _enabled_wake_sources = None
+    _wrist_was_down = False
+    _accel_sensor = None
+    _accel_looked_up = False
 
     @staticmethod
     def init(backend=None):
@@ -112,6 +129,7 @@ class PowerManager:
         PowerManager._last_idle_ms = None
         PowerManager._policy_running = False
         PowerManager._battery_low_notified = False
+        PowerManager._wrist_was_down = False
         PowerManager._initialized = True
         if DisplayManager._power_brightness is not None:
             DisplayManager._set_power_brightness(None)
@@ -130,7 +148,11 @@ class PowerManager:
         from .task_manager import TaskManager
         while True:
             PowerManager._tick()
-            await TaskManager.sleep(1)
+            if (PowerManager._state == PowerManager.STATE_OFF
+                    and PowerManager._wrist_raise_active()):
+                await TaskManager.sleep(0.25)
+            else:
+                await TaskManager.sleep(1)
 
     @staticmethod
     def reload_settings():
@@ -152,6 +174,162 @@ class PowerManager:
             dim = 0
         PowerManager._dim_timeout_ms = dim
         PowerManager._off_timeout_ms = off
+        PowerManager._load_wake_sources(prefs)
+
+    @staticmethod
+    def _load_wake_sources(prefs=None):
+        registered = set(sid for sid, _, _ in PowerManager._wake_sources)
+        if not registered:
+            PowerManager._enabled_wake_sources = set()
+            return
+        if prefs is None:
+            from .shared_preferences import SharedPreferences
+            prefs = SharedPreferences(SETTINGS_PREFS)
+        raw = prefs.get_string(PowerManager.WAKE_SOURCES_KEY)
+        if raw is None:
+            PowerManager._enabled_wake_sources = set(
+                sid for sid, _, default in PowerManager._wake_sources if default
+            )
+        else:
+            PowerManager._enabled_wake_sources = set(
+                tok.strip() for tok in str(raw).split(",") if tok.strip() in registered
+            )
+
+    @staticmethod
+    def register_wake_source(source_id, label, default=True):
+        PowerManager._wake_sources = [
+            entry for entry in PowerManager._wake_sources if entry[0] != source_id
+        ]
+        PowerManager._wake_sources.append((source_id, label, bool(default)))
+        if PowerManager._initialized:
+            PowerManager._load_wake_sources()
+
+    @staticmethod
+    def clear_wake_sources():
+        PowerManager._wake_sources = []
+        PowerManager._enabled_wake_sources = set()
+
+    @staticmethod
+    def get_available_wake_sources():
+        return sorted(
+            ((label, source_id) for source_id, label, _ in PowerManager._wake_sources),
+            key=lambda item: item[0],
+        )
+
+    @staticmethod
+    def default_wake_sources_pref():
+        defaults = sorted(
+            ((label, source_id) for source_id, label, default in PowerManager._wake_sources if default),
+            key=lambda item: item[0],
+        )
+        return ",".join(source_id for _, source_id in defaults)
+
+    @staticmethod
+    def get_enabled_wake_sources():
+        if PowerManager._enabled_wake_sources is None:
+            PowerManager._load_wake_sources()
+        return set(PowerManager._enabled_wake_sources)
+
+    @staticmethod
+    def is_wake_source_enabled(source_id):
+        registered = False
+        for sid, _, _ in PowerManager._wake_sources:
+            if sid == source_id:
+                registered = True
+                break
+        if not registered:
+            return True
+        return source_id in PowerManager.get_enabled_wake_sources()
+
+    @staticmethod
+    def _wrist_raise_active():
+        for sid, _, _ in PowerManager._wake_sources:
+            if sid == PowerManager.WAKE_WRIST_RAISE:
+                return PowerManager.WAKE_WRIST_RAISE in PowerManager.get_enabled_wake_sources()
+        return False
+
+    @staticmethod
+    def _read_accel():
+        if not PowerManager._accel_looked_up:
+            PowerManager._accel_looked_up = True
+            try:
+                from .sensor_manager import SensorManager
+                if SensorManager.is_available():
+                    PowerManager._accel_sensor = SensorManager.get_default_sensor(
+                        SensorManager.TYPE_ACCELEROMETER
+                    )
+            except Exception:
+                PowerManager._accel_sensor = None
+        sensor = PowerManager._accel_sensor
+        if sensor is None:
+            return None
+        try:
+            from .sensor_manager import SensorManager
+            return SensorManager.read_sensor(sensor)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _check_wrist_raise(accel=None):
+        if PowerManager._state != PowerManager.STATE_OFF:
+            return False
+        if not PowerManager._wrist_raise_active():
+            return False
+        if accel is None:
+            accel = PowerManager._read_accel()
+        if not accel or len(accel) < 3:
+            return False
+        ax, ay, az = accel[0], accel[1], accel[2]
+        if abs(az) < 6.5 or abs(ax) > 6.5 or abs(ay) > 6.5:
+            PowerManager._wrist_was_down = True
+            return False
+        if PowerManager._wrist_was_down and abs(az) >= 7.5 and abs(ax) <= 5.5 and abs(ay) <= 5.5:
+            PowerManager._wrist_was_down = False
+            PowerManager.wake()
+            return True
+        return False
+
+    @staticmethod
+    def woke_from_deep_sleep():
+        import sys
+        if sys.platform != "esp32":
+            return False
+        try:
+            import machine
+            return machine.reset_cause() == machine.DEEPSLEEP_RESET
+        except Exception:
+            return False
+
+    @staticmethod
+    def get_wake_cause():
+        if not PowerManager.woke_from_deep_sleep():
+            return PowerManager.WAKE_CAUSE_NONE
+        try:
+            import machine
+            reason = machine.wake_reason()
+            if reason == getattr(machine, "TIMER_WAKE", None):
+                return PowerManager.WAKE_CAUSE_TIMER
+            if reason in (
+                getattr(machine, "EXT0_WAKE", None),
+                getattr(machine, "EXT1_WAKE", None),
+                getattr(machine, "PIN_WAKE", None),
+            ):
+                return PowerManager.WAKE_CAUSE_PIN
+            if reason == getattr(machine, "TOUCHPAD_WAKE", None):
+                return PowerManager.WAKE_CAUSE_TOUCH
+            if reason == getattr(machine, "ULP_WAKE", None):
+                return PowerManager.WAKE_CAUSE_ULP
+        except Exception:
+            pass
+        return PowerManager.WAKE_CAUSE_UNKNOWN
+
+    @staticmethod
+    def is_time_valid():
+        try:
+            from .time_zone import TimeZone
+            return bool(TimeZone.time_is_set())
+        except Exception:
+            return False
 
     @staticmethod
     def get_state():
@@ -336,6 +514,7 @@ class PowerManager:
     @staticmethod
     def wake():
         was_off = PowerManager._state == PowerManager.STATE_OFF
+        PowerManager._wrist_was_down = False
         if PowerManager._state != PowerManager.STATE_ACTIVE:
             PowerManager._state = PowerManager.STATE_ACTIVE
             DisplayManager._set_power_brightness(None)
@@ -363,6 +542,7 @@ class PowerManager:
     @staticmethod
     def _enter_off():
         was_off = PowerManager._state == PowerManager.STATE_OFF
+        PowerManager._wrist_was_down = False
         PowerManager._state = PowerManager.STATE_OFF
         DisplayManager._set_power_brightness(0)
         PowerManager._show_overlay()
@@ -423,8 +603,12 @@ class PowerManager:
             return
         state = PowerManager._state
         if state == PowerManager.STATE_OFF:
+            if PowerManager._check_wrist_raise():
+                PowerManager._last_idle_ms = idle_ms
+                return
             if PowerManager._last_idle_ms is not None and idle_ms < PowerManager._last_idle_ms:
-                PowerManager.wake()
+                if PowerManager.is_wake_source_enabled(PowerManager.WAKE_TOUCH):
+                    PowerManager.wake()
                 PowerManager._last_idle_ms = idle_ms
                 return
             PowerManager._last_idle_ms = idle_ms

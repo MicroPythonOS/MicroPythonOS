@@ -129,6 +129,9 @@ def _on_pressed(event):
     from ..power_manager import PowerManager
     if PowerManager.get_state() != PowerManager.STATE_OFF:
         return
+    if not PowerManager.is_wake_source_enabled(PowerManager.WAKE_TOUCH):
+        _wait_release()
+        return
     _press_active = True
     _wait_release()
     PowerManager.wake()
@@ -137,13 +140,15 @@ def _on_pressed(event):
 def _on_released(event):
     global _press_active
     _press_active = False
-    _delete_overlay()
+    if _pending_delete:
+        _delete_overlay()
 
 
 def _on_press_lost(event):
     global _press_active
     _press_active = False
-    _delete_overlay()
+    if _pending_delete:
+        _delete_overlay()
 
 
 def _on_key(event):
