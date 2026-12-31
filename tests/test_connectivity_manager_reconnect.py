@@ -32,14 +32,17 @@ class MockThreadModule:
 _auto_connect_calls = []
 
 class MockWifiService:
+    _AUTO_CONNECT_BUSY = object()
+    auto_connect_result = None
     hotspot_enabled = False
     wifi_busy = False
 
     @staticmethod
     def auto_connect(network_module=None, time_module=None):
         _auto_connect_calls.append(True)
+        return MockWifiService.auto_connect_result
 
-_MOCKED_MODULES = ("machine", "usocket", "requests", "_thread",
+_MOCKED_MODULES = ("machine", "network", "usocket", "requests", "_thread",
                    "mpos.net.wifi_service")
 _saved_modules = {}
 
@@ -194,6 +197,22 @@ class TestReconnectTrigger(unittest.TestCase):
         timer.callback(timer)
         self.assertEqual(len(_auto_connect_calls), 1)
 
+    def test_radio_claimed_after_worker_dispatch(self):
+        cm = self.ConnectivityManager()
+        timer = MockTimer.get_timer(1)
+        MockWifiService.auto_connect_result = MockWifiService._AUTO_CONNECT_BUSY
+        try:
+            for _ in range(3):
+                timer.callback(timer)
+            self.assertEqual(len(_auto_connect_calls), 1)
+        finally:
+            MockWifiService.auto_connect_result = None
+        timer.callback(timer)
+        self.assertEqual(len(_auto_connect_calls), 2)
+        timer.callback(timer)
+        self.assertEqual(len(_auto_connect_calls), 2)
+        self.assertFalse(cm._reconnect_in_progress)
+
     def test_manual_retry_during_scan_does_not_wait_for_backoff(self):
         cm = self.ConnectivityManager()
         timer = MockTimer.get_timer(1)
@@ -304,9 +323,10 @@ class TestReconnectDesktopMode(unittest.TestCase):
         if 'mpos.net.connectivity_manager' in sys.modules:
             del sys.modules['mpos.net.connectivity_manager']
 
-        from mpos.net.connectivity_manager import ConnectivityManager
-        self.ConnectivityManager = ConnectivityManager
-        ConnectivityManager._instance = None
+        import mpos.net.connectivity_manager as cm_mod
+        cm_mod.HAS_NETWORK_MODULE = False
+        self.ConnectivityManager = cm_mod.ConnectivityManager
+        self.ConnectivityManager._instance = None
         MockTimer.reset_all()
         _auto_connect_calls.clear()
 

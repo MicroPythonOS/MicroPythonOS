@@ -648,7 +648,8 @@ class TestWifiServiceAutoConnect(unittest.TestCase):
         # Set WiFi as busy
         WifiService.wifi_busy = True
 
-        WifiService.auto_connect()
+        result = WifiService.auto_connect()
+        self.assertTrue(result is WifiService._AUTO_CONNECT_BUSY)
 
         # Should still be busy (not changed)
         self.assertTrue(WifiService.wifi_busy)
