@@ -209,7 +209,7 @@ class TestDrawerFocusOnOpen(unittest.TestCase):
         )
 
     def test_static_buttons_in_focus_group_when_open(self):
-        """All six static drawer widgets must be in the focus group while open."""
+        """All static drawer widgets must be in the focus group while open."""
         topmenu.open_drawer()
         _wait_drawer_open(timeout=8)
 

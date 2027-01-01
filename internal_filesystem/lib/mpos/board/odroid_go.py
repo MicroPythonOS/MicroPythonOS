@@ -91,7 +91,7 @@ buzzer_output = AudioManager.add(
         buzzer_pin=BUZZER_PIN,
     )
 )
-AudioManager.set_volume(40)
+AudioManager.set_default_volume(40)
 player = AudioManager.player(
     rtttl="Star Trek:o=4,d=20,b=200:8f.,a#,4d#6.,8d6,a#.,g.,c6.,4f6",
     output=buzzer_output,

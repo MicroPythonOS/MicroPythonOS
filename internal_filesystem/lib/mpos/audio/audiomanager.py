@@ -181,7 +181,7 @@ class AudioManager:
         self._default_input = None
         self._audio_prefs = SharedPreferences("com.micropythonos.settings.audio")
         self._active_sessions = []
-        self._volume = 50
+        self._volume = max(0, min(100, self._audio_prefs.get_int("volume", 50)))
         self._initialized = True
 
     def __new__(cls, *args, **kwargs):
@@ -307,6 +307,17 @@ class AudioManager:
     @classmethod
     def get_volume(cls):
         return cls.get()._volume
+
+    @classmethod
+    def set_default_volume(cls, volume):
+        if cls.get()._audio_prefs.get_int("volume", None) is None:
+            cls.set_volume(volume)
+
+    @classmethod
+    def save_volume(cls):
+        manager = cls.get()
+        if manager._audio_prefs.get_int("volume", -1) != manager._volume:
+            manager._save_audio_pref("volume", str(manager._volume))
 
     def _save_audio_pref(self, key, value):
         try:

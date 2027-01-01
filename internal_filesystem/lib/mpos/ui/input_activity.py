@@ -1,7 +1,10 @@
+from .font_manager import FontManager
+from ..i18n import tr
 import logging
 import lvgl as lv
 
 from ..app.activity import Activity
+from .appearance_manager import AppearanceManager
 from .camera_activity import CameraActivity
 from .display_metrics import DisplayMetrics
 from .widget_animator import WidgetAnimator
@@ -121,15 +124,20 @@ class InputActivity(Activity):
         if initial_value is None:
             initial_value = ""
 
+        font = AppearanceManager.system_font()
+        inset = DisplayMetrics.pct_of_width(2)
         input_screen = lv.obj()
+        input_screen.set_style_text_font(font, lv.PART.MAIN)
         input_screen.set_style_pad_all(0, lv.PART.MAIN)
+        input_screen.set_style_pad_row(max(4, DisplayMetrics.min_dimension() // 40), lv.PART.MAIN)
         input_screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
 
         top_cont = lv.obj(input_screen)
         top_cont.set_width(lv.pct(100))
         top_cont.set_style_border_width(0, lv.PART.MAIN)
         top_cont.set_height(lv.SIZE_CONTENT)
-        top_cont.set_style_pad_all(0, lv.PART.MAIN)
+        top_cont.set_style_pad_hor(inset, lv.PART.MAIN)
+        top_cont.set_style_pad_ver(inset // 2, lv.PART.MAIN)
         top_cont.set_flex_flow(lv.FLEX_FLOW.ROW)
         top_cont.set_style_flex_main_place(lv.FLEX_ALIGN.SPACE_BETWEEN, lv.PART.MAIN)
         top_cont.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
@@ -137,7 +145,8 @@ class InputActivity(Activity):
         setting_label = lv.label(top_cont)
         setting_label.set_text(self.setting["title"])
         setting_label.align(lv.ALIGN.TOP_LEFT, 0, 0)
-        setting_label.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        setting_label.set_width(lv.pct(100))
+        setting_label.set_style_text_font(AppearanceManager.system_font(heading=True), lv.PART.MAIN)
 
         ui = self.setting.get("ui")
         ui_options = self.setting.get("ui_options")
@@ -147,6 +156,8 @@ class InputActivity(Activity):
             self.radio_container.set_width(lv.pct(100))
             self.radio_container.set_height(lv.SIZE_CONTENT)
             self.radio_container.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+            self.radio_container.set_style_pad_all(inset, lv.PART.MAIN)
+            self.radio_container.set_style_pad_row(2, lv.PART.MAIN)
             self.radio_container.add_event_cb(self.radio_event_handler, lv.EVENT.VALUE_CHANGED, None)
             # `allow_deselect` is an opt-in for inputs where "nothing
             # selected" is a legitimate value.
@@ -179,6 +190,8 @@ class InputActivity(Activity):
         elif ui and ui == "dropdown" and ui_options:
             self.dropdown = lv.dropdown(input_screen)
             self.dropdown.set_width(lv.pct(100))
+            self.dropdown.get_list().set_style_text_font(font, lv.PART.MAIN)
+            self.dropdown.get_list().set_style_text_line_space(font.get_line_height(), lv.PART.MAIN)
             options_with_newlines = ""
             for option in ui_options:
                 if option[0] != option[1]:
@@ -207,7 +220,7 @@ class InputActivity(Activity):
 
             self._slider_val_label = lv.label(input_screen)
             self._slider_val_label.set_text(str(current_val))
-            self._slider_val_label.set_style_text_font(lv.font_montserrat_24, lv.PART.MAIN)
+            self._slider_val_label.set_style_text_font(FontManager.getFont(size=24), lv.PART.MAIN)
             self._slider_val_label.set_style_pad_top(DisplayMetrics.pct_of_width(6), lv.PART.MAIN)
 
             self.slider = lv.slider(input_screen)
@@ -245,7 +258,7 @@ class InputActivity(Activity):
                 self._scan_warning_label.set_text("")
                 self._scan_warning_label.set_long_mode(lv.label.LONG_MODE.WRAP)
                 self._scan_warning_label.set_width(lv.pct(95))
-                self._scan_warning_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+                self._scan_warning_label.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
                 self._scan_warning_label.set_style_text_color(lv.palette_main(lv.PALETTE.DEEP_ORANGE), lv.PART.MAIN)
                 self._scan_warning_label.set_style_margin_left(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
                 self._scan_warning_label.set_style_pad_top(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
@@ -261,15 +274,15 @@ class InputActivity(Activity):
             note_label.set_text(note_text)
             note_label.set_long_mode(lv.label.LONG_MODE.WRAP)
             note_label.set_width(lv.pct(95))
-            note_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
-            note_label.set_style_text_color(lv.color_hex(0x999999), lv.PART.MAIN)
-            note_label.set_style_pad_top(DisplayMetrics.pct_of_width(3), lv.PART.MAIN)
+            note_label.set_style_text_opa(lv.OPA._80, lv.PART.MAIN)
+            note_label.set_style_margin_left(inset, lv.PART.MAIN)
 
         # Button container
         btn_cont = lv.obj(input_screen)
         btn_cont.set_width(lv.pct(100))
         btn_cont.set_style_border_width(0, lv.PART.MAIN)
         btn_cont.set_height(lv.SIZE_CONTENT)
+        btn_cont.set_style_pad_ver(inset, lv.PART.MAIN)
         btn_cont.set_flex_flow(lv.FLEX_FLOW.ROW)
         btn_cont.set_style_flex_main_place(lv.FLEX_ALIGN.SPACE_BETWEEN, lv.PART.MAIN)
         # Cancel button
@@ -277,14 +290,14 @@ class InputActivity(Activity):
         cancel_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         cancel_btn.set_style_opa(lv.OPA._70, lv.PART.MAIN)
         cancel_label = lv.label(cancel_btn)
-        cancel_label.set_text("Cancel")
+        cancel_label.set_text(tr("Cancel"))
         cancel_label.center()
         cancel_btn.add_event_cb(lambda e: self.cancel_input(), lv.EVENT.CLICKED, None)
         # Save button
         save_btn = lv.button(btn_cont)
         save_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         save_label = lv.label(save_btn)
-        save_label.set_text("Save")
+        save_label.set_text(tr("Save"))
         save_label.center()
         save_btn.add_event_cb(lambda e: self.save_input(), lv.EVENT.CLICKED, None)
 
@@ -293,12 +306,12 @@ class InputActivity(Activity):
             cambutton.align(lv.ALIGN.BOTTOM_MID, 0, 0)
             cambutton.set_size(lv.pct(100), lv.pct(30))
             cambuttonlabel = lv.label(cambutton)
-            cambuttonlabel.set_text("Scan data from QR code")
-            cambuttonlabel.set_style_text_font(lv.font_montserrat_18, lv.PART.MAIN)
+            cambuttonlabel.set_text(tr("Scan data from QR code"))
+            cambuttonlabel.set_style_text_font(FontManager.getFont(size=18), lv.PART.MAIN)
             cambuttonlabel.align(lv.ALIGN.TOP_MID, 0, 0)
             cambuttonlabel2 = lv.label(cambutton)
             cambuttonlabel2.set_text("Tip: Create your own QR code,\nusing https://genqrcode.com or another tool.")
-            cambuttonlabel2.set_style_text_font(lv.font_montserrat_10, lv.PART.MAIN)
+            cambuttonlabel2.set_style_text_font(FontManager.getFont(size=10), lv.PART.MAIN)
             cambuttonlabel2.align(lv.ALIGN.BOTTOM_MID, 0, 0)
             cambutton.add_event_cb(self.cambutton_cb, lv.EVENT.CLICKED, None)
 
@@ -356,6 +369,8 @@ class InputActivity(Activity):
     def create_radio_button(self, parent, text, index):
         cb = lv.checkbox(parent)
         cb.set_text(text)
+        cb.set_width(lv.pct(100))
+        cb.set_style_pad_ver(max(4, DisplayMetrics.min_dimension() // 40), lv.PART.MAIN)
         cb.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
         # Add circular style to indicator for radio button appearance
         style_radio = lv.style_t()

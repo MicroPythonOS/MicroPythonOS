@@ -1,7 +1,9 @@
 
 import logging
+import lvgl as lv
 
 from mpos import Activity, AppearanceManager, AppManager, AudioManager, DisplayManager, InputManager, Intent, NumberFormat, PowerManager, SettingsActivity, TimeZone, USBManager
+from mpos.i18n import LANGUAGES, app_name
 from mpos.notification_manager import DEFAULT_NOTIFICATION_SOUND, NOTIFICATION_SOUND_OPTIONS, NotificationManager
 
 logger = logging.getLogger(__name__)
@@ -37,6 +39,28 @@ class LaunchAudioSettings(Activity):
 class Settings(SettingsActivity):
 
     """Override getIntent to provide prefs and settings via Intent extras"""
+    setting_icons = {
+        "wifi_settings": lv.SYMBOL.WIFI,
+        "hotspot_settings": lv.SYMBOL.BARS,
+        "webserver_settings": lv.SYMBOL.DRIVE,
+        "audio_settings": lv.SYMBOL.VOLUME_MAX,
+        "system_font_size": lv.SYMBOL.EDIT,
+        "haptic_feedback": lv.SYMBOL.CALL,
+        "theme_light_dark": lv.SYMBOL.EYE_OPEN,
+        "notification_sound": lv.SYMBOL.BELL,
+        "startup_sound": lv.SYMBOL.AUDIO,
+        "theme_primary_color": lv.SYMBOL.TINT,
+        "timezone": lv.SYMBOL.GPS,
+        "number_format": lv.SYMBOL.LIST,
+        "auto_start_app": lv.SYMBOL.PLAY,
+        "check_imu_calibration": lv.SYMBOL.OK,
+        "calibrate_imu": lv.SYMBOL.SETTINGS,
+        "usb_host_mode": lv.SYMBOL.USB,
+        "boot_mode": lv.SYMBOL.REFRESH,
+        "format_internal_data_partition": lv.SYMBOL.TRASH,
+        "format_sdcard_fat32": lv.SYMBOL.SD_CARD,
+    }
+
     def getIntent(self):
         theme_colors = [
             ("Amethyst", "9966cc"),
@@ -75,6 +99,13 @@ class Settings(SettingsActivity):
                 "placeholder": "Scan and connect to Wi-Fi",
             },
             {
+                "title": "Language",
+                "key": "language",
+                "ui": "radiobuttons",
+                "ui_options": LANGUAGES,
+                "default_value": "en",
+            },
+            {
                 "title": "Hotspot",
                 "key": "hotspot_settings",
                 "ui": "activity",
@@ -97,6 +128,11 @@ class Settings(SettingsActivity):
             },
             # Basic settings, alphabetically:
             {"title": "Display Brightness", "key": "display_brightness", "ui": "slider", "min": 5, "max": 100, "default_value": 100, "changed_callback": DisplayManager.set_brightness, "should_show": DisplayManager.has_brightness_levels()},
+            {
+                "title": "Font size", "key": "system_font_size", "ui": "radiobuttons",
+                "ui_options": [("Small", "small"), ("Automatic", "auto"), ("Large", "large")],
+                "default_value": "auto", "note": "Applies to Home, notifications and Settings.",
+            },
             {"title": "Haptic feedback", "key": "haptic_feedback", "ui": "radiobuttons", "ui_options":  [("On", "on"), ("Off", "off")], "default_value": "off", "should_show": InputManager.has_haptic_feedback()},
             {"title": "Light/Dark Theme", "key": "theme_light_dark", "ui": "radiobuttons", "ui_options":  [("Light", "light"), ("Dark", "dark")], "changed_callback": self.theme_changed},
             {"title": "Notification", "key": "notification_sound", "ui": "radiobuttons", "ui_options": NOTIFICATION_SOUND_OPTIONS, "default_value": DEFAULT_NOTIFICATION_SOUND, "selected_callback": NotificationManager.preview_sound},
@@ -112,7 +148,7 @@ class Settings(SettingsActivity):
             # meaningful: it means "boot straight to the launcher, don't
             # autostart anything". The user needs to be able to reach that
             # state by tapping the currently-selected app to un-select it.
-            {"title": "Auto Start App", "key": "auto_start_app", "ui": "radiobuttons", "ui_options":  [(app.name, app.fullname) for app in AppManager.get_app_list()], "allow_deselect": True},
+            {"title": "Auto Start App", "key": "auto_start_app", "ui": "radiobuttons", "ui_options":  [(app_name(app), app.fullname) for app in AppManager.get_app_list()], "allow_deselect": True},
             {"title": "Check IMU Calibration", "key": "check_imu_calibration", "ui": "activity", "activity_class": CheckIMUCalibrationActivity},
             {"title": "Calibrate IMU", "key": "calibrate_imu", "ui": "activity", "activity_class": CalibrateIMUActivity},
             # USB host mode is expert-grade: activating kills USB-CDC (the
@@ -129,6 +165,10 @@ class Settings(SettingsActivity):
         return intent
 
     # Change handlers:
+    def onResume(self, screen):
+        AppearanceManager.refresh_system_font(self.prefs)
+        super().onResume(screen)
+
     def usb_host_mode_changed(self, new_value):
         # Persistence is handled by the framework (same key USBManager
         # boots from); here we only switch modes, never persisting. The

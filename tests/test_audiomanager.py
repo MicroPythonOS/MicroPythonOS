@@ -92,6 +92,30 @@ class TestAudioManager(unittest.TestCase):
         AudioManager.set_volume(-10)
         self.assertEqual(AudioManager.get_volume(), 0)
 
+    def test_volume_persistence(self):
+        original = _audiomanager.SharedPreferences
+        try:
+            _audiomanager.SharedPreferences = MockSharedPreferences
+            AudioManager._instance = None
+            AudioManager.set_default_volume(40)
+            self.assertEqual(AudioManager.get_volume(), 40)
+            AudioManager.set_volume(0)
+            AudioManager.save_volume()
+            AudioManager.set_volume(93)
+            AudioManager._instance = None
+            AudioManager.set_default_volume(40)
+            self.assertEqual(AudioManager.get_volume(), 0)
+            prefs = MockSharedPreferences("com.micropythonos.settings.audio")
+            for stored, expected in (("-10", 0), ("123", 100), ("bad", 50)):
+                editor = prefs.edit()
+                editor.put_string("volume", stored)
+                editor.commit()
+                AudioManager._instance = None
+                self.assertEqual(AudioManager.get_volume(), expected)
+        finally:
+            _audiomanager.SharedPreferences = original
+            AudioManager._instance = None
+
     def test_no_hardware_rejects_playback(self):
         """Test that no hardware rejects all playback requests."""
         # Re-initialize with no hardware

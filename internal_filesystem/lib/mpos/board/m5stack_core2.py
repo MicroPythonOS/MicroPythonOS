@@ -140,7 +140,7 @@ AudioManager.add(
         i2s_pins=i2s_output_pins,
     )
 )
-AudioManager.set_volume(40)
+AudioManager.set_default_volume(40)
 
 # PDM microphone input (SPM1423)
 i2s_input_pins = {
