@@ -486,6 +486,7 @@ class TestWakeSourcesAndCause(PowerManagerTestCase):
         self._write_prefs({PowerManager.WAKE_SOURCES_KEY: ""})
         PowerManager.reload_settings()
         self.assertEqual(PowerManager.get_enabled_wake_sources(), set())
+        self.assertTrue(PowerManager.is_wake_source_enabled(PowerManager.WAKE_TOUCH))
 
     def test_unregistered_source_defaults_to_enabled(self):
         self._init(FakeDisplayBackend(level=100))

@@ -128,10 +128,9 @@ def _update_charger_event(pmu):
 
 
 def prepare_suspend():
-    enabled = PowerManager.get_enabled_wake_sources()
     import esp32
     esp32.wake_on_ext0(pin=None)
-    if PowerManager.WAKE_POWER_BUTTON in enabled:
+    if PowerManager.is_wake_source_enabled(PowerManager.WAKE_POWER_BUTTON):
         pmu = getattr(BatteryManager, "pmu", None)
         if pmu is not None:
             try:
@@ -139,7 +138,7 @@ def prepare_suspend():
             except Exception:
                 pass
         esp32.wake_on_ext0(pin=Pin(21, Pin.IN, Pin.PULL_UP), level=esp32.WAKEUP_ALL_LOW)
-    elif PowerManager.WAKE_TOUCH in enabled:
+    elif PowerManager.is_wake_source_enabled(PowerManager.WAKE_TOUCH):
         esp32.wake_on_ext0(pin=Pin(16, Pin.IN, Pin.PULL_UP), level=esp32.WAKEUP_ALL_LOW)
 
 

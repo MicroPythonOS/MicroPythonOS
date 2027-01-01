@@ -239,7 +239,18 @@ class PowerManager:
                 break
         if not registered:
             return True
-        return source_id in PowerManager.get_enabled_wake_sources()
+        enabled = PowerManager.get_enabled_wake_sources()
+        if source_id in enabled:
+            return True
+        if source_id != PowerManager.WAKE_TOUCH:
+            return False
+        has_touch = any(sid == PowerManager.WAKE_TOUCH for sid, _, _ in PowerManager._wake_sources)
+        if not has_touch:
+            return False
+        return not (
+            PowerManager.WAKE_TOUCH in enabled
+            or PowerManager.WAKE_POWER_BUTTON in enabled
+        )
 
     @staticmethod
     def _wrist_raise_active():
