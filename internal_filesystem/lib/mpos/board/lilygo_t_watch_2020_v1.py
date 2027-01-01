@@ -104,7 +104,7 @@ mpos.ui.main_display.set_rotation(lv.DISPLAY_ROTATION._180)
 import drivers.rtc.pcf8563 as pcf8563
 rtc = pcf8563.PCF8563(m_i2c)
 dt = rtc.datetime() # Get datetime tuple from PCF8563: (year, month, day, wday, hour, min, sec)
-if __debug__: logger.debug("Datetime from RTC chip:", dt)
+if __debug__: logger.debug("Datetime from RTC chip: %s", dt)
 # machine.RTC expects 8-tuple: (year, month, day, weekday, hour, minute, second, subsecond) so need to set subsecond
 rtc_tuple = (dt[0], dt[1], dt[2], dt[3], dt[4], dt[5], dt[6], 0)
 from machine import RTC
