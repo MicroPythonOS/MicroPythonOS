@@ -162,6 +162,10 @@ class TestOutputParsing(unittest.TestCase):
         ]
         self.assertEqual(ota.find_partition_text(texts), "ota_1")
 
+    def test_find_partition_text_from_slot_diagram(self):
+        texts = ["Running partition: ota_0", "Next update: ota_1"]
+        self.assertEqual(ota.find_partition_text(texts), "ota_0")
+
     def test_find_partition_text_missing(self):
         self.assertIsNone(ota.find_partition_text(["Release version: 0.21.0"]))
 

@@ -14,6 +14,7 @@ except ImportError:
 
 class ConnectivityManager:
     _instance = None
+    _FIRST_RECONNECT_CHECK = 4
 
     def __init__(self):
         if ConnectivityManager._instance:
@@ -32,6 +33,7 @@ class ConnectivityManager:
         self.callbacks = []
         self._reconnect_in_progress = False
         self._offline_checks = 0       # Count consecutive offline checks
+        self._next_reconnect_check = self._FIRST_RECONNECT_CHECK
         self._RECONNECT_INTERVAL = 38  # Attempt reconnect every 38 checks (~5 minutes at 8s interval)
 
         if not self.can_check_network:
@@ -72,11 +74,12 @@ class ConnectivityManager:
             if self.wlan.isconnected():
                 self._is_online = True
                 self._offline_checks = 0
+                self._next_reconnect_check = self._FIRST_RECONNECT_CHECK
             else:
                 self._is_online = False
                 self._offline_checks += 1
                 # Periodically attempt to reconnect WiFi
-                if self._offline_checks % self._RECONNECT_INTERVAL == 0 and not self._reconnect_in_progress:
+                if self._offline_checks >= self._next_reconnect_check and not self._reconnect_in_progress:
                     self._attempt_reconnect()
 
         if self._is_online != was_online:
@@ -89,14 +92,17 @@ class ConnectivityManager:
         """Attempt to reconnect WiFi in a background thread."""
         try:
             from .wifi_service import WifiService
-            if WifiService.wifi_busy:
+            if WifiService.wifi_busy or WifiService.hotspot_enabled:
                 return
             self._reconnect_in_progress = True
             if __debug__: logger.debug("WiFi offline for ~%ss, attempting reconnect...", self._offline_checks * 8)
             import _thread
             def reconnect_thread():
                 try:
-                    WifiService.auto_connect()
+                    if not self.wlan.isconnected():
+                        self._next_reconnect_check = self._offline_checks + self._RECONNECT_INTERVAL
+                        if WifiService.auto_connect() is WifiService._AUTO_CONNECT_BUSY:
+                            self._next_reconnect_check = self._offline_checks
                 finally:
                     self._reconnect_in_progress = False
             _thread.start_new_thread(reconnect_thread, ())
@@ -113,8 +119,8 @@ class ConnectivityManager:
         """
         if not self.can_check_network or self.wlan.isconnected():
             return False
-        self._offline_checks = 0
         if not self._reconnect_in_progress:
+            self._next_reconnect_check = self._offline_checks
             self._attempt_reconnect()
         return True
 

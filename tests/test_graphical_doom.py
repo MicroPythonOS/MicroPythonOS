@@ -1199,10 +1199,33 @@ class TestDoomOnAHostWithoutAnEngine(unittest.TestCase):
         self.activity.onResume(None)
         self.assertIsNotNone(self.activity.error)
         self.assertIn("no Doom engine", self.activity.hint.get_text())
+        self.assertFalse(self.activity.onBackPressed(None))
         # A message stays on screen; it is not the six-second hint.
         self.assertEqual(self.activity._hint_until, 0)
         self.activity._expire_hint(time.ticks_add(time.ticks_ms(), 60000))
         self.assertIsNotNone(self.activity.hint)
+
+    def test_a_ram_refusal_offers_ok_and_back(self):
+        def refuse(intent, loading):
+            raise RuntimeError("not enough free RAM for Doom's 3072 KB")
+
+        doom._make_engine = lambda preferred=None: _FakeEngine()
+        real_prepare = doom.prepare_wad
+        doom.prepare_wad = refuse
+        self._start_with()
+        try:
+            self.activity.onResume(None)
+        finally:
+            doom.prepare_wad = real_prepare
+        self.assertIsNone(self.activity.error)
+        self.assertFalse(self.activity.onBackPressed(None))
+        self.assertIn("3072 KB", self.activity.hint.get_text())
+        closed = []
+        self.activity.finish = lambda: closed.append(True)
+        ok = lv.group_get_default().get_focused()
+        self.assertEqual(ok.get_child(0).get_text(), "OK")
+        ok.send_event(lv.EVENT.CLICKED, None)
+        self.assertEqual(closed, [True])
 
     def test_a_missing_wad_says_so(self):
         doom._make_engine = lambda preferred=None: _FakeEngine()

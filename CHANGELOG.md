@@ -5,34 +5,43 @@ Board Support:
 - Fri3d 2026: the display reports its backlight level, so a USB display suspend/resume keeps the brightness instead of restoring -1.
 - Squixl: the fuel gauge empty alert fires at 5% and emits `PowerManager`'s `battery_low` event; the haptic feedback is now an event listener.
 - Waveshare ESP32-P4 4.3-inch boards poll touch every 8 ms. The GT911 driver reuses its read buffers.
+- Waveshare ESP32-S3-Touch-LCD-3.5: the camera switches off when an app closes it. Before, it kept running until the power was cut, which used current and could disturb board detection after a restart.
 - Waveshare ESP32-S3-Touch-LCD-3.5: no more click before a sound. The audio codec's master clock keeps running, because the codec clicks when it starts again after a pause.
 - Waveshare ESP32-S3-Touch-LCD-3.5: no longer starts up as a LilyGO T-Deck after a restart in which its camera holds GPIO18 low or keeps changing it. Board detection asks again before it believes that an I2C device answered, and the T-Deck's touch chip has to give its product id.
 - Waveshare ESP32-S3-Touch-LCD-3.5: the power button in the drawer switches the board off, and PWR starts it again. Before, only RESET could wake it.
 - Waveshare ESP32-S3-Touch-LCD-3.5: added the PCF85063 external RTC driver so the clock is restored at boot and updated on NTP sync.
 
 Builtin Apps:
+- About fits narrow displays and shows memory, storage and firmware slot usage.
 - WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
+- Settings groups light and dark mode and theme colours under Appearance and adds a Lightning Piggy palette.
 - WiFi: names and passwords with `;`, `:`, `,`, `"` or a backslash are read correctly from a QR code. Before, a password was cut off at a semicolon.
+- Settings groups startup, sensor and storage controls under Advanced.
 
 Build:
 - ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
 - ESP32: test-only `mpos.testing.mocks`/`unittest` and desktop-only `drivers.indev.sdl_keyboard`/`mpos.board.linux`/`mpos.coverage` are no longer frozen into the firmware, keeping the fixed app slots within budget; the test runner stages `unittest` and the mocks on the device for on-device runs.
+- ESP32: the driver for the AXP2101 power chip only keeps what the OS needs, which makes the images about 28 KB smaller. `BatteryManager.pmu` therefore has fewer functions.
 - `mpy_ld` accepts RISC-V `.srodata` sections, so the ESP32-P4 native modules of Doom and Duke Nukem 3D can link the Debian `riscv64-unknown-elf` toolchain's PC-relative `libgcc`; the Espressif toolchain's own `libgcc` is not position-independent for a native module.
 
 Frameworks:
+- Settings lets you choose the Back swipe distance. The default is 10% of the screen width.
 - BLEManager: new framework for Bluetooth Low Energy — shared radio ownership (`acquire`/`release`), scanning with filters and combined advertisement/scan-response results, connectable advertising with automatic restart, a multi-service GATT server with self-healing registration and 32-bit UUID support, a GATT client with automatic discovery and cancelled-connect cleanup, and a desktop simulation mode (`BLEManager.Simulation`).
 - DisplayManager: new framework in `mpos` owning display brightness and backlight capability (`get_brightness()`, `set_brightness()`, `has_brightness_control()`, `has_brightness_levels()`, `reload_settings()`). It drives the saved brightness, detects on/off and level backlights, and is shared by the Settings Display Brightness row and the drawer slider. Its backlight probe waits for the level to settle, so boards whose PWM updates asynchronously still report level control on every boot.
 - PowerManager: new framework in `mpos` owning display power state (`wake()`, `dim()`, `sleep_now()`, `reload_settings()`, `acquire_wake_lock()`/`release_wake_lock()`, `power_off()`). The screen dims after 30 seconds and turns off after 1 minute of inactivity, both configurable in Settings; the first touch or key wakes it without activating the control underneath, and an activity can keep the screen on with `keep_screen_on = True` (the camera does). Settings also gain Screen Dim and Screen Off rows.
+- Notifications show the sending app’s icon when available and a bell otherwise.
 - PowerManager: PMU events (`power_key_short`, `power_key_long`, `charger_inserted`, `charger_removed`, `battery_low`) are delivered through `add_event_listener()`/`remove_event_listener()`. A low-battery notification appears at 5% and clears when the battery recovers. The T-Watch S3 Plus PWR key now toggles the screen through `PowerManager`, and its AXP2101 warn threshold is set to 5%.
 - BatteryManager: `is_charging()` and `is_usb_present()` report charging and external-power state, returning `None` when the board has no hardware for it. AXP2101 boards (T-Watch S3 Plus, Waveshare ESP32-S3-Touch-LCD-3.5) expose `isCharging()`/`isVbusIn()`; the unPhone exposes its power-management chip's USB status.
+- Going Home from the drawer reveals the launcher without briefly showing the previous app.
 - PowerManager: a board can declare `can_pmu_off` and `can_wake_after_pmu_off`; when both are true and its `power_off()` hook succeeds, the PMU shutdown replaces the deep-sleep fallback. The unPhone's power-off hook now uses its power switch/shipping-mode path.
 - PowerManager: `screen_off` and `screen_on` events plus `Activity.onScreenOff()`/`onScreenOn()` callbacks. `NativeDisplay.flush()` skips rendering work while the screen is off, and the notification-bar timers pause until the screen wakes.
 - PowerManager: `suspend(duration_ms)` and `deep_sleep(until)` own the deep-sleep path and let the board arm its wake sources through a `prepare_suspend()` hook. The T-Watch S3 Plus arms its PMU interrupt pin for PWR wake, and the Waveshare 1.54 and unPhone arm their power-switch wake pins.
-- PowerManager: configurable wake sources (`register_wake_source()`, `get_available_wake_sources()`, `get_enabled_wake_sources()`, `is_wake_source_enabled()`), IMU wrist-raise wake while the screen is off, and wake-cause reporting (`woke_from_deep_sleep()`, `get_wake_cause()`, `is_time_valid()`). Settings shows a multi-select **Wake Sources** row (`ui: "checkboxes"`) whenever the board declares wake sources.
+- PowerManager: configurable wake sources (`register_wake_source()`, `get_available_wake_sources()`, `get_enabled_wake_sources()`, `is_wake_source_enabled()`), IMU wrist-raise wake while the screen is off, and wake-cause reporting (`woke_from_deep_sleep()`, `get_wake_cause()`, `is_time_valid()`). Settings shows a multi-select **Wake Sources** row (`ui: "checkboxes"`) whenever the board declares wake sources; the always-available **Power reset** is shown checked and disabled.
 - PowerManager: deep-sleep wake fast path. When waking from deep sleep with an App configured under **Settings → Auto Start App**, the OS skips the boot splash and launcher and starts that app directly; if the app is missing or fails to start, it falls back to the normal boot sequence.
 - InputActivity / SettingsActivity: new `"checkboxes"` UI type for multi-select settings, stored as a comma-separated string of option values.
 - Navigation: the Home button frees the images of the screens it closes. Before, every press kept the launcher's previous icons in LVGL's image cache, about 180 KB with 15 apps installed, until the cache was full (3.6 MB).
 - Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
+- Wi-Fi: the network monitor starts at boot and retries an offline connection once after about 24 seconds, then at the normal interval, so a device recovers without an app having to open the manager.
 - WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.
 - The power button in the drawer runs the board's `power_off()` before deep sleep. It was skipped, so the PWR button of the Waveshare ESP32-S3-Touch-LCD-1.54 could not wake it.
 - LoRa: Fri3d 2026 and LilyGO T-Deck use the upstream micropython-lib SX1262 driver through a hardware-chip-select SPI adapter that sends each command as one transfer, replacing the forked driver.

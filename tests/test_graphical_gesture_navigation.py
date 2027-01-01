@@ -18,7 +18,7 @@ class TestSystemGestures(unittest.TestCase):
     def setUp(self):
         self.saved = (gestures.back_rect, gestures.backbutton,
                       gestures.top_rect, gestures.downbutton,
-                      gestures.system_gestures_enabled)
+                      gestures.system_gestures_enabled, gestures.back_swipe_percent)
         gestures.handle_back_swipe()
         gestures.handle_top_swipe()
         gestures.set_system_gestures_enabled(True)
@@ -28,7 +28,7 @@ class TestSystemGestures(unittest.TestCase):
         gestures._delete_gesture_objects(gestures.top_rect, gestures.downbutton)
         (gestures.back_rect, gestures.backbutton,
          gestures.top_rect, gestures.downbutton,
-         gestures.system_gestures_enabled) = self.saved
+         gestures.system_gestures_enabled, gestures.back_swipe_percent) = self.saved
 
     def _hit(self, x, y):
         top = lv.layer_top()
@@ -89,3 +89,43 @@ class TestSystemGestures(unittest.TestCase):
                     "wrong state for %r" % (activity,))
         finally:
             view.screen_stack = saved_stack
+
+    def _drag_back(self, points):
+        from mpos.ui import testing
+        self.assertIs(self._hit(5, 100), gestures.back_rect)
+        testing._ensure_touch_indev()
+        original = gestures.back_screen
+        hits = []
+        visible = []
+        try:
+            gestures.back_screen = lambda: hits.append(True)
+            testing._touch_pressed = True
+            for x, y in [(5, 100)] + points:
+                testing._touch_x = x
+                testing._touch_y = y
+                testing._touch_indev.read()
+                visible.append(not gestures.backbutton.has_flag(lv.obj.FLAG.HIDDEN))
+        finally:
+            testing._touch_pressed = False
+            testing._touch_indev.read()
+            testing._touch_indev.read()
+            gestures.back_screen = original
+        self.assertTrue(gestures.backbutton.has_flag(lv.obj.FLAG.HIDDEN))
+        return visible[1:], len(hits)
+
+    def test_arrow_matches_back_distance_and_cancels_on_retreat(self):
+        gestures.set_back_swipe_percent("10")
+        distance = (gestures.DisplayMetrics.width() + 9) // 10
+        short = (5 + distance - 1, 100)
+        ready = (5 + distance, 100)
+        self.assertEqual(self._drag_back([short, ready, short]), ([False, True, False], 0))
+        self.assertEqual(self._drag_back([ready]), ([True], 1))
+        self.assertEqual(self._drag_back([(ready[0], 101 + distance)]), ([False], 0))
+
+    def test_back_distance_changes_immediately_and_invalid_value_resets(self):
+        distance = (gestures.DisplayMetrics.width() + 4) // 5
+        gestures.set_back_swipe_percent("20")
+        self.assertEqual(self._drag_back([(4 + distance, 100), (5 + distance, 100)]),
+                         ([False, True], 1))
+        gestures.set_back_swipe_percent("0")
+        self.assertEqual(gestures.back_swipe_percent, 10)

@@ -310,6 +310,13 @@ def init_cam(width, height, colormode):
 
 def deinit_cam(cam):
     cam.deinit()
+    # Power off, otherwise it keeps sending and using a lot of current
+    try:
+        i2c_bus.writeto_mem(0x3C, 0x3008, b"\x42", addrsize=16)  # OV5640
+    except Exception as e:
+        if __debug__: logger.debug("no OV5640 to power off: %s", e)
+    # The driver leaves the camera's clock running on the ESP32-S3
+    machine.Pin(38, machine.Pin.IN, pull=None)
 
 
 def capture_cam(cam_obj, colormode):
