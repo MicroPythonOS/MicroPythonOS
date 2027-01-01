@@ -1,8 +1,12 @@
 Future release (next version)
 =====
 
+0.26.0
+======
+
 Board Support:
 - Fri3d 2026: the display reports its backlight level, so a USB display suspend/resume keeps the brightness instead of restoring -1.
+- LilyGO T-Watch-2020 v1: basic board support with display, touch, AXP202 power and the PCF8563 RTC; detected automatically.
 - Squixl: the fuel gauge empty alert fires at 5% and emits `PowerManager`'s `battery_low` event; the haptic feedback is now an event listener.
 - Waveshare ESP32-P4 4.3-inch boards poll touch every 8 ms. The GT911 driver reuses its read buffers.
 - Waveshare ESP32-S3-Touch-LCD-3.5: the camera switches off when an app closes it. Before, it kept running until the power was cut, which used current and could disturb board detection after a restart.
