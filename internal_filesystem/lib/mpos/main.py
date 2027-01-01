@@ -484,6 +484,7 @@ if PowerManager.woke_from_deep_sleep():
             fast_wake_app,
         )
 
+AppearanceManager.refresh_system_font(prefs)
 AppearanceManager.init(prefs)
 init_rootscreen(show_splash=fast_wake_app is None) # shows the boot logo on a normal boot
 mpos.ui.topmenu.create_notification_bar()

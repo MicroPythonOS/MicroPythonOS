@@ -13,6 +13,7 @@ Board Support:
 Builtin Apps:
 - WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
 - WiFi: names and passwords with `;`, `:`, `,`, `"` or a backslash are read correctly from a QR code. Before, a password was cut off at a semicolon.
+- Home, notifications and Settings scale with the display and the font size selected in Settings.
 
 Build:
 - ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
@@ -21,8 +22,10 @@ Build:
 
 Frameworks:
 - BLEManager: new framework for Bluetooth Low Energy — shared radio ownership (`acquire`/`release`), scanning with filters and combined advertisement/scan-response results, connectable advertising with automatic restart, a multi-service GATT server with self-healing registration and 32-bit UUID support, a GATT client with automatic discovery and cancelled-connect cleanup, and a desktop simulation mode (`BLEManager.Simulation`).
+- System controls and built-in apps use the language selected in Settings, with English as the fallback.
 - DisplayManager: new framework in `mpos` owning display brightness and backlight capability (`get_brightness()`, `set_brightness()`, `has_brightness_control()`, `has_brightness_levels()`, `reload_settings()`). It drives the saved brightness, detects on/off and level backlights, and is shared by the Settings Display Brightness row and the drawer slider. Its backlight probe waits for the level to settle, so boards whose PWM updates asynchronously still report level control on every boot.
 - PowerManager: new framework in `mpos` owning display power state (`wake()`, `dim()`, `sleep_now()`, `reload_settings()`, `acquire_wake_lock()`/`release_wake_lock()`, `power_off()`). The screen dims after 30 seconds and turns off after 1 minute of inactivity, both configurable in Settings; the first touch or key wakes it without activating the control underneath, and an activity can keep the screen on with `keep_screen_on = True` (the camera does). Settings also gain Screen Dim and Screen Off rows.
+- Notifications show the sending app’s icon when available and a bell otherwise.
 - PowerManager: PMU events (`power_key_short`, `power_key_long`, `charger_inserted`, `charger_removed`, `battery_low`) are delivered through `add_event_listener()`/`remove_event_listener()`. A low-battery notification appears at 5% and clears when the battery recovers. The T-Watch S3 Plus PWR key now toggles the screen through `PowerManager`, and its AXP2101 warn threshold is set to 5%.
 - BatteryManager: `is_charging()` and `is_usb_present()` report charging and external-power state, returning `None` when the board has no hardware for it. AXP2101 boards (T-Watch S3 Plus, Waveshare ESP32-S3-Touch-LCD-3.5) expose `isCharging()`/`isVbusIn()`; the unPhone exposes its power-management chip's USB status.
 - PowerManager: a board can declare `can_pmu_off` and `can_wake_after_pmu_off`; when both are true and its `power_off()` hook succeeds, the PMU shutdown replaces the deep-sleep fallback. The unPhone's power-off hook now uses its power switch/shipping-mode path.

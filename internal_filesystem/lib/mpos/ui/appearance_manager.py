@@ -1,6 +1,9 @@
 import logging
 import lvgl as lv
 
+from .display_metrics import DisplayMetrics
+from .font_manager import FontManager
+
 logger = logging.getLogger(__name__)
 
 class AppearanceManager:
@@ -12,6 +15,7 @@ class AppearanceManager:
     
     # ========== Private Class Variables ==========
     # State variables shared across all "instances" (there is only one logical instance)
+    _system_font_size = "auto"
     _is_light_mode = True
     _primary_color = None
     _accent_color = None
@@ -132,6 +136,32 @@ class AppearanceManager:
     
     # ========== UI Dimensions ==========
     
+    @classmethod
+    def refresh_system_font(cls, prefs):
+        preference = prefs.get_string("system_font_size", "auto")
+        if preference != cls._system_font_size:
+            cls._system_font_size = preference
+            from . import topmenu
+            if topmenu.notification_bar is not None:
+                topmenu.refresh_layout()
+
+    @classmethod
+    def system_font_size(cls, preference=None):
+        side = DisplayMetrics.min_dimension()
+        size = 24 if side >= 600 else 20 if side >= 480 else 16 if side >= 300 else 12
+        if preference is None:
+            preference = cls._system_font_size
+        if preference == "small":
+            return max(10, size - 4)
+        if preference == "large":
+            return size + 4
+        return size
+
+    @classmethod
+    def system_font(cls, heading=False, emoji=False):
+        size = cls.system_font_size()
+        return FontManager.getFont(size + 4 if heading else size, emoji=emoji)
+
     @classmethod
     def get_notification_bar_height(cls):
         return cls.NOTIFICATION_BAR_HEIGHT

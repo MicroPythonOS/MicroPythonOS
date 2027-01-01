@@ -1,3 +1,4 @@
+from ..i18n import tr
 import gc
 import logging
 import lvgl as lv
@@ -40,6 +41,7 @@ drawer_open = False
 bar_open = False
 # Widgets:
 notification_bar = None
+time_label = None
 notification_icon_label = None   # bell indicator in the top bar (label only – no image in the bar)
 drawer_notifications_title = None
 drawer_notifications_container = None
@@ -127,21 +129,71 @@ def _notification_pressed(event, notification_id):
     NotificationManager.trigger(notification_id)
 
 
+def _notification_image(card, source, size):
+    image = lv.image(card)
+    try:
+        header = lv.image_header_t()
+        image.decoder_get_info(source, header)
+        if header.w and header.h:
+            image.set_src(source)
+            image.set_size(size, size)
+            image.set_scale(max(1, round(size * 256 / max(header.w, header.h))))
+            return image
+    except Exception:
+        pass
+    image.delete()
+    return None
+
+
+def _notification_icon(card, notification, size):
+    icon = notification.icon
+    if isinstance(icon, str) and icon and not _icon_is_image_path(icon):
+        symbol = icon
+    else:
+        if _icon_is_image_path(icon) or isinstance(icon, lv.image_dsc_t):
+            image = _notification_image(card, icon, size)
+            if image is not None:
+                return image
+
+        sender = notification.app_fullname
+        if isinstance(sender, str) and sender:
+            app = AppManager.get(sender)
+            if app and app.icon_data:
+                source = lv.image_dsc_t({"data_size": len(app.icon_data), "data": app.icon_data})
+                image = _notification_image(card, source, size)
+                if image is not None:
+                    return image
+        symbol = lv.SYMBOL.BELL
+
+    font = FontManager.getFont(min(28, size * 2 // 3))
+    label = lv.label(card)
+    label.set_size(lv.SIZE_CONTENT, size)
+    label.set_style_min_width(size, lv.PART.MAIN)
+    label.set_style_text_align(lv.TEXT_ALIGN.CENTER, lv.PART.MAIN)
+    label.set_style_text_font(font, lv.PART.MAIN)
+    label.set_style_pad_top(max(0, (size - font.get_line_height()) // 2), lv.PART.MAIN)
+    label.set_text(symbol)
+    return label
+
+
 def _build_drawer_notification_item(parent, notification):
+    icon_size = max(24, min(64, DisplayMetrics.min_dimension() // 7))
     card = lv.obj(parent)
     card.set_width(lv.pct(100))
-    card.set_height(DisplayMetrics.pct_of_height(20))
+    card.set_height(lv.SIZE_CONTENT)
+    card.set_style_min_height(DisplayMetrics.min_dimension() // 5, lv.PART.MAIN)
     card.remove_flag(lv.obj.FLAG.SCROLLABLE)
     card.set_style_radius(0, lv.PART.MAIN)
     card.set_style_border_width(0, lv.PART.MAIN)
     card.set_style_bg_color(lv.color_hex(0x000000), lv.PART.MAIN)
     card.set_style_bg_opa(lv.OPA._10, lv.PART.MAIN)
-    card.set_style_pad_all(5, lv.PART.MAIN)
-    card.set_style_pad_column(5, lv.PART.MAIN)
+    padding = max(5, DisplayMetrics.min_dimension() // 40)
+    card.set_style_pad_all(padding, lv.PART.MAIN)
+    card.set_style_pad_column(padding, lv.PART.MAIN)
     card.set_layout(lv.LAYOUT.FLEX)
     card.set_flex_flow(lv.FLEX_FLOW.ROW)
 
-    #card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.START)
+    card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
     card.add_flag(lv.obj.FLAG.CLICKABLE)
     card.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     card.add_event_cb(
@@ -151,31 +203,12 @@ def _build_drawer_notification_item(parent, notification):
     )
     _register_focus_callbacks(card)
 
-    icon = notification.icon
-    icon_size = DisplayMetrics.pct_of_width(12)
-
-    if _icon_is_image_path(icon) or (icon is not None and not isinstance(icon, str)):
-        try:
-            icon_widget = lv.image(card)
-            icon_widget.set_src(icon)
-            icon_widget.set_size(icon_size, icon_size)
-            icon_widget.set_style_pad_all(0, lv.PART.MAIN)
-            icon_widget.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-            header = lv.image_header_t()
-            icon_widget.decoder_get_info(icon, header)
-            if header.w > 0 and header.h > 0:
-                scale_factor_w = round(icon_size * 256 / header.w)
-                scale_factor_h = round(icon_size * 256 / header.h)
-                icon_widget.set_scale(min(scale_factor_w, scale_factor_h))
-        except Exception:
-            icon = None
-    if isinstance(icon, str) and not _icon_is_image_path(icon):
-        icon_label = lv.label(card)
-        icon_label.set_text(icon)
-        icon_label.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-        icon_label.remove_flag(lv.obj.FLAG.SCROLLABLE)
+    icon = _notification_icon(card, notification, icon_size)
+    icon.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
+    icon.remove_flag(lv.obj.FLAG.SCROLLABLE)
 
     content_col = lv.obj(card)
+    content_col.set_height(lv.SIZE_CONTENT)
     content_col.remove_flag(lv.obj.FLAG.SCROLLABLE)
     content_col.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     content_col.set_style_border_width(0, lv.PART.MAIN)
@@ -189,7 +222,7 @@ def _build_drawer_notification_item(parent, notification):
 
     title_label = lv.label(content_col)
     title_label.set_text(notification.title)
-    emoji_font = FontManager.getFont(emoji=True)
+    emoji_font = AppearanceManager.system_font(emoji=True)
     title_label.set_style_text_font(emoji_font, lv.PART.MAIN)
     title_label.set_long_mode(lv.label.LONG_MODE.WRAP)
     title_label.set_width(lv.pct(100))
@@ -202,7 +235,7 @@ def _build_drawer_notification_item(parent, notification):
         text_label.set_text(notification.text)
         text_label.set_long_mode(lv.label.LONG_MODE.WRAP)
         text_label.set_width(lv.pct(100))
-        text_label.set_style_text_opa(lv.OPA._60, lv.PART.MAIN)
+        text_label.set_style_text_opa(lv.OPA._80, lv.PART.MAIN)
         text_label.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
         text_label.remove_flag(lv.obj.FLAG.SCROLLABLE)
 
@@ -223,14 +256,14 @@ def _refresh_drawer_notifications():
     drawer_notifications_container.clean()
 
     if not notifications:
-        drawer_notifications_title.set_text(lv.SYMBOL.BELL + " Notifications")
+        drawer_notifications_title.set_text(lv.SYMBOL.BELL + " " + tr("Notifications"))
         empty_label = lv.label(drawer_notifications_container)
-        empty_label.set_text("No notifications")
+        empty_label.set_text(tr("No notifications"))
         empty_label.align(lv.ALIGN.TOP_LEFT, 0, 0)
         return
 
     drawer_notifications_title.set_text(
-        lv.SYMBOL.BELL + " Notifications (" + str(len(notifications)) + ")"
+        lv.SYMBOL.BELL + " " + tr("Notifications") + " (" + str(len(notifications)) + ")"
     )
 
     for notification in notifications:
@@ -333,19 +366,24 @@ def close_bar(animate=True):
 
 
 def create_notification_bar():
-    global notification_bar, notification_icon_label, _bar_panel
+    global notification_bar, notification_icon_label, _bar_panel, time_label
     # The bar is a singleton; recreating it would leak timers that reference
     # the old labels and eventually crash when they fire.
     if notification_bar is not None:
         return
     # Create notification bar
+    _update_bar_height()
     notification_bar = lv.obj(lv.layer_top())
     notification_bar.set_size(lv.pct(100), AppearanceManager.NOTIFICATION_BAR_HEIGHT)
     hidden_y = -AppearanceManager.NOTIFICATION_BAR_HEIGHT
     notification_bar.set_pos(0, hidden_y)
     notification_bar.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
     notification_bar.set_scroll_dir(lv.DIR.NONE)
-    notification_bar.set_style_border_width(0, lv.PART.MAIN)
+    notification_bar.set_style_border_width(1, lv.PART.MAIN)
+    notification_bar.set_style_border_side(lv.BORDER_SIDE.BOTTOM, lv.PART.MAIN)
+    notification_bar.set_style_pad_ver(0, lv.PART.MAIN)
+    notification_bar.set_flex_flow(lv.FLEX_FLOW.ROW)
+    notification_bar.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
     notification_bar.set_style_radius(0, lv.PART.MAIN)
     notification_bar.remove_flag(lv.obj.FLAG.CLICKABLE)
     # Create SlidePanel for the bar
@@ -354,21 +392,18 @@ def create_notification_bar():
     # Time label
     time_label = lv.label(notification_bar)
     time_label.set_text("00:00:00")
-    time_label.align(lv.ALIGN.LEFT_MID, DisplayMetrics.pct_of_width(10), 0)
 
     notification_icon_label = lv.label(notification_bar)
     notification_icon_label.set_text(lv.SYMBOL.BELL)
-    notification_icon_label.align_to(time_label, lv.ALIGN.OUT_RIGHT_MID, DisplayMetrics.pct_of_width(2), 0)
     notification_icon_label.add_flag(lv.obj.FLAG.HIDDEN)
 
     temp_label = lv.label(notification_bar)
     temp_label.set_text("00°C")
-    temp_label.align_to(time_label, lv.ALIGN.OUT_RIGHT_MID, DisplayMetrics.pct_of_width(10), 0)
+    temp_label.set_flex_grow(1)
     # WiFi icon
     wifi_icon = lv.label(notification_bar)
     wifi_icon.set_text(lv.SYMBOL.WIFI)
     wifi_icon.add_flag(lv.obj.FLAG.HIDDEN)
-    wifi_icon.align(lv.ALIGN.RIGHT_MID, -DisplayMetrics.pct_of_width(10), 0)
 
     # Battery percentage
     if BatteryManager.has_battery():
@@ -376,8 +411,6 @@ def create_notification_bar():
         battery_icon = lv.label(notification_bar)
         battery_icon.set_text(lv.SYMBOL.BATTERY_FULL)
         #battery_icon.align_to(battery_label, lv.ALIGN.OUT_LEFT_MID, 0, 0)
-        battery_icon.align(lv.ALIGN.RIGHT_MID, -DisplayMetrics.pct_of_width(10), 0)
-        wifi_icon.align_to(battery_icon, lv.ALIGN.OUT_LEFT_MID, -DisplayMetrics.pct_of_width(1), 0)
         battery_icon.add_flag(lv.obj.FLAG.HIDDEN) # keep it hidden until it has a correct value
         def update_battery_icon(timer=None):
             try:
@@ -395,8 +428,6 @@ def create_notification_bar():
                 battery_icon.set_text(lv.SYMBOL.BATTERY_1)
             else:
                 battery_icon.set_text(lv.SYMBOL.BATTERY_EMPTY)
-            battery_icon.align(lv.ALIGN.RIGHT_MID, -DisplayMetrics.pct_of_width(10), 0)
-            wifi_icon.align_to(battery_icon, lv.ALIGN.OUT_LEFT_MID, -DisplayMetrics.pct_of_width(1), 0)
             battery_icon.remove_flag(lv.obj.FLAG.HIDDEN)
             # Percentage is not shown for now:
             #battery_label.set_text(f"{round(percent)}%")
@@ -468,7 +499,6 @@ def create_drawer():
     drawer.set_scroll_dir(lv.DIR.VER)
     drawer.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
     drawer.add_flag(lv.obj.FLAG.CLICKABLE)
-    drawer.set_style_pad_all(2, lv.PART.MAIN)
     drawer.set_style_border_width(0, lv.PART.MAIN)
     drawer.set_style_radius(0, lv.PART.MAIN)
     drawer.add_flag(lv.obj.FLAG.HIDDEN)
@@ -523,7 +553,10 @@ def create_drawer():
     brightness_row.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
     brightness_row.remove_flag(lv.obj.FLAG.SCROLLABLE)
     brightness_row.set_layout(lv.LAYOUT.FLEX)
-    brightness_row.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+    brightness_row.set_flex_flow(lv.FLEX_FLOW.ROW)
+    brightness_row.set_style_pad_ver(5, lv.PART.MAIN)
+    brightness_label = lv.label(brightness_row)
+    brightness_label.set_text("Brightness")
     brightness_row.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
 
     brightness_int = DisplayManager.get_brightness()
@@ -532,9 +565,7 @@ def create_drawer():
     slider = lv.slider(brightness_row)
     slider.set_range(1, 100)
     slider.set_value(int(brightness_int), False)
-    slider.set_width(lv.pct(92))
-    slider.set_style_margin_top(DisplayMetrics.pct_of_height(2), lv.PART.MAIN)
-    slider.set_style_margin_bottom(DisplayMetrics.pct_of_height(2), lv.PART.MAIN)
+    slider.set_flex_grow(1)
     _drawer_slider = slider
     _register_focus_callbacks(_drawer_slider)
     _drawer_focusables.append(slider)
@@ -554,7 +585,7 @@ def create_drawer():
     icon_row.set_width(lv.pct(100))
     icon_row.set_height(lv.SIZE_CONTENT)
     #icon_row.set_style_pad_all(0, lv.PART.MAIN)
-    icon_row.set_style_pad_row(5, lv.PART.MAIN)
+    icon_row.set_style_pad_all(5, lv.PART.MAIN)
     icon_row.set_style_pad_column(5, lv.PART.MAIN)
     icon_row.set_style_border_width(0, lv.PART.MAIN)
     icon_row.set_style_radius(0, lv.PART.MAIN)
@@ -564,11 +595,8 @@ def create_drawer():
     icon_row.set_flex_flow(lv.FLEX_FLOW.ROW)
     icon_row.set_flex_align(lv.FLEX_ALIGN.SPACE_EVENLY, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
 
-    icon_btn_size = DisplayMetrics.pct_of_width(12)
-
     # WiFi button
     wifi_btn = lv.button(icon_row)
-    wifi_btn.set_size(icon_btn_size, icon_btn_size)
     wifi_btn.set_style_pad_all(4, lv.PART.MAIN)
     wifi_label = lv.label(wifi_btn)
     wifi_label.set_text(lv.SYMBOL.WIFI)
@@ -583,7 +611,6 @@ def create_drawer():
 
     # Settings button
     settings_btn = lv.button(icon_row)
-    settings_btn.set_size(icon_btn_size, icon_btn_size)
     settings_btn.set_style_pad_all(4, lv.PART.MAIN)
     settings_label = lv.label(settings_btn)
     settings_label.set_text(lv.SYMBOL.SETTINGS)
@@ -598,7 +625,6 @@ def create_drawer():
 
     # Launcher (Home) button
     launcher_btn = lv.button(icon_row)
-    launcher_btn.set_size(icon_btn_size, icon_btn_size)
     launcher_btn.set_style_pad_all(4, lv.PART.MAIN)
     launcher_label = lv.label(launcher_btn)
     launcher_label.set_text(lv.SYMBOL.HOME)
@@ -618,7 +644,6 @@ def create_drawer():
 
     # Reset button
     restart_btn = lv.button(icon_row)
-    restart_btn.set_size(icon_btn_size, icon_btn_size)
     restart_btn.set_style_pad_all(4, lv.PART.MAIN)
     restart_label = lv.label(restart_btn)
     restart_label.set_text(lv.SYMBOL.REFRESH)
@@ -640,7 +665,6 @@ def create_drawer():
 
     # Power-off button
     poweroff_btn = lv.button(icon_row)
-    poweroff_btn.set_size(icon_btn_size, icon_btn_size)
     poweroff_btn.set_style_pad_all(4, lv.PART.MAIN)
     poweroff_label = lv.label(poweroff_btn)
     poweroff_label.set_text(lv.SYMBOL.POWER)
@@ -667,7 +691,7 @@ def create_drawer():
     notif_section.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
 
     drawer_notifications_title = lv.label(notif_section)
-    drawer_notifications_title.set_text(lv.SYMBOL.BELL + " Notifications")
+    drawer_notifications_title.set_text(lv.SYMBOL.BELL + " " + tr("Notifications"))
     drawer_notifications_title.set_width(lv.pct(100))
 
     drawer_notifications_container = lv.obj(notif_section)
@@ -684,7 +708,7 @@ def create_drawer():
     drawer_notifications_container.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
 
     # Populate notifications now that the container exists
-    _refresh_notification_widgets()
+    refresh_layout()
 
     # Invisible spacer at the bottom of the outer flex column — makes the drawer
     # content taller than the viewport so LVGL scroll events fire, which is what
@@ -702,6 +726,44 @@ def create_drawer():
             pass
 
 
+def _update_bar_height():
+    AppearanceManager.NOTIFICATION_BAR_HEIGHT = max(24, min(48, DisplayMetrics.min_dimension() // 12))
+
+
+def refresh_layout():
+    font = AppearanceManager.system_font()
+    side = DisplayMetrics.min_dimension()
+    inset = max(5, side // 24)
+    notification_bar.set_style_text_font(font, lv.PART.MAIN)
+    bounds = lv.point_t()
+    lv.text_get_size(bounds, "00:00:00", font, 0, 0, 32767, lv.TEXT_FLAG.NONE)
+    time_label.set_style_min_width(bounds.x, lv.PART.MAIN)
+    notification_bar.set_style_pad_hor(inset, lv.PART.MAIN)
+    notification_bar.set_style_pad_column(inset, lv.PART.MAIN)
+    drawer.set_style_text_font(font, lv.PART.MAIN)
+    drawer.set_style_pad_hor(inset, lv.PART.MAIN)
+    drawer.set_style_pad_ver(inset // 2, lv.PART.MAIN)
+    drawer_notifications_title.set_style_text_font(AppearanceManager.system_font(heading=True), lv.PART.MAIN)
+    brightness_row = _drawer_slider.get_parent()
+    slider_gap = AppearanceManager.NOTIFICATION_BAR_HEIGHT // 2
+    brightness_row.set_style_pad_column(slider_gap, lv.PART.MAIN)
+    brightness_row.set_style_pad_right(slider_gap, lv.PART.MAIN)
+    buttons = _drawer_focusables[1:]
+    available = DisplayMetrics.width() - 2 * inset - 5 * (len(buttons) + 1)
+    button_size = min(side // 5, available // len(buttons))
+    symbol_font = FontManager.getFont(min(28, button_size // 2))
+    # Built-in symbol fonts stop at 28 px. Enlarge only the centred glyphs.
+    symbol_scale = 320 if side >= 600 else 256
+    for button in buttons:
+        button.set_size(button_size, button_size)
+        button.set_style_text_font(symbol_font, lv.PART.MAIN)
+        symbol = button.get_child(0)
+        symbol.set_style_transform_pivot_x(lv.pct(50), lv.PART.MAIN)
+        symbol.set_style_transform_pivot_y(lv.pct(50), lv.PART.MAIN)
+        symbol.set_style_transform_scale(symbol_scale, lv.PART.MAIN)
+    _refresh_notification_widgets()
+
+
 def move_to_display():
     global _pre_drawer_focused
     if notification_bar is None or drawer is None:
@@ -712,6 +774,8 @@ def move_to_display():
     new_layer = lv.layer_top()
     notification_bar.set_parent(new_layer)
     drawer.set_parent(new_layer)
+    _update_bar_height()
+    refresh_layout()
     bar_h = AppearanceManager.NOTIFICATION_BAR_HEIGHT
     notification_bar.set_size(lv.pct(100), bar_h)
     notification_bar.set_pos(0, -bar_h)
