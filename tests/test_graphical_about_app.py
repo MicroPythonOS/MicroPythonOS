@@ -41,6 +41,25 @@ class TestGraphicalAboutApp(unittest.TestCase):
         except:
             pass
 
+    def test_logo_fits_portrait_banner(self):
+        from mpos import DisplayMetrics
+        display = lv.display_get_default()
+        original = DisplayMetrics.width(), DisplayMetrics.height()
+        try:
+            display.set_resolution(240, 320)
+            DisplayMetrics.set_resolution(240, 320)
+            self.assertTrue(AppManager.start_app("com.micropythonos.about"))
+            self.assertTrue(wait_for_text("Hardware ID:", timeout=10))
+            screen = lv.screen_active()
+            screen.update_layout()
+            banner = screen.get_child(0)
+            logo = banner.get_child(0)
+            self.assertTrue(logo.get_width() <= screen.get_content_width())
+            self.assertEqual(logo.get_inner_align(), lv.image.ALIGN.CENTER)
+        finally:
+            display.set_resolution(*original)
+            DisplayMetrics.set_resolution(*original)
+
     def test_about_app_shows_correct_hardware_id(self):
         """
         Test that About app displays the correct Hardware ID.
@@ -81,6 +100,27 @@ class TestGraphicalAboutApp(unittest.TestCase):
         )
 
         print("\n=== About app test completed successfully ===")
+
+    def test_about_usage_and_partition_sizes(self):
+        self.assertTrue(AppManager.start_app("com.micropythonos.about"))
+        self.assertTrue(wait_for_text("Hardware ID:", timeout=10))
+        about, screen, _, _ = mpos.ui.screen_stack[-1]
+        self.assertEqual(about._format_size(0), "0 B")
+        self.assertEqual(about._format_size(1024), "1 KiB")
+        self.assertEqual(about._format_size(1048576), "1 MiB")
+        self.assertEqual(about._format_size(1073741824), "1 GiB")
+        self.assertIsNotNone(find_label_with_text(screen, "free"))
+        about._add_partitions(screen, (0, 16, 65536, 1048576, "test_a", False),
+                              (0, 17, 1114112, 3145728, "test_b", False))
+        self.assertIsNotNone(find_label_with_text(screen, "Running partition: test_a"))
+        self.assertIsNotNone(find_label_with_text(screen, "Next update: test_b"))
+        self.assertIsNotNone(find_label_with_text(screen, "3 MiB"))
+        screen.update_layout()
+        first = find_label_with_text(screen, "test_a")
+        second = find_label_with_text(screen, "test_b")
+        self.assertTrue(abs(second.get_width() - 3 * first.get_width()) <= 4)
+        about._add_partitions(screen, (0, 0, 65536, 1048576, "factory", True), None)
+        self.assertIsNotNone(find_label_with_text(screen, "Next update: unavailable"))
 
     def test_about_app_shows_os_version(self):
         """

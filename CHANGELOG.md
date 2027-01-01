@@ -11,6 +11,7 @@ Board Support:
 - Waveshare ESP32-S3-Touch-LCD-3.5: added the PCF85063 external RTC driver so the clock is restored at boot and updated on NTP sync.
 
 Builtin Apps:
+- About fits narrow displays and shows memory, storage and firmware slot usage.
 - WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
 - Settings groups light and dark mode and theme colours under Appearance and adds a Lightning Piggy palette.
 - WiFi: names and passwords with `;`, `:`, `,`, `"` or a backslash are read correctly from a QR code. Before, a password was cut off at a semicolon.
