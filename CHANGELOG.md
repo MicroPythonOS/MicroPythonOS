@@ -17,6 +17,7 @@ Builtin Apps:
 Build:
 - ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
 - ESP32: test-only `mpos.testing.mocks`/`unittest` and desktop-only `drivers.indev.sdl_keyboard`/`mpos.board.linux`/`mpos.coverage` are no longer frozen into the firmware, keeping the fixed app slots within budget; the test runner stages `unittest` and the mocks on the device for on-device runs.
+- ESP32: the driver for the AXP2101 power chip only keeps what the OS needs, which makes the images about 28 KB smaller. `BatteryManager.pmu` therefore has fewer functions.
 - `mpy_ld` accepts RISC-V `.srodata` sections, so the ESP32-P4 native modules of Doom and Duke Nukem 3D can link the Debian `riscv64-unknown-elf` toolchain's PC-relative `libgcc`; the Espressif toolchain's own `libgcc` is not position-independent for a native module.
 
 Frameworks:
