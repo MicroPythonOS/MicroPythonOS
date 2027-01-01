@@ -662,17 +662,55 @@ def _align_or_cached(config, reference_bgr, frame_bgr):
     return result, "cached_homography"
 
 
+def _set_screen_awake(controller, hold):
+    if hold:
+        code = (
+            "import mpos\n"
+            "try:\n"
+            "    mpos.PowerManager.wake()\n"
+            "except Exception:\n"
+            "    pass\n"
+            "try:\n"
+            "    mpos.PowerManager.acquire_wake_lock('mpos_screen_camera')\n"
+            "except Exception:\n"
+            "    pass\n"
+        )
+    else:
+        code = (
+            "import mpos\n"
+            "try:\n"
+            "    mpos.PowerManager.release_wake_lock('mpos_screen_camera')\n"
+            "except Exception:\n"
+            "    pass\n"
+        )
+    try:
+        controller.exec(code, timeout=10)
+    except Exception:
+        pass
+
+
 def measure(controller=None, config=None, reference=None, frame=None, label="screen", thresholds=None,
             out_dir=None, save_homography=None):
     """Capture/align/score one frame and write artifacts. Returns a metrics dict."""
     np, _cv2 = _np_cv()
     cfg = coerce_config(config)
+    locked = False
     if reference is None:
         if controller is None:
             raise CameraError("need a controller for the framebuffer reference, or a reference image")
-        reference = reference_from_controller(controller, cfg)
-    if frame is None:
-        frame = capture(cfg.device, cfg.capture_size, cfg.pixel_format)
+        _set_screen_awake(controller, True)
+        locked = True
+        try:
+            reference = reference_from_controller(controller, cfg)
+        except Exception:
+            _set_screen_awake(controller, False)
+            raise
+    try:
+        if frame is None:
+            frame = capture(cfg.device, cfg.capture_size, cfg.pixel_format)
+    finally:
+        if locked:
+            _set_screen_awake(controller, False)
     result, via = _align_or_cached(cfg, reference, frame)
     measured = metrics(reference, result.aligned, result.quad)
     measured.update({

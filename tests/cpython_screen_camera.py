@@ -336,6 +336,23 @@ class TestScreenCamera(unittest.TestCase):
             self.assertIn("error", result["screens"]["right"])
 
 
+class TestScreenAwake(unittest.TestCase):
+
+    def test_wake_lock_code_wakes_acquires_and_releases(self):
+        calls = []
+
+        class FakeController:
+            def exec(self, code, timeout=10):
+                calls.append(code)
+                return b""
+
+        cam._set_screen_awake(FakeController(), True)
+        cam._set_screen_awake(FakeController(), False)
+        self.assertIn("PowerManager.wake()", calls[0])
+        self.assertIn("acquire_wake_lock", calls[0])
+        self.assertIn("release_wake_lock", calls[1])
+
+
 class TestReadRemoteBytes(unittest.TestCase):
 
     def test_retries_corrupt_and_short_chunks(self):
