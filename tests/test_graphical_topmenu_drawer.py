@@ -26,7 +26,8 @@ from mpos import (
     wait_for_focus,
     wait_for_widget,
 )
-from mpos.ui import topmenu
+from mpos.ui import topmenu, view
+from mpos.ui.testing import find_button_with_text
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +135,23 @@ class TestDrawerOpenClose(unittest.TestCase):
             _wait_drawer_closed(timeout=4)
         NotificationManager.cancel_all()
         gc.collect()
+
+    def test_home_reveals_the_launcher_as_the_drawer_closes(self):
+        self.assertTrue(AppManager.start_app("com.micropythonos.settings"))
+        _wait_ms(800)
+        topmenu.open_drawer()
+        _wait_ms(topmenu.DRAWER_ANIM_DURATION + 100)
+        home = find_button_with_text(topmenu.drawer, lv.SYMBOL.HOME)
+        self.assertIsNotNone(home)
+        home.send_event(lv.EVENT.CLICKED, None)
+        activity, screen, _, _ = view.screen_stack[-1]
+        self.assertEqual(activity.appFullName, AppManager.get_launcher().fullname)
+        self.assertTrue(lv.screen_active() == screen)
+        self.assertEqual(screen.get_x(), 0)
+        self.assertIsNotNone(_wait_drawer_closed())
+        self.assertTrue(topmenu.bar_open)
+        self.assertEqual(len(view.screen_stack), 1)
+        self.assertTrue(_focused_obj().get_screen() == screen)
 
     def test_open_drawer_sets_flag_and_shows_widget(self):
         topmenu.open_drawer()
