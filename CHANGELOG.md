@@ -12,6 +12,7 @@ Board Support:
 
 Builtin Apps:
 - WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
+- Home starts loading apps immediately and ignores repeated taps during launch. Screen and drawer transitions no longer slide by default.
 - WiFi: names and passwords with `;`, `:`, `,`, `"` or a backslash are read correctly from a QR code. Before, a password was cut off at a semicolon.
 
 Build:
