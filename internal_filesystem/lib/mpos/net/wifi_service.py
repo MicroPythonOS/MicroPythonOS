@@ -43,6 +43,7 @@ class WifiService:
     # Class-level lock to prevent concurrent WiFi operations
     # Use is_busy() to check state; operations like scan_networks() manage this automatically
     wifi_busy = False
+    _AUTO_CONNECT_BUSY = object()
 
     # Guards the check-then-set of wifi_busy so two threads (e.g. the boot
     # auto-connect thread and the WiFi app) cannot both observe wifi_busy=False
@@ -421,7 +422,7 @@ class WifiService:
         if not WifiService._acquire_busy():
             WifiService._restore_hotspot_if_needed(network_module=network_module)
             if __debug__: logger.debug("WiFi busy, auto-connect aborted")
-            return
+            return WifiService._AUTO_CONNECT_BUSY
 
         connected = False
 
