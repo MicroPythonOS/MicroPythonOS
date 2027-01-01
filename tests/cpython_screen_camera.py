@@ -9,6 +9,7 @@ Usage:
     python3 tests/cpython_screen_camera.py
 """
 
+import base64
 import json
 import os
 import sys
@@ -333,6 +334,28 @@ class TestScreenCamera(unittest.TestCase):
             self.assertTrue(result["screens"]["left"]["ok"])
             self.assertFalse(result["screens"]["right"]["ok"])
             self.assertIn("error", result["screens"]["right"])
+
+
+class TestReadRemoteBytes(unittest.TestCase):
+
+    def test_retries_corrupt_and_short_chunks(self):
+        class FakeController:
+            def __init__(self):
+                self.outputs = [
+                    b"MPOSB64QmFkIQ\n",  # corrupt padding
+                    b"MPOSB64YWJj\n",     # short chunk (3 of 4 bytes)
+                    b"MPOSB64YWJjZA==\n",
+                    b"MPOSB64ZWZnaA==\n",
+                ]
+                self.calls = 0
+
+            def exec(self, code, timeout=120):
+                self.calls += 1
+                return self.outputs.pop(0)
+
+        controller = FakeController()
+        self.assertEqual(cam._read_remote_bytes(controller, "/x", 8, chunk_size=4), b"abcdefgh")
+        self.assertEqual(controller.calls, 4)
 
 
 if __name__ == "__main__":

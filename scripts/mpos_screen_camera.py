@@ -312,7 +312,7 @@ def _copy_from_device(port, remote, local, timeout):
         raise CameraError("mpremote copy failed: %s" % (result.stderr.strip() or result.stdout.strip()))
 
 
-def _read_remote_bytes(controller, remote, size, timeout=300.0, chunk_size=16384):
+def _read_remote_bytes(controller, remote, size, timeout=300.0, chunk_size=4096):
     """Read a device file through the REPL in base64 chunks.
 
     On a board whose UART REPL shares stdin with the OS's async REPL, a large
@@ -324,32 +324,41 @@ def _read_remote_bytes(controller, remote, size, timeout=300.0, chunk_size=16384
     started = time.monotonic()
     offset = 0
     while offset < size:
-        remaining = timeout - (time.monotonic() - started)
-        if remaining <= 0:
-            raise CameraError("timed out reading %s from the device after %d of %d bytes"
-                              % (remote, len(data), size))
         count = min(chunk_size, size - offset)
         code = (
             "import binascii\n"
             "f=open(%r,'rb'); f.seek(%d); d=f.read(%d); f.close()\n"
             "print('MPOSB64' + binascii.b2a_base64(d).decode())"
         ) % (remote, offset, count)
-        output = controller.exec(code, timeout=min(120.0, remaining))
-        if isinstance(output, bytes):
-            output = output.decode("utf-8", "replace")
-        index = output.rfind("MPOSB64")
-        if index < 0:
-            raise CameraError("could not read %s from the device: %r" % (remote, output[-200:]))
-        encoded = output[index + len("MPOSB64"):].strip().splitlines()[0].strip()
-        try:
-            chunk = base64.b64decode(encoded)
-        except Exception as exc:
-            raise CameraError("corrupt chunk reading %s: %s" % (remote, exc)) from exc
-        if len(chunk) != count:
-            raise CameraError("short chunk reading %s at %d: got %d of %d bytes"
-                              % (remote, offset, len(chunk), count))
-        data.extend(chunk)
-        offset += count
+        last_error = "could not read %s from the device" % remote
+        for _attempt in range(3):
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise CameraError("timed out reading %s from the device after %d of %d bytes"
+                                  % (remote, len(data), size))
+            output = controller.exec(code, timeout=min(120.0, remaining))
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", "replace")
+            index = output.rfind("MPOSB64")
+            if index < 0:
+                last_error = "could not read %s from the device: %r" % (remote, output[-200:])
+                continue
+            lines = output[index + len("MPOSB64"):].strip().splitlines()
+            encoded = lines[0].strip() if lines else ""
+            try:
+                chunk = base64.b64decode(encoded)
+            except Exception as exc:
+                last_error = "corrupt chunk reading %s: %s" % (remote, exc)
+                continue
+            if len(chunk) != count:
+                last_error = "short chunk reading %s at %d: got %d of %d bytes" % (
+                    remote, offset, len(chunk), count)
+                continue
+            data.extend(chunk)
+            offset += count
+            break
+        else:
+            raise CameraError(last_error)
     return bytes(data)
 
 

@@ -60,7 +60,7 @@ Platform:
 
 Testing:
 - `scripts/mpos_screen_camera.py` can verify several boards from one webcam frame: `--region x,y,w,h` limits alignment to one panel, and `rig-verify --rig rig.json` scores every named screen from a single capture (waking each display first so the dim/off timer does not fail the check).
-- `scripts/mpos_screen_camera.py` reads the framebuffer reference through the REPL in base64 chunks instead of `mpremote fs cp`, so boards whose UART REPL shares stdin with the OS's async REPL (Waveshare ESP32-P4 4.3) work too.
+- `scripts/mpos_screen_camera.py` reads the framebuffer reference through the REPL in small base64 chunks instead of `mpremote fs cp`, so boards whose UART REPL shares stdin with the OS's async REPL (Waveshare ESP32-P4 4.3) work too, while large prints over USB-CDC no longer cut off the reference.
 - `test_webserver.py`, `test_multi_connect.py` and `test_multi_websocket_with_bad_ones.py` wait until their thread has left the asyncio event loop. Before, the thread could still be in it when the OS resumed the same loop, and the desktop binary crashed (SIGSEGV) after the test had passed; the web server test did so in about half of the runs on macOS.
 
 0.25.0
