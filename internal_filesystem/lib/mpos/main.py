@@ -267,7 +267,9 @@ def detect_board():
         return "linux"
     elif sys.platform == "esp32":
 
-        # First do unique_id-based board detections because they're fast and don't mess with actual hardware configurations
+        # First do unique_id-based board detections because they're
+        # fast and don't mess with actual hardware configurations.
+        # Not all prefixes are suitable for detection.
         import machine
         unique_id_prefixes = machine.unique_id()[0:3]
 
@@ -385,13 +387,12 @@ def detect_board():
 
         else: # not is_esp32s3
 
-            if __debug__: logger.debug("m5stack_core2 ?")
+            if __debug__: logger.debug("m5stack_core2/fire, t_watch_2020 ?")
             if i2c0 := fail_save_i2c(sda=21, scl=22):
                 if single_address_i2c_scan(i2c0, 0x34): # AXP192 power management (Core2 has it, Fire doesn't)
                     return "m5stack_core2"
-
-            if __debug__: logger.debug("m5stack_fire ?")
-            if i2c0 := fail_save_i2c(sda=21, scl=22):
+                if single_address_i2c_scan(i2c0, 0x35): # AXP202 power management
+                    return "lilygo_t_watch_2020_v1"
                 if single_address_i2c_scan(i2c0, 0x68): # IMU (MPU6886)
                     return "m5stack_fire"
                 restore_i2c(sda=21, scl=22)
