@@ -161,6 +161,22 @@ class Settings(SettingsActivity):
             {"title": "Timezone", "key": "timezone", "ui": "dropdown", "ui_options": [(tz, tz) for tz in TimeZone.get_timezones()], "changed_callback": lambda *args: TimeZone.refresh_timezone_preference()},
             {"title": "Wake Sources", "key": PowerManager.WAKE_SOURCES_KEY, "ui": "checkboxes", "ui_options": PowerManager.get_available_wake_sources(), "locked_ui_options": [("Power reset", "power_reset")], "note": "The reset button always restarts the device.", "default_value": PowerManager.default_wake_sources_pref(), "changed_callback": lambda *args: PowerManager.reload_settings(), "should_show": bool(PowerManager.get_available_wake_sources())},
             {"title": "Number Format", "key": "number_format", "ui": "dropdown", "ui_options": NumberFormat.get_format_options(), "changed_callback": lambda *args: NumberFormat.refresh_preference(), "default_value": "comma_dot"},
+            {
+                "title": "Advanced",
+                "key": "advanced",
+                "ui": "activity",
+                "activity_class": AdvancedSettings,
+                "placeholder": "Startup, sensors, recovery and storage",
+                "settings": self._advanced_settings(),
+            },
+            # This is currently only in the drawer but would make sense to have it here for completeness:
+            #{"title": "Display Brightness", "key": "display_brightness", "placeholder": "A value from 0 to 100."},
+            # Maybe also add font size (but ideally then all fonts should scale up/down)
+            ])
+        return intent
+
+    def _advanced_settings(self):
+        return [
             # Advanced settings, alphabetically:
             # `allow_deselect=True` because saving an empty string here is
             # meaningful: it means "boot straight to the launcher, don't
@@ -178,9 +194,7 @@ class Settings(SettingsActivity):
             {"title": "Restart to Bootloader", "key": "boot_mode", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("Normal", "normal"), ("Bootloader", "bootloader")], "changed_callback": self.reset_into_bootloader},
             {"title": "Format internal data partition", "key": "format_internal_data_partition", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("No, do not format", "no"), ("Yes, erase all settings, files and non-builtin apps", "yes")], "changed_callback": self.format_internal_data_partition},
             {"title": "Format sdcard FAT32", "key": "format_sdcard_fat32", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("No, do not format", "no"), ("Yes, format sdcard as FAT32", "yes")], "changed_callback": self.format_sdcard_fat32},
-            # Maybe also add font size (but ideally then all fonts should scale up/down)
-            ])
-        return intent
+        ]
 
     # Change handlers:
     def usb_host_mode_changed(self, new_value):
@@ -239,3 +253,10 @@ class Settings(SettingsActivity):
     def theme_changed(self, new_value):
         from mpos import AppearanceManager
         AppearanceManager.init(self.prefs)
+
+
+class AdvancedSettings(SettingsActivity):
+    def onCreate(self):
+        intent = self.getIntent()
+        intent.putExtra("settings", intent.extras["setting"]["settings"])
+        super().onCreate()

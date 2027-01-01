@@ -15,6 +15,7 @@ Builtin Apps:
 - WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
 - Settings groups light and dark mode and theme colours under Appearance and adds a Lightning Piggy palette.
 - WiFi: names and passwords with `;`, `:`, `,`, `"` or a backslash are read correctly from a QR code. Before, a password was cut off at a semicolon.
+- Settings groups startup, sensor and storage controls under Advanced.
 
 Build:
 - ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
