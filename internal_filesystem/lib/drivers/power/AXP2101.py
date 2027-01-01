@@ -27,6 +27,12 @@ SOFTWARE.
 
 '''
 
+# Trimmed copy of XPowersLib's MicroPython AXP2101 driver:
+# https://github.com/lewisxhe/XPowersLib/tree/master/Micropython/src
+# commit 830eb6b (pre-release V0.3.4). Only the methods and constants
+# MicroPythonOS needs are kept; copy any other one from that commit (see
+# README.md in this directory).
+
 from .I2CInterface import I2CInterface
 
 
