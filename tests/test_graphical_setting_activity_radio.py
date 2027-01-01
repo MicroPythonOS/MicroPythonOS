@@ -194,3 +194,28 @@ class TestInputActivityCheckboxes(unittest.TestCase):
         act._checkboxes[1][0].remove_state(lv.STATE.CHECKED)
         act._checkboxes[2][0].remove_state(lv.STATE.CHECKED)
         self.assertEqual(act._read_value(), "")
+
+    def test_checkboxes_locked_option_is_checked_disabled_and_not_saved(self):
+        from mpos.content.intent import Intent
+        setting = {
+            "title": "Wake Sources",
+            "key": "wake_sources",
+            "ui": "checkboxes",
+            "ui_options": [("Touch", "touch")],
+            "locked_ui_options": [("Power reset", "power_reset")],
+        }
+        act = InputActivity()
+        intent = Intent(activity_class=InputActivity)
+        intent.putExtra("setting", setting)
+        intent.putExtra("value", "touch")
+        act.intent = intent
+        act.onCreate()
+        wait_for_render(2)
+
+        locked_cb, locked_value = act._checkboxes[-1]
+        self.assertEqual(locked_value, "power_reset")
+        self.assertTrue(locked_cb.has_state(lv.STATE.CHECKED))
+        self.assertTrue(locked_cb.has_state(lv.STATE.DISABLED))
+        self.assertEqual(act._read_value(), "touch")
+        act._checkboxes[0][0].remove_state(lv.STATE.CHECKED)
+        self.assertEqual(act._read_value(), "")

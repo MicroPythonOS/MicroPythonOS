@@ -169,12 +169,15 @@ class InputActivity(Activity):
             self.checkbox_container.set_height(lv.SIZE_CONTENT)
             self.checkbox_container.set_flex_flow(lv.FLEX_FLOW.COLUMN)
             selected = set(v.strip() for v in str(initial_value).split(",") if v.strip())
+            locked = set(v for _, v in self.setting.get("locked_ui_options", ()))
             self._checkboxes = []
-            for option_text, option_value in ui_options:
+            for option_text, option_value in ui_options + list(self.setting.get("locked_ui_options", ())):
                 cb = lv.checkbox(self.checkbox_container)
                 cb.set_text(option_text)
-                if option_value in selected:
+                if option_value in selected or option_value in locked:
                     cb.add_state(lv.STATE.CHECKED)
+                if option_value in locked:
+                    cb.add_state(lv.STATE.DISABLED)
                 self._checkboxes.append((cb, option_value))
         elif ui and ui == "dropdown" and ui_options:
             self.dropdown = lv.dropdown(input_screen)
@@ -391,9 +394,10 @@ class InputActivity(Activity):
                 return ui_options[selected_idx][1]
             return ""
         elif ui and ui == "checkboxes" and ui_options:
+            locked = set(v for _, v in self.setting.get("locked_ui_options", ()))
             return ",".join(
                 val for cb, val in (self._checkboxes or ())
-                if cb.get_state() & lv.STATE.CHECKED
+                if val not in locked and cb.get_state() & lv.STATE.CHECKED
             )
         elif ui and ui == "dropdown" and ui_options:
             selected_index = self.dropdown.get_selected()

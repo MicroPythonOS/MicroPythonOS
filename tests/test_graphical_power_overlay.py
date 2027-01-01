@@ -378,6 +378,10 @@ class TestSettingsRows(PowerOverlayTestCase):
                     rows["Wake Sources"]["ui_options"],
                     [("Touch", "touch"), ("Wrist raise", "wrist_raise")],
                 )
+                self.assertEqual(
+                    rows["Wake Sources"]["locked_ui_options"],
+                    [("Power reset", "power_reset")],
+                )
             finally:
                 PowerManager._wake_sources = saved_sources
         finally:
