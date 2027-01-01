@@ -65,9 +65,8 @@ class GT911(pointer_framework.PointerDriver):
         self._tx_buf[1] = reg & 0xFF
         try:
             if num_bytes is not None:
-                self._device.write_readinto(self._tx_mv[:2], self._rx_mv[:num_bytes])
-            else:
-                self._device.write_readinto(self._tx_mv[:2], buf)
+                buf = self._rx_byte if num_bytes == 1 else self._rx_mv[:num_bytes]
+            self._device.write_readinto(self._tx_addr, buf)
         except Exception as e:
             print(f"GT911 _read_reg got exception: {e}")
 
@@ -75,7 +74,7 @@ class GT911(pointer_framework.PointerDriver):
         try:
             if value is not None:
                 self._tx_buf[0] = value
-                self._device.write_mem(reg, self._tx_mv[:1])
+                self._device.write_mem(reg, self._tx_byte)
             elif buf is not None:
                 self._device.write_mem(reg, buf)
         except Exception as e:
@@ -91,15 +90,14 @@ class GT911(pointer_framework.PointerDriver):
         debug=False
     ):
         self._tx_buf = bytearray(3)
-        self._tx_mv = memoryview(self._tx_buf)
+        self._tx_addr = memoryview(self._tx_buf)[:2]
+        self._tx_byte = self._tx_addr[:1]
         self._rx_buf = bytearray(1 + _MAX_TOUCH_POINTS * _TOUCH_POINT_SIZE)
         self._rx_mv = memoryview(self._rx_buf)
+        self._rx_byte = self._rx_mv[:1]
 
         self._device = device
 
-        self.__x = 0
-        self.__y = 0
-        self.__last_state = self.RELEASED
         self._interrupt_flag = False
         self._touch_points = []
         self._multi_touch_active = False
@@ -126,6 +124,7 @@ class GT911(pointer_framework.PointerDriver):
         self._interrupt_flag = True
 
     def hw_reset(self):
+        self._last_coords = (self.RELEASED, 0, 0)
         self._touch_points = []
         self._multi_touch_active = False
         if self._reset_pin:
@@ -206,7 +205,7 @@ class GT911(pointer_framework.PointerDriver):
     def _get_coords(self):
         # If interrupt pin is available, only fetch data when interrupt flag is set
         if self._interrupt_pin and not self._interrupt_flag and _USE_INTERRUPTS:
-            return self.__last_state, self.__x, self.__y
+            return None if self._multi_touch_active else self._last_coords
 
         # Clear interrupt flag before reading
         if self._interrupt_pin and _USE_INTERRUPTS:
@@ -214,20 +213,21 @@ class GT911(pointer_framework.PointerDriver):
             #self._write_reg(_MODULE_SWITCH_1, _CMD_INT_FALLING_EDGE)
             #print("[GT911] Interrupt-triggered read")
 
+        self._rx_buf[0] = 0
         self._read_reg(_STATUS_REG, 1)
-        touch_cnt = self._rx_buf[0] & 0x0F
-        status = self._rx_buf[0] & 0x80
+        if not (self._rx_buf[0] & 0x80):
+            return None if self._multi_touch_active else self._last_coords
 
-        if status:
-            if touch_cnt:
-                if touch_cnt > _MAX_TOUCH_POINTS:
-                    touch_cnt = _MAX_TOUCH_POINTS
-                self._read_reg(_POINT_1_REG, touch_cnt * _TOUCH_POINT_SIZE)
-                self._touch_points = parse_touch_points(self._rx_buf, touch_cnt)
-            else:
-                self._touch_points = []
+        touch_cnt = min(self._rx_buf[0] & 0x0F, _MAX_TOUCH_POINTS)
+        if touch_cnt:
+            self._read_reg(_POINT_1_REG, touch_cnt * _TOUCH_POINT_SIZE)
+            self._touch_points = parse_touch_points(self._rx_buf, touch_cnt)
+        else:
+            self._touch_points = []
 
-            self._write_reg(_STATUS_REG, 0x00)
+        self._write_reg(_STATUS_REG, 0x00)
+        if not self._touch_points:
+            self._last_coords = (self.RELEASED, self._last_coords[1], self._last_coords[2])
 
         if len(self._touch_points) >= 2:
             if not self._multi_touch_active:
@@ -241,13 +241,10 @@ class GT911(pointer_framework.PointerDriver):
             return None
 
         if self._touch_points:
-            self.__x = self._touch_points[0][1]
-            self.__y = self._touch_points[0][2]
-            self.__last_state = self.PRESSED
-        else:
-            self.__last_state = self.RELEASED
+            _, x, y = self._touch_points[0]
+            self._last_coords = (self.PRESSED, x, y)
 
-        return self.__last_state, self.__x, self.__y
+        return self._last_coords
 
     def get_touches(self):
         touches = []
