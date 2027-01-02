@@ -6,6 +6,7 @@ Board Support:
 
 Build:
 - `esp32s3-quad`: new build target for ESP32-S3 boards with quad PSRAM. The `esp32s3` image is for octal PSRAM, which takes GPIO33-37.
+- ESP32 images are about 282 KB smaller: secp256k1 builds its precomputation table at runtime instead of storing it (first use allocates about 64 KB of GC heap), mbedTLS drops unused client features, LVGL omits unused software blenders and the LodePNG encoder, ROM error strings are compressed, and the mDNS component is removed.
 
 Frameworks:
 - AudioManager: `Output` has an optional `on_sample_rate` callback, for amplifiers that have to be told the sample rate.
@@ -13,6 +14,7 @@ Frameworks:
 
 Platform:
 - ESP32 display: synchronous `lcd_bus.tx_color()` no longer hangs forever. `trans_done` is volatile now, so the wait loop re-reads it, and the flag is cleared before a synchronous transfer so an earlier asynchronous transfer cannot make it return early.
+- ESP32 network: mDNS is disabled to save about 21 KB. The badge no longer advertises `<hostname>.local`, and `socket.getaddrinfo` no longer resolves `*.local` hostnames.
 
 0.26.0
 ======

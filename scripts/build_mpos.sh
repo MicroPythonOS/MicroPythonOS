@@ -193,6 +193,10 @@ popd
 idfile="$codebasedir"/lvgl_micropython/lib/micropython/ports/esp32/main/idf_component.yml
 echo "Patching $idfile"...
 
+# mDNS is disabled in the MicroPython port to save flash; drop the component so
+# ESP-IDF does not build and link it.
+sed -i '/^[[:space:]]*espressif\/mdns:/d' "$idfile"
+
 echo "Check need to add esp32-camera to $idfile"
 if ! grep esp32-camera "$idfile"; then
 	echo "Adding esp32-camera to $idfile"
@@ -332,6 +336,9 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropy
 
 echo "Applying lvgl_micropython/lib/lvgl/src/libs/tjpgd scaling fix patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropython/lib_lvgl_src_libs_tjpgd_fix_scaling.patch
+
+echo "Applying lvgl_micropython/lib/lvgl lodepng error-text guard patch..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropython/lib_lvgl_lodepng_no_error_text.patch
 
 # USB host support: settle delay before the first hub-port reset,
 # so slow-booting devices (DisplayLink needs 1-2s) are not wedged by an
@@ -549,6 +556,11 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "esp32s3-qua
 	echo "Applying MicroPython ESP32 no-btree patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32_no_btree.patch
 
+	# mDNS responder and *.local query resolution cost ~21 KiB of flash. No OS
+	# or app feature needs them, so both are disabled on ESP32 builds.
+	echo "Applying MicroPython disable mDNS patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_disable_mdns.patch
+
 	# A blocking machine.I2S write held the GIL until its audio had played, up
 	# to half a second at a time, so the screen froze while a sound played.
 	echo "Applying MicroPython I2S write without GIL patch..."
@@ -744,6 +756,8 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "esp32s3-qua
 	#   everything the OS and its apps talk to is reachable over IPv4, and it is
 	#   worth ~23 KB of flash plus the neighbour-discovery tables in RAM
 	extra_configs="$extra_configs CONFIG_LWIP_IPV6=n"
+	# - mbedTLS features unused by MicroPython's TLS 1.2 client
+	extra_configs="$extra_configs CONFIG_MBEDTLS_PKCS7_C=n CONFIG_MBEDTLS_PEM_WRITE_C=n CONFIG_MBEDTLS_X509_CRL_PARSE_C=n CONFIG_MBEDTLS_X509_CSR_PARSE_C=n CONFIG_MBEDTLS_SERVER_SSL_SESSION_TICKETS=n CONFIG_MBEDTLS_SSL_RENEGOTIATION=n CONFIG_MBEDTLS_FS_IO=n CONFIG_MBEDTLS_KEY_EXCHANGE_ECDH_ECDSA=n CONFIG_MBEDTLS_KEY_EXCHANGE_ECDH_RSA=n CONFIG_MBEDTLS_ECP_DP_SECP192R1_ENABLED=n CONFIG_MBEDTLS_ECP_DP_SECP224R1_ENABLED=n CONFIG_MBEDTLS_ECP_DP_SECP192K1_ENABLED=n CONFIG_MBEDTLS_ECP_DP_SECP224K1_ENABLED=n CONFIG_MBEDTLS_ECP_DP_SECP256K1_ENABLED=n CONFIG_MBEDTLS_ERROR_STRINGS=n"
 	esp32_make() {
 		python3 make.py $ccache_arg $otasupport --optimize-size --partition-size=$partition_size --flash-size=$flash_size esp32 BOARD=$BOARD BOARD_VARIANT=$BOARD_VARIANT \
 			USER_C_MODULE="$codebasedir"/secp256k1-embedded-ecdh/micropython.cmake \

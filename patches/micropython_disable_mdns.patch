@@ -1,0 +1,49 @@
+diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -356,11 +356,11 @@
+ #endif
+ 
+ #ifndef MICROPY_HW_ENABLE_MDNS_QUERIES
+-#define MICROPY_HW_ENABLE_MDNS_QUERIES      (1)
++#define MICROPY_HW_ENABLE_MDNS_QUERIES      (0)
+ #endif
+ 
+ #ifndef MICROPY_HW_ENABLE_MDNS_RESPONDER
+-#define MICROPY_HW_ENABLE_MDNS_RESPONDER    (1)
++#define MICROPY_HW_ENABLE_MDNS_RESPONDER    (0)
+ #endif
+ 
+ #ifndef MICROPY_BOARD_ENTER_BOOTLOADER
+diff --git a/ports/esp32/network_wlan.c b/ports/esp32/network_wlan.c
+--- a/ports/esp32/network_wlan.c
++++ b/ports/esp32/network_wlan.c
+@@ -44,8 +44,10 @@
+ #include "esp_psram.h"
+ 
+ #ifndef NO_QSTR
++#if MICROPY_HW_ENABLE_MDNS_QUERIES || MICROPY_HW_ENABLE_MDNS_RESPONDER
+ #include "mdns.h"
+ #endif
++#endif
+ 
+ #if MICROPY_PY_NETWORK_WLAN
+ 
+diff --git a/ports/esp32/modsocket.c b/ports/esp32/modsocket.c
+--- a/ports/esp32/modsocket.c
++++ b/ports/esp32/modsocket.c
+@@ -59,12 +59,14 @@
+ #if MICROPY_PY_NETWORK
+ 
+ #define SOCKET_POLL_US (100000)
++#if MICROPY_HW_ENABLE_MDNS_QUERIES
+ #define MDNS_QUERY_TIMEOUT_MS (5000)
+ #define MDNS_LOCAL_SUFFIX ".local"
+ 
+ #ifndef NO_QSTR
+ #include "mdns.h"
+ #endif
++#endif
+ 
+ enum {
+     SOCKET_STATE_NEW,
