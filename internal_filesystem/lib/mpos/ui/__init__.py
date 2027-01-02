@@ -8,7 +8,6 @@ from .appearance_manager import AppearanceManager
 from .input_manager import InputManager
 from .multitouch import MultiTouchGesture
 from .native_input import TouchMonitor
-from .topmenu import open_bar, close_bar, open_drawer, drawer_open
 
 set_back_screen_disabled = InputManager.set_back_screen_disabled
 is_back_screen_disabled = InputManager.is_back_screen_disabled
@@ -61,7 +60,6 @@ __all__ = [
     "set_back_screen_disabled", "is_back_screen_disabled",
     "handle_back_swipe", "handle_top_swipe",
     "AppearanceManager",
-    "open_bar", "close_bar", "open_drawer", "drawer_open",
     "set_drawer_open_disabled", "is_drawer_open_disabled",
     "save_and_clear_current_focusgroup", "add_focus_highlight", "add_focus_border",
     "DisplayMetrics",

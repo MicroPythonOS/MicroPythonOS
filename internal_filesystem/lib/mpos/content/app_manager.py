@@ -1279,11 +1279,11 @@ class AppManager:
             result_callback=result_callback,
         )
         # Launchers have the bar, other apps don't have it
-        import mpos.ui
+        from mpos.ui import topmenu
         if app.is_valid_launcher():
-            mpos.ui.topmenu.open_bar()
+            topmenu.open_bar()
         else:
-            mpos.ui.topmenu.close_bar()
+            topmenu.close_bar()
         end_time = utime.ticks_diff(utime.ticks_ms(), start_time)
         if __debug__: logger.debug("start_app() took %sms", end_time)
         return result

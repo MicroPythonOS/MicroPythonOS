@@ -443,6 +443,7 @@ class USBManager:
         import mpos.ui
         from mpos import AppManager, DisplayManager, DisplayMetrics, InputManager, PowerManager
         from mpos.ui.view import remove_and_stop_all_activities
+        from mpos.ui import topmenu
         old = mpos.ui.main_display
         logger.warning("sw teardown old=%s new=%s" % (type(old).__name__, type(display).__name__))
         usb_lock = False
@@ -504,7 +505,7 @@ class USBManager:
                 DisplayMetrics.set_resolution(display.get_horizontal_resolution(), display.get_vertical_resolution())
                 DisplayMetrics.set_dpi(display.get_dpi())
                 logger.warning("sw topmenu")
-                mpos.ui.topmenu.move_to_display()
+                topmenu.move_to_display()
                 logger.warning("sw gestures")
                 # Gesture zones are recreated (one leaked set per switch, harmless).
                 mpos.ui.handle_back_swipe()

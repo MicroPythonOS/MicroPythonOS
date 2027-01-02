@@ -9,6 +9,7 @@ Build:
 - ESP32 images are about 282 KB smaller: secp256k1 builds its precomputation table at runtime instead of storing it (first use allocates about 64 KB of GC heap), mbedTLS drops unused client features, LVGL omits unused software blenders and the LodePNG encoder, ROM error strings are compressed, and the mDNS component is removed.
 
 Frameworks:
+- `mpos`/`mpos.ui`: removed the public topmenu exports (`open_bar`, `close_bar`, `open_drawer`, `drawer_open`); top bar and drawer control remains internal in `mpos.ui.topmenu`.
 - AudioManager: `Output` has an optional `on_sample_rate` callback, for amplifiers that have to be told the sample rate.
 - aiohttp: request writes are bounded by the request timeout, so a stalled TLS handshake or request body no longer hangs for minutes.
 
