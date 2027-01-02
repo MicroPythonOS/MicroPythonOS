@@ -9,6 +9,10 @@ Build:
 
 Frameworks:
 - AudioManager: `Output` has an optional `on_sample_rate` callback, for amplifiers that have to be told the sample rate.
+- aiohttp: request writes are bounded by the request timeout, so a stalled TLS handshake or request body no longer hangs for minutes.
+
+Platform:
+- ESP32 display: synchronous `lcd_bus.tx_color()` no longer hangs forever. `trans_done` is volatile now, so the wait loop re-reads it, and the flag is cleared before a synchronous transfer so an earlier asynchronous transfer cannot make it return early.
 
 0.26.0
 ======
