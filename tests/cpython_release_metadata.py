@@ -26,6 +26,8 @@ class NeededAssetsTests(unittest.TestCase):
         names = release_metadata.needed_assets("1.2.3")
         self.assertIn("MicroPythonOS_esp32s3_1.2.3.bin", names)
         self.assertIn("MicroPythonOS_esp32s3_1.2.3.ota", names)
+        self.assertIn("MicroPythonOS_esp32s3-quad_1.2.3.bin", names)
+        self.assertIn("MicroPythonOS_esp32s3-quad_1.2.3.ota", names)
         self.assertNotIn("MicroPythonOS_web_1.2.3.zip", names)
 
     def test_both_esp32p4_images_are_needed(self):
@@ -137,6 +139,19 @@ class UpdateUpdatesRepoTests(unittest.TestCase):
             self.assertEqual(
                 (self.updates_dir / "releases" / target / name).read_text(), name)
 
+        quad_name = "MicroPythonOS_esp32s3-quad_1.3.0.ota"
+        quad_data = json.loads((self.updates_dir / "osupdate_esp32s3-quad.json").read_text())
+        self.assertEqual(quad_data["version"], "1.3.0")
+        self.assertEqual(
+            quad_data["download_url"],
+            "%s/esp32s3-quad/%s" % (release_metadata.UPDATES_BASE_URL, quad_name))
+        self.assertEqual(
+            (self.updates_dir / "releases" / "esp32s3-quad" / quad_name).read_text(),
+            quad_name)
+        self.assertEqual(
+            os.readlink(str(self.updates_dir / "osupdate_m5stack_cores3_se.json")),
+            "osupdate_esp32s3-quad.json")
+
 
 class UpdateInstallRepoTests(unittest.TestCase):
     """The installer release index for a release after 1.2.0, the last one
@@ -201,7 +216,7 @@ class UpdateInstallRepoTests(unittest.TestCase):
             {
                 "version": "1.3.0",
                 "minor": "1.3",
-                "targets": ["esp32", "esp32s3", "esp32p4", "esp32p4-rev3"],
+                "targets": ["esp32", "esp32s3", "esp32s3-quad", "esp32p4", "esp32p4-rev3"],
             },
             {
                 "version": "1.2.0",
@@ -209,6 +224,20 @@ class UpdateInstallRepoTests(unittest.TestCase):
                 "targets": ["esp32", "esp32s3", "esp32p4"],
             },
         ])
+
+    def test_first_release_of_the_quad_image(self):
+        self.release("1.3.0")
+
+        manifest = self.manifest("esp32s3-quad", "1.3")
+        self.assertEqual(manifest["version"], "1.3.0")
+        self.assertIs(manifest["new_install_prompt_erase"], False)
+        self.assertEqual(manifest["builds"], [{
+            "chipFamily": "chip of esp32s3",
+            "parts": [{
+                "path": "/firmware_images/esp32s3-quad/MicroPythonOS_esp32s3-quad_1.3.0.bin",
+                "offset": 0,
+            }],
+        }])
 
     def test_preparing_the_same_release_again_adds_nothing(self):
         self.release("1.3.0")
@@ -229,12 +258,12 @@ class UpdateInstallRepoTests(unittest.TestCase):
             {
                 "version": "1.4.0",
                 "minor": "1.4",
-                "targets": ["esp32", "esp32s3", "esp32p4", "esp32p4-rev3"],
+                "targets": ["esp32", "esp32s3", "esp32s3-quad", "esp32p4", "esp32p4-rev3"],
             },
             {
                 "version": "1.3.1",
                 "minor": "1.3",
-                "targets": ["esp32", "esp32s3", "esp32p4", "esp32p4-rev3"],
+                "targets": ["esp32", "esp32s3", "esp32s3-quad", "esp32p4", "esp32p4-rev3"],
             },
             {
                 "version": "1.2.0",

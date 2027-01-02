@@ -173,6 +173,7 @@ class KnownBoardTests(unittest.TestCase):
         "waveshare_esp32_s3_touch_lcd_2": {(48, 47): {0x15, 0x6B}},
         "waveshare_esp32_s3_touch_lcd_1_54": {(42, 41): {0x18, 0x40}},
         "freenove_esp32s3_display": {(16, 15): {0x38}},
+        "m5stack_cores3_se": {(12, 11): {0x34, 0x36, 0x38, 0x40, 0x51, 0x58}},
         "fri3d_2024": {(9, 18): {0x6B}},
         "fri3d_2026": {(9, 18): {0x15, 0x6A}},
     }
@@ -188,6 +189,12 @@ class KnownBoardTests(unittest.TestCase):
         hardware = FakeHardware({(39, 38): {0x5D}}, low=[48])
         self.assertEqual(
             hardware.detect(), "matouch_esp32_s3_spi_ips_2_8_with_camera_ov3660")
+
+    def test_cores3_se_needs_both_chips(self):
+        for address in (0x34, 0x58):
+            with self.subTest(address=address):
+                self.assertNotEqual(
+                    FakeHardware({(12, 11): {address}}).detect(), "m5stack_cores3_se")
 
     def test_other_chips(self):
         self.assertEqual(

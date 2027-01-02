@@ -44,7 +44,14 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
-TARGETS = ("esp32", "esp32s3", "esp32p4", "esp32p4-rev3")
+TARGETS = ("esp32", "esp32s3", "esp32s3-quad", "esp32p4", "esp32p4-rev3")
+TARGET_MANIFEST_SOURCES = {
+    "esp32p4-rev3": "esp32p4",
+    "esp32s3-quad": "esp32s3",
+}
+BOARD_UPDATE_TARGETS = {
+    "m5stack_cores3_se": "esp32s3-quad",
+}
 RELEASES_JSON = "releases.json"
 UPDATES_BASE_URL = "https://updates.micropythonos.com/releases"
 
@@ -203,6 +210,15 @@ def update_updates_repo(updates_dir, version, assets_dir):
         ) % (version, UPDATES_BASE_URL, target, asset.name, changelog)
         json_path.write_text(body)
         log("  updates: %s" % json_path.name)
+    for board_id, target in BOARD_UPDATE_TARGETS.items():
+        link_path = updates_dir / ("osupdate_%s.json" % board_id)
+        link_target = "osupdate_%s.json" % target
+        if link_path.is_symlink() and os.readlink(str(link_path)) == link_target:
+            continue
+        if link_path.is_symlink() or link_path.exists():
+            link_path.unlink()
+        link_path.symlink_to(link_target)
+        log("  updates: %s -> %s" % (link_path.name, link_target))
 
 
 def update_install_repo(install_dir, version, assets_dir):
@@ -222,11 +238,12 @@ def update_install_repo(install_dir, version, assets_dir):
                          ("MicroPythonOS_%s_%s.x.json" % (target, minor)))
         previous_manifest = (install_dir / "manifests" / target /
                              ("MicroPythonOS_%s_%s.x.json" % (target, previous)))
-        if target == "esp32p4-rev3" and not previous_manifest.exists():
-            # First release of this image: start from the esp32p4 manifest,
+        source_target = TARGET_MANIFEST_SOURCES.get(target)
+        if source_target and not previous_manifest.exists():
+            # First release of this image: start from the base target's manifest,
             # which this loop has just written.
-            previous_manifest = (install_dir / "manifests" / "esp32p4" /
-                                 ("MicroPythonOS_esp32p4_%s.x.json" % minor))
+            previous_manifest = (install_dir / "manifests" / source_target /
+                                 ("MicroPythonOS_%s_%s.x.json" % (source_target, minor)))
         if manifest_path.exists():
             manifest = json.loads(manifest_path.read_text())
         else:

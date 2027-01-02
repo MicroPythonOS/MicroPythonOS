@@ -72,6 +72,10 @@ test-board-detection-host: ## Run board detection host regressions without hardw
 test-axp2101-host: ## Check that the AXP2101 driver has everything the boards use
 	python3 tests/cpython_axp2101_driver.py
 
+.PHONY: test-cores3-se-host
+test-cores3-se-host: ## Run M5Stack CoreS3 SE driver host regressions without hardware
+	python3 tests/cpython_m5stack_cores3_se.py
+
 .PHONY: test-sx1262-host
 test-sx1262-host: ## Run SX1262 LoRa driver host regressions without hardware
 	python3 tests/cpython_lora_spi.py
