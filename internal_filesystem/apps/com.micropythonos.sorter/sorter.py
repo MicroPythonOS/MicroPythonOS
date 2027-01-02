@@ -10,7 +10,20 @@ import time
 
 _EMOJI_FS_DIR = "builtin/res/emojis/32x32"
 _EMOJI_DIR = "M:" + _EMOJI_FS_DIR + "/"
-_EMOJIS = sorted([f for f in os.listdir(_EMOJI_FS_DIR) if f.endswith(".png")])
+# Skip emojis that are too easily confused at game size; keep one face.
+_EXCLUDED_EMOJIS = {
+    "1F437.png", "1F43D.png", "1F49C.png", "1F4A9.png",
+    "1F600.png", "1F601.png", "1F602.png", "1F605.png", "1F606.png", "1F607.png",
+    "1F609.png", "1F60A.png", "1F60B.png", "1F60C.png", "1F60D.png", "1F60F.png",
+    "1F612.png", "1F614.png", "1F618.png", "1F61C.png", "1F622.png", "1F62D.png",
+    "1F631.png", "1F642.png", "1F644.png", "1F648.png", "1F914.png", "1F917.png",
+    "1F926.png", "1F929.png", "1F92D.png", "1F937.png", "1F970.png", "1F973.png",
+    "1F9E1.png", "263A-FE0F.png",
+}
+_EMOJIS = sorted([
+    f for f in os.listdir(_EMOJI_FS_DIR)
+    if f.endswith(".png") and f not in _EXCLUDED_EMOJIS
+])
 
 # Number of emoji indices to shuffle together. 20 is more than enough for any
 # level (max 7 colors) while keeping the saved JSON small enough to inline in
@@ -21,12 +34,12 @@ _MAX_EMOJI_ORDER = 20
 # One dimension changes at a time, with several levels to practise each setup.
 _LEVEL_STEPS = (
     (1, 2, 3, 2),
-    (3, 3, 3, 2),
-    (5, 4, 3, 2),
-    (8, 4, 4, 2),
-    (11, 5, 4, 2),
-    (14, 5, 5, 2),
-    (17, 6, 5, 2),
+    (4, 3, 3, 2),
+    (7, 4, 3, 2),
+    (11, 4, 4, 2),
+    (16, 5, 4, 2),
+    (21, 5, 5, 2),
+    (26, 6, 5, 2),
 )
 _MAX_FILLED = 6
 _MAX_CAPACITY = 5
@@ -476,6 +489,7 @@ class Sorter(Activity):
         self.container.set_style_border_width(0, 0)
         self.container.set_style_bg_opa(lv.OPA.TRANSP, 0)
         self.container.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        self.container.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
 
         num_tubes = len(self.tubes)
         gap = 4
@@ -492,7 +506,7 @@ class Sorter(Activity):
         lift_space = int(emoji_sz * 0.75)
 
         total_w = num_tubes * tube_width + (num_tubes - 1) * gap
-        start_x = 0
+        start_x = max(0, (DisplayMetrics.width() - total_w) // 2)
         total_h = tube_height + lift_space
         start_y = (game_h - total_h) // 2 + lift_space
 
@@ -511,6 +525,8 @@ class Sorter(Activity):
             border.set_style_border_color(self.TUBE_BORDER, 0)
             border.set_style_border_width(2, 0)
             border.set_style_radius(4, 0)
+            border.remove_flag(lv.obj.FLAG.SCROLLABLE)
+            border.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
             border.add_flag(lv.obj.FLAG.CLICKABLE)
             border.add_event_cb(lambda e, i=idx: self.on_tube(e, i), lv.EVENT.CLICKED, None)
             mpos.ui.add_focus_highlight(border, mode="bg")
@@ -522,6 +538,7 @@ class Sorter(Activity):
             for i, item in enumerate(items):
                 emoji_y = start_y + tube_height - (i + 1) * spacing + (spacing - emoji_sz) // 2
                 img = lv.image(self.container)
+                img.remove_flag(lv.obj.FLAG.SCROLLABLE)
                 img.set_src(_EMOJI_DIR + _EMOJIS[self.emoji_order[item]])
                 img.set_size(emoji_sz, emoji_sz)
                 img.set_scale(scale)
@@ -744,7 +761,7 @@ class Sorter(Activity):
     def onResume(self, screen):
         self.sound_effects = self._load_sound_effects()
         InputManager.set_back_screen_disabled(True, cb=self._show_exit_confirm)
-        InputManager.set_drawer_open_disabled(True, cb=lambda: self.on_help(None))
+        InputManager.set_drawer_open_disabled(False)
 
     def _show_exit_confirm(self):
         self._show_confirm_popup("Exit the game?", self._do_exit, self._close_popup)

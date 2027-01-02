@@ -160,7 +160,8 @@ class TestSorterGeneration(unittest.TestCase):
             self.assertLessEqual(capacity_jump, 1)
             self.assertLessEqual(filled_jump + capacity_jump, 1)
             previous = (filled, capacity, extra)
-        self.assertEqual(params(20), (6, 5, 2))
+        self.assertEqual(params(20), (5, 4, 2))
+        self.assertEqual(params(26), (6, 5, 2))
 
 
 if __name__ == "__main__":

@@ -49,8 +49,8 @@ class TestSorterKioskMode(unittest.TestCase):
         act = screen_stack[-1][0]
         self.assertTrue(InputManager.is_back_screen_disabled(),
                         "back should be disabled in kiosk mode")
-        self.assertTrue(InputManager.is_drawer_open_disabled(),
-                        "drawer should be disabled in kiosk mode")
+        self.assertFalse(InputManager.is_drawer_open_disabled(),
+                         "top menu drawer should stay available in kiosk mode")
 
         back_screen()
         wait_for_render(5)
@@ -64,20 +64,27 @@ class TestSorterKioskMode(unittest.TestCase):
         self.assertIs(screen_stack[-1][0], act,
                       "should still be in Sorter after dismissing popup")
 
-    def test_kiosk_mode_home_shows_help(self):
+    def test_kiosk_mode_home_opens_topmenu_drawer(self):
+        from mpos.ui import topmenu
+
         result = AppManager.start_app(APP_NAME)
         self.assertTrue(result, "Sorter should start")
         wait_for_render(10)
 
         act = screen_stack[-1][0]
-        InputManager._drawer_open_cb()
-        wait_for_render(5)
-        self.assertIsNotNone(act.popup_modal,
-                             "help popup should be open after HOME")
-
-        act._close_popup()
-        wait_for_render(3)
-        self.assertIsNone(act.popup_modal)
+        saved_drawer_open = topmenu.drawer_open
+        try:
+            topmenu.close_drawer()
+            topmenu.toggle_drawer()
+            wait_for_render(5)
+            self.assertTrue(topmenu.drawer_open,
+                            "top menu drawer should open from HOME/swipe")
+            self.assertIsNone(act.popup_modal,
+                              "help popup should not open from drawer gesture")
+        finally:
+            topmenu.close_drawer()
+            topmenu.drawer_open = saved_drawer_open
+            wait_for_render(3)
 
     def test_kiosk_mode_exit_confirmed_returns_to_launcher(self):
         result = AppManager.start_app(APP_NAME)
