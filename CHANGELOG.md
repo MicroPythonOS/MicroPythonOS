@@ -1,6 +1,9 @@
 Future release (next version)
 =====
 
+Frameworks:
+- aiohttp: request writes are bounded by the request timeout, so a stalled TLS handshake or request body no longer hangs for minutes.
+
 0.26.0
 ======
 

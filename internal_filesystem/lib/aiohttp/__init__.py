@@ -319,7 +319,10 @@ class ClientSession:
                 data,
             )
         try:
-            await writer.awrite(query)
+            if timeout is not None:
+                await asyncio.wait_for(writer.awrite(query), timeout)
+            else:
+                await writer.awrite(query)
         except BaseException:
             await writer.aclose()
             raise
