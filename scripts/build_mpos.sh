@@ -551,6 +551,14 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	echo "Applying MicroPython I2S write without GIL patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32_i2s_write_without_gil.patch
 
+	# Synchronous lcd_bus.tx_color() waits for the display transfer-complete ISR
+	# to set trans_done. A non-volatile bool lets the compiler read it once and
+	# spin forever (the opt-size build turns the loop into a jump-to-self), and
+	# a flag left set by an earlier async transfer can make the first sync call
+	# return early. See #390.
+	echo "Applying lcd_bus synchronous tx_color patch..."
+	apply_patch "$codebasedir"/lvgl_micropython "$codebasedir"/patches/lcd_bus_trans_done_volatile.patch
+
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
 	otasupport="--ota"
