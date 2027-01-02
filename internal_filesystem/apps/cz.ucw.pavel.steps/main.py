@@ -1,7 +1,8 @@
 import time
 import math
 
-from pcanvas import *
+import lvgl as lv
+from pcanvas import PagedCanvas
 from mpos import SensorManager
 
 # -----------------------------
@@ -86,7 +87,7 @@ class Main(PagedCanvas):
 
     # -------------------------
     def onResume(self, screen):
-        self.timer = lv.timer_create(self.tick, 50, None)
+        self.timer = lv.timer_create(self.tick, 100, None)
 
     # -------------------------
     def draw(self):

@@ -4,7 +4,7 @@
 "short_description": "Step counter",
 "long_description": "Simple step counting application.",
 "fullname": "cz.ucw.pavel.steps",
-"version": "0.0.2",
+"version": "0.0.3",
 "category": "utilities",
 "activities": [
     {

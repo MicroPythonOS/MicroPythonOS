@@ -1,5 +1,5 @@
 import lvgl as lv
-from mpos import Activity
+from mpos import Activity, DisplayMetrics
 
 
 # -----------------------------
@@ -23,8 +23,8 @@ class Canvas:
         self.H = scr.get_height()
 
         # Bottom button bar
-        self.margin = 2
-        self.bar_h = 39
+        self.margin = max(2, DisplayMetrics.pct_of_width(1))
+        self.bar_h = max(24, DisplayMetrics.pct_of_height(16))
 
         # Canvas drawing area (everything above button bar)
         self.draw_w = self.W
@@ -91,102 +91,6 @@ class Canvas:
         # - draw ops happen between clear() and update()
         # But then you must ensure the app calls update() once per frame.
         pass
-
-def OldCanvas(Canvas):
-    # ----------------------------
-    # Public API: drawing
-    # ----------------------------
-
-    def clear(self):
-        # Clear the canvas background
-        self.canvas.fill_bg(lv.color_white(), lv.OPA.COVER)
-
-    def text(self, x, y, s, fg = lv.color_black()):
-        self._begin()
-
-        dsc = lv.draw_label_dsc_t()
-        lv.draw_label_dsc_t.init(dsc)
-        dsc.text = str(s)
-        dsc.font = lv.font_montserrat_24
-        dsc.color = lv.color_black()
-
-        area = lv.area_t()
-        area.x1 = x
-        area.y1 = y
-        area.x2 = x + self.W
-        area.y2 = y + self.H
-
-        lv.draw_label(self.layer, dsc, area)
-
-        self._end()
-
-    def line(self, x1, y1, x2, y2, fg = lv.color_black()):
-        self._begin()
-
-        dsc = self._line_dsc
-        dsc.p1 = lv.point_precise_t()
-        dsc.p2 = lv.point_precise_t()
-        dsc.p1.x = int(x1)
-        dsc.p1.y = int(y1)
-        dsc.p2.x = int(x2)
-        dsc.p2.y = int(y2)
-
-        lv.draw_line(self.layer, dsc)
-
-        self._end()
-
-    def circle(self, x, y, r, fg = lv.color_black()):
-        # Rounded rectangle trick (works everywhere)
-        self._begin()
-
-        a = lv.area_t()
-        a.x1 = int(x - r)
-        a.y1 = int(y - r)
-        a.x2 = int(x + r)
-        a.y2 = int(y + r)
-
-        dsc = self._rect_dsc
-        dsc.radius = lv.RADIUS_CIRCLE
-        dsc.border_color = fg
-
-        lv.draw_rect(self.layer, dsc, a)
-
-        self._end()
-
-    def fill_circle(self, x, y, r, fg = lv.color_black(), bg = lv.color_white()):
-        self._begin()
-
-        a = lv.area_t()
-        a.x1 = int(x - r)
-        a.y1 = int(y - r)
-        a.x2 = int(x + r)
-        a.y2 = int(y + r)
-
-        dsc = self._rect_dsc
-        dsc.radius = lv.RADIUS_CIRCLE
-        dsc.border_color = fg
-        dsc.bg_color = bg
-
-        lv.draw_rect(self.layer, dsc, a)
-
-        self._end()
-
-    def fill_rect(self, x, y, sx, sy, fg = lv.color_black(), bg = lv.color_white()):
-        self._begin()
-
-        a = lv.area_t()
-        a.x1 = x
-        a.y1 = y
-        a.x2 = x+sx
-        a.y2 = y+sy
-
-        dsc = self._fill_dsc
-        dsc.border_color = fg
-        dsc.bg_color = bg
-
-        lv.draw_rect(self.layer, dsc, a)
-
-        self._end()
 
 class TicCanvas(Canvas):
     # Matching the TIC-80 interface
@@ -327,8 +231,8 @@ class PagedCanvas(Activity):
         self.H = scr.get_height()
 
         # Bottom button bar
-        self.margin = 2
-        self.bar_h = 39
+        self.margin = max(2, DisplayMetrics.pct_of_width(1))
+        self.bar_h = max(24, DisplayMetrics.pct_of_height(16))
 
         # Canvas drawing area (everything above button bar)
         self.draw_w = self.W
