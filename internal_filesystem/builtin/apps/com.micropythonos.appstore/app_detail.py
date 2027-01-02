@@ -22,6 +22,7 @@ class AppDetail(Activity):
     long_desc_label = None
     version_label = None
     installed_version_label = None
+    updated_label = None
     buttoncont = None
     publisher_label = None
     _open_button = None
@@ -240,8 +241,15 @@ class AppDetail(Activity):
         self.installed_version_label.align_to(self.version_label, lv.ALIGN.OUT_BOTTOM_MID, 0, lv.pct(3))
         self.installed_version_label.add_flag(lv.obj.FLAG.HIDDEN)
         add_focus_highlight(self.installed_version_label)
+        self.updated_label = lv.label(app_detail_screen)
+        self.updated_label.set_width(lv.pct(100))
+        self.updated_label.set_long_mode(lv.label.LONG_MODE.WRAP)
+        self.updated_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        self.updated_label.align_to(self.installed_version_label, lv.ALIGN.OUT_BOTTOM_MID, 0, lv.pct(3))
+        self.updated_label.add_flag(lv.obj.FLAG.HIDDEN)
+        add_focus_highlight(self.updated_label)
         self.long_desc_label = lv.label(app_detail_screen)
-        self.long_desc_label.align_to(self.installed_version_label, lv.ALIGN.OUT_BOTTOM_MID, 0, lv.pct(5))
+        self.long_desc_label.align_to(self.updated_label, lv.ALIGN.OUT_BOTTOM_MID, 0, lv.pct(5))
         self.long_desc_label.set_text(self.app.long_description or self.app.short_description or "Loading details...")
         self.long_desc_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
         self.long_desc_label.set_width(lv.pct(100))
@@ -276,19 +284,43 @@ class AppDetail(Activity):
         return None
 
     def _update_version_labels(self):
+        remote = getattr(self.app, "_remote_version", None) or getattr(self.app, "version", None)
+        installed_version = self._read_installed_version(self.app.fullname)
         if self.version_label is not None:
-            remote = getattr(self.app, "_remote_version", None) or self.app.version
-            if remote:
+            if remote and installed_version:
+                self.version_label.set_text("Available: %s (Installed: %s)" % (remote, installed_version))
+            elif remote:
                 self.version_label.set_text("Available: %s" % remote)
             else:
                 self.version_label.set_text("Loading details...")
-        if self.installed_version_label is not None:
-            installed_version = self._read_installed_version(self.app.fullname)
-            if installed_version:
-                self.installed_version_label.set_text("Installed: %s" % installed_version)
-                self.installed_version_label.remove_flag(lv.obj.FLAG.HIDDEN)
+        installed_label = getattr(self, "installed_version_label", None)
+        show_installed_label = bool(installed_version and not remote)
+        if installed_label is not None:
+            if show_installed_label:
+                installed_label.set_text("Installed: %s" % installed_version)
+                installed_label.remove_flag(lv.obj.FLAG.HIDDEN)
             else:
-                self.installed_version_label.add_flag(lv.obj.FLAG.HIDDEN)
+                installed_label.add_flag(lv.obj.FLAG.HIDDEN)
+        updated_label = getattr(self, "updated_label", None)
+        if updated_label is not None:
+            updated_text = AppDetail._format_published_date(getattr(self.app, "_published_at", None))
+            if updated_text:
+                updated_label.set_text("Last updated: %s" % updated_text)
+                updated_label.remove_flag(lv.obj.FLAG.HIDDEN)
+            else:
+                updated_label.add_flag(lv.obj.FLAG.HIDDEN)
+            anchor = installed_label if show_installed_label else self.version_label
+            if anchor is not None and hasattr(updated_label, "align_to"):
+                updated_label.align_to(anchor, lv.ALIGN.OUT_BOTTOM_MID, 0, lv.pct(3))
+
+    @staticmethod
+    def _format_published_date(published_at):
+        if not isinstance(published_at, str) or len(published_at) < 10:
+            return None
+        date_part = published_at[:10]
+        if date_part[4] != "-" or date_part[7] != "-":
+            return None
+        return date_part
 
     def add_action_buttons(self, buttoncont, app):
         # clean() below deletes the current install button. If that is the
@@ -492,3 +524,5 @@ class AppDetail(Activity):
             app_obj.long_description = result["long_description"]
         if result.get("revision") is not None:
             app_obj.revision = result["revision"]
+        if result.get("published_at"):
+            app_obj._published_at = result["published_at"]

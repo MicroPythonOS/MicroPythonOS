@@ -48,6 +48,7 @@ class TestAppStoreRowTap(unittest.TestCase):
         self.activity = _get_activity()
         self.assertIsNotNone(self.activity, "Could not get AppStore activity")
         self.activity._icon_pipeline = "none"
+        self.activity._sort_mode = "az"
         self.activity._selected_category = None
         self.activity.apps = [_make_app(0, "Zulu App"), _make_app(1, "Alpha App")]
         self.activity.create_apps_list()
@@ -78,13 +79,13 @@ class TestAppStoreRowTap(unittest.TestCase):
 
     def test_tap_description_label_opens_detail(self):
         _, _, desc = self._row_parts(0)
-        self.assertEqual(desc.get_text(), "Tap description 0")
+        self.assertEqual(desc.get_text(), "Tap description 1")
         self._click_center(desc)
         self.assertEqual(type(_get_activity()).__name__, "AppDetail")
 
     def test_tap_name_label_opens_detail(self):
         _, name_label, _ = self._row_parts(1)
-        self.assertEqual(name_label.get_text(), "Alpha App")
+        self.assertEqual(name_label.get_text(), "Zulu App")
         self._click_center(name_label)
         self.assertEqual(type(_get_activity()).__name__, "AppDetail")
 

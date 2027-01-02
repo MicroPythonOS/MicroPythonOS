@@ -39,6 +39,16 @@ class AppStore(Activity):
     _DEFAULT_HIDE_WIP = True
     _SPECIAL_CATEGORIES = {"All", "Work In Progress", "Installed", "Updates"}
 
+    _SORT_SMART = "smart"
+    _SORT_AZ = "az"
+    _SORT_RATING = "rating"
+    _SORT_RATINGS = "ratings"
+    _SORT_INSTALLS = "installs"
+    _SORT_RECENT = "recent"
+    _SORT_MODES = (_SORT_SMART, _SORT_AZ, _SORT_RATING, _SORT_RATINGS, _SORT_INSTALLS, _SORT_RECENT)
+    _DEFAULT_SORT_MODE = _SORT_SMART
+    _SORT_DROPDOWN_WIDTH = 52
+
     apps = []
     can_check_network = True
 
@@ -53,6 +63,7 @@ class AppStore(Activity):
     settings_button = None
     top_bar = None
     category_dropdown = None
+    sort_dropdown = None
     update_all_button = None
     update_all_label = None
     _update_labels = {}
@@ -70,6 +81,9 @@ class AppStore(Activity):
         self._stable_ticks = 0
         self._download_in_progress = False
         self._icon_pipeline = self.prefs.get_string("icon_pipeline", self._DEFAULT_ICON_PIPELINE)
+        self._sort_mode = self.prefs.get_string("sort_mode", self._DEFAULT_SORT_MODE)
+        if self._sort_mode not in self._SORT_MODES:
+            self._sort_mode = self._DEFAULT_SORT_MODE
         self.main_screen = lv.obj()
         self.main_screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
 
@@ -100,12 +114,25 @@ class AppStore(Activity):
         scanqr_label.set_style_text_font(lv.font_montserrat_24, lv.PART.MAIN)
         scanqr_label.center()
 
+        screen_w = DisplayMetrics.width() or lv.screen_active().get_width()
+        available_dropdown_width = screen_w - 94 - self._SORT_DROPDOWN_WIDTH
+        if available_dropdown_width < 50:
+            available_dropdown_width = 50
         self.category_dropdown = lv.dropdown(self.top_bar)
-        self.category_dropdown.set_size(lv.pct(55), self._TOP_BAR_HEIGHT - 6)
+        self.category_dropdown.set_size(available_dropdown_width, self._TOP_BAR_HEIGHT - 6)
         self.category_dropdown.align_to(self.settings_button, lv.ALIGN.OUT_RIGHT_MID, 8, 0)
         self.category_dropdown.set_options("All")
         self.category_dropdown.add_event_cb(self._category_changed, lv.EVENT.VALUE_CHANGED, None)
         self._category_options = ["All"]
+
+        self.sort_dropdown = lv.dropdown(self.top_bar)
+        self.sort_dropdown.set_width(self._SORT_DROPDOWN_WIDTH)
+        self.sort_dropdown.set_height(self._TOP_BAR_HEIGHT - 6)
+        self.sort_dropdown.align_to(self.scanqr_button, lv.ALIGN.OUT_LEFT_MID, -4, 0)
+        self._sort_display_options = self._sort_labels()
+        self.sort_dropdown.set_options("\n".join(self._sort_display_options))
+        self.sort_dropdown.set_selected(self._SORT_MODES.index(self._sort_mode))
+        self.sort_dropdown.add_event_cb(self._sort_changed, lv.EVENT.VALUE_CHANGED, None)
         self._selected_category = self.getIntent().extras.get("category")
         self._pending_deeplink = self.getIntent().extras.get("deeplink_fullname")
         self._default_to_installed = self._selected_category is None and self._pending_deeplink is None
@@ -332,6 +359,19 @@ class AppStore(Activity):
                  ("Show", "false"),
              ],
              "changed_callback": self._hide_wip_changed},
+            {"title": "Sort apps by",
+             "key": "sort_mode",
+             "ui": "radiobuttons",
+             "default_value": self._DEFAULT_SORT_MODE,
+             "ui_options": [
+                 ("Smart", "smart"),
+                 ("Last Updated", "recent"),
+                 ("Highest Rated", "rating"),
+                 ("Most Installed", "installs"),
+                 ("Most Ratings", "ratings"),
+                 ("App Name", "az"),
+             ],
+             "changed_callback": self._sort_mode_changed},
             {"title": "Update notifications",
              "key": "update_notifications",
              "ui": "radiobuttons",
@@ -355,6 +395,55 @@ class AppStore(Activity):
                 AppUpdateManager.get_instance().clear_updates_notification()
             except Exception as e:
                 logger.warning("could not clear update notification: %s", e)
+
+    def _sort_labels(self):
+        return [
+            "Smart",
+            "A-Z",
+            STAR_SYMBOL,
+            STAR_SYMBOL + STAR_SYMBOL,
+            lv.SYMBOL.DOWNLOAD,
+            lv.SYMBOL.SAVE,
+        ]
+
+    def _sync_sort_dropdown(self):
+        if self.sort_dropdown is None:
+            return
+        idx = self._SORT_MODES.index(self._sort_mode)
+        if self.sort_dropdown.get_selected() == idx:
+            return
+        self._rebuilding_dropdown = True
+        try:
+            self.sort_dropdown.set_selected(idx)
+        finally:
+            self._rebuilding_dropdown = False
+
+    def _sort_mode_changed(self, new_value):
+        if new_value not in self._SORT_MODES or new_value == self._sort_mode:
+            return
+        self._sort_mode = new_value
+        self._sync_sort_dropdown()
+        if getattr(self, "_data_loaded", False):
+            self.create_apps_list()
+
+    def _sort_changed(self, event):
+        if getattr(self, "_rebuilding_dropdown", False):
+            return
+        idx = self.sort_dropdown.get_selected()
+        if idx < 0 or idx >= len(self._SORT_MODES):
+            return
+        mode = self._SORT_MODES[idx]
+        if mode == self._sort_mode:
+            return
+        self._sort_mode = mode
+        try:
+            editor = self.prefs.edit()
+            editor.put_string("sort_mode", mode)
+            editor.commit()
+        except Exception as e:
+            logger.warning("could not save sort mode: %s", e)
+        if getattr(self, "_data_loaded", False):
+            self.create_apps_list()
 
     def _category_changed(self, event):
         if getattr(self, "_rebuilding_dropdown", False):
@@ -504,6 +593,9 @@ class AppStore(Activity):
                     ratings = app_data.get("ratings") or {}
                     existing.rating_average = ratings.get("average")
                     existing.rating_count = ratings.get("count", 0)
+                    existing._installs = app_data.get("installs", 0) or 0
+                    if app_data.get("published_at"):
+                        existing._published_at = app_data.get("published_at")
                     if app_data.get("development_status") == "work_in_progress":
                         self._wip_apps.append(existing)
                     continue
@@ -597,6 +689,7 @@ class AppStore(Activity):
             _n_rows = 0
         sel_cat = getattr(self, "_selected_category", None)
         apps_to_show = self._wip_apps if sel_cat == "Work In Progress" else self.apps
+        apps_to_show = self._sorted_apps(apps_to_show)
         installed_set = set()
         if sel_cat == "Installed":
             installed_set = {app.fullname for app in self.apps if app.installed_path is not None}
@@ -739,6 +832,118 @@ class AppStore(Activity):
 
     def _sort_key(self, name):
         return name.lstrip(self._SORT_STRIP).lower()
+
+    @staticmethod
+    def _iso_date_ordinal(published_at):
+        if not isinstance(published_at, str) or len(published_at) < 10:
+            return 0
+        try:
+            year = int(published_at[0:4])
+            month = int(published_at[5:7])
+            day = int(published_at[8:10])
+        except Exception:
+            return 0
+        if month < 1 or month > 12 or day < 1 or day > 31:
+            return 0
+        y = year - (1 if month <= 2 else 0)
+        era = y // 400
+        yoe = y - era * 400
+        mp = month + (-3 if month > 2 else 9)
+        doy = (153 * mp + 2) // 5 + day - 1
+        doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+        return era * 146097 + doe
+
+    def _today_ordinal(self):
+        try:
+            lt = time.localtime()
+            return AppStore._iso_date_ordinal("%04d-%02d-%02d" % (lt[0], lt[1], lt[2]))
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _smart_score(app, today_ordinal):
+        rating = getattr(app, "rating_average", None) or 0
+        count = getattr(app, "rating_count", 0) or 0
+        installs = getattr(app, "_installs", 0) or 0
+        rating_points = int(rating * 20) * min(count, 10) // 10
+        if installs >= 1000:
+            install_points = 50
+        elif installs >= 300:
+            install_points = 40
+        elif installs >= 100:
+            install_points = 30
+        elif installs >= 30:
+            install_points = 20
+        elif installs >= 10:
+            install_points = 12
+        elif installs >= 3:
+            install_points = 6
+        elif installs >= 1:
+            install_points = 2
+        else:
+            install_points = 0
+        recency_points = 0
+        published = AppStore._iso_date_ordinal(getattr(app, "_published_at", None))
+        if today_ordinal > 0 and published > 0:
+            age = today_ordinal - published
+            if age < 0:
+                age = 0
+            if age <= 7:
+                recency_points = 30
+            elif age <= 30:
+                recency_points = 20
+            elif age <= 90:
+                recency_points = 10
+            elif age <= 365:
+                recency_points = 4
+        return rating_points + install_points + recency_points
+
+    def _sorted_apps(self, apps):
+        mode = getattr(self, "_sort_mode", self._DEFAULT_SORT_MODE)
+        if mode == self._SORT_AZ:
+            return sorted(apps, key=lambda app: self._sort_key(app.name))
+        if mode == self._SORT_RATING:
+            return sorted(
+                apps,
+                key=lambda app: (
+                    -(getattr(app, "rating_average", None) if getattr(app, "rating_average", None) is not None else -1),
+                    -(getattr(app, "rating_count", 0) or 0),
+                    self._sort_key(app.name),
+                ),
+            )
+        if mode == self._SORT_RATINGS:
+            return sorted(
+                apps,
+                key=lambda app: (
+                    -(getattr(app, "rating_count", 0) or 0),
+                    -(getattr(app, "rating_average", None) if getattr(app, "rating_average", None) is not None else -1),
+                    self._sort_key(app.name),
+                ),
+            )
+        if mode == self._SORT_INSTALLS:
+            return sorted(
+                apps,
+                key=lambda app: (
+                    -(getattr(app, "_installs", 0) or 0),
+                    self._sort_key(app.name),
+                ),
+            )
+        if mode == self._SORT_RECENT:
+            return sorted(
+                apps,
+                key=lambda app: (
+                    -AppStore._iso_date_ordinal(getattr(app, "_published_at", None)),
+                    self._sort_key(app.name),
+                ),
+            )
+        today_ordinal = self._today_ordinal()
+        return sorted(
+            apps,
+            key=lambda app: (
+                -AppStore._smart_score(app, today_ordinal),
+                self._sort_key(app.name),
+            ),
+        )
 
     def _stop_all_timers(self):
         if getattr(self, "_icon_timer", None):
@@ -1064,7 +1269,11 @@ class AppStore(Activity):
         ratings = bhapp.get("ratings") or {}
         rating_average = ratings.get("average")
         rating_count = ratings.get("count", 0)
-        return App(name, None, short_description, None, icon_url, None, fullname, bhapp.get("version"), category, None, blur_hash=blur_hash, rating_average=rating_average, rating_count=rating_count)
+        app = App(name, None, short_description, None, icon_url, None, fullname, bhapp.get("version"), category, None, blur_hash=blur_hash, rating_average=rating_average, rating_count=rating_count)
+        app._installs = bhapp.get("installs", 0) or 0
+        if bhapp.get("published_at"):
+            app._published_at = bhapp.get("published_at")
+        return app
 
     @staticmethod
     def _apply_default_styles(widget, border=0, radius=0, pad=0):

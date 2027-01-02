@@ -111,6 +111,9 @@ async def fetch_badgehub_project_details(details_url):
         result["version"] = app_metadata.get("version")
         result["publisher"] = app_metadata.get("author")
         result["long_description"] = app_metadata.get("long_description")
+        published_at = version_obj.get("published_at")
+        if published_at:
+            result["published_at"] = published_at
 
         if files:
             main_executable = _extract_main_executable(app_metadata)

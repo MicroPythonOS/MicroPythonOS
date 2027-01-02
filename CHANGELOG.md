@@ -4,6 +4,10 @@ Future release (next version)
 Board Support:
 - M5Stack CoreS3 SE: new board, detected automatically. Display, touch, speaker, microphones, battery level and charging, the BM8563 RTC, backlight levels and waking from deep sleep by touch. It has quad PSRAM, so it needs the new `esp32s3-quad` image.
 
+Builtin Apps:
+- AppStore: app details show the last-updated date and, for installed apps, both the available and installed versions.
+- AppStore: the app list can be sorted by Smart (rating, installs, recency), A-Z, highest rated, most ratings, most installed or last updated, from the top bar or the AppStore settings.
+
 Build:
 - `esp32s3-quad`: new build target for ESP32-S3 boards with quad PSRAM. The `esp32s3` image is for octal PSRAM, which takes GPIO33-37.
 - ESP32 images are about 282 KB smaller: secp256k1 builds its precomputation table at runtime instead of storing it (first use allocates about 64 KB of GC heap), mbedTLS drops unused client features, LVGL omits unused software blenders and the LodePNG encoder, ROM error strings are compressed, and the mDNS component is removed.
