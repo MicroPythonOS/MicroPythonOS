@@ -116,6 +116,8 @@ jobs:
             "MicroPythonOS_esp32s3_*.ota"
             "MicroPythonOS_esp32-small_*.bin"
             "MicroPythonOS_esp32-small_*.ota"
+            "MicroPythonOS_esp32s3-quad_*.bin"
+            "MicroPythonOS_esp32s3-quad_*.ota"
             "MicroPythonOS_esp32s3-unphone_*.bin"
             "MicroPythonOS_esp32s3-unphone_*.ota"
             "MicroPythonOS_esp32p4_*.bin"

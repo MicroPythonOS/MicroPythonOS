@@ -8,7 +8,7 @@ target packs its preloaded image at.
 
 | File | Target |
 |------|--------|
-| `esp32s3_16mb_badge.csv` | ESP32-S3 with 16 MB flash; ~9 MB filesystem at `0x710000` (no reserved core slots) |
+| `esp32s3_16mb_badge.csv` | ESP32-S3 with 16 MB flash (`esp32s3` and `esp32s3-quad`); ~9 MB filesystem at `0x710000` (no reserved core slots) |
 | `esp32_16mb.csv` | ESP32 (non-S3) with 16 MB flash; 0x390000 app slots because the esp32 build is larger |
 | `esp32s3_8mb_unphone.csv` | unPhone (8 MB flash, no OTA) |
 | `esp32p4_32mb.csv` | ESP32-P4 with 32 MB flash (4 MiB OTA slots) |

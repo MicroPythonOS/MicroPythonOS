@@ -14,6 +14,7 @@ This table tracks board definitions from `internal_filesystem/lib/mpos/board/`.
 | `lilygo_t_watch_s3_plus.py`                          | LilyGO T-Watch S3 Plus                          | Thomas Farstrike         | @ThomasFarstrike | @ThomasF7e    |
 | `linux.py`                                           | Linux / macOS SDL target                        | Thomas Farstrike         | @ThomasFarstrike | @ThomasF7e    |
 | `m5stack_core2.py`                                   | M5Stack Core2                                   | IAMLIUBO                 | Unknown          | Unknown       |
+| `m5stack_cores3_se.py`                               | M5Stack CoreS3 SE                               | Justin Mclean            | @justinmclean    | None          |
 | `m5stack_fire.py`                                    | M5Stack Fire                                    | Antonio Cebrian          | @ancebfer        | @antonio43269 |
 | `matouch_esp32_s3_spi_ips_2_8_with_camera_ov3660.py` | Makerfabs MaTouch ESP32-S3 SPI IPS 2.8 (OV3660) | Thomas Farstrike         | @ThomasFarstrike | @ThomasF7e    |
 | `odroid_go.py`                                       | Hardkernel ODROID-GO                            | Jens Diemer              | @jedie, @Pylucid | Unknown       |

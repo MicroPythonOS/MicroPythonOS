@@ -385,6 +385,13 @@ def detect_board():
                     return "waveshare_esp32_s3_touch_lcd_3_5"
                 restore_i2c(sda=8, scl=7)
 
+            if __debug__: logger.debug("m5stack_cores3_se ?")
+            if i2c0 := fail_save_i2c(sda=12, scl=11):
+                # AXP2101 power management and AW9523B IO expander
+                if single_address_i2c_scan(i2c0, 0x34) and single_address_i2c_scan(i2c0, 0x58):
+                    return "m5stack_cores3_se"
+                restore_i2c(sda=12, scl=11)
+
         else: # not is_esp32s3
 
             if __debug__: logger.debug("m5stack_core2/fire, t_watch_2020 ?")

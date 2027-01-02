@@ -1,6 +1,15 @@
 Future release (next version)
 =====
 
+Board Support:
+- M5Stack CoreS3 SE: new board, detected automatically. Display, touch, speaker, microphones, battery level and charging, the BM8563 RTC, backlight levels and waking from deep sleep by touch. It has quad PSRAM, so it needs the new `esp32s3-quad` image.
+
+Build:
+- `esp32s3-quad`: new build target for ESP32-S3 boards with quad PSRAM. The `esp32s3` image is for octal PSRAM, which takes GPIO33-37.
+
+Frameworks:
+- AudioManager: `Output` has an optional `on_sample_rate` callback, for amplifiers that have to be told the sample rate.
+
 0.26.0
 ======
 

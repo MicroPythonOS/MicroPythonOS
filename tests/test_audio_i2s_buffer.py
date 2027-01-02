@@ -31,6 +31,7 @@ class _FakeI2S:
     def __init__(self, id, ibuf=None, **kwargs):
         cls = _FakeI2S
         cls.tried.append(ibuf)
+        cls.rate = kwargs.get("rate")
         if cls.error:
             raise cls.error
         if ibuf > cls.free:
@@ -237,6 +238,24 @@ class TestClockAndCodecAroundARetry(_I2STest):
         self._stream()._open_or_reuse_i2s(44100, 2, 32768, True)
         self.assertEqual(self.calls, [("open", 4)])
         self.assertEqual(_FakePWM.started, 1)
+
+    def test_the_amplifier_is_told_the_rate_before_it_opens(self):
+        _FakeI2S.free = 100000
+        for warm in (False, True):
+            self.calls = []
+            stream = self._stream()
+            stream.on_sample_rate = lambda rate: self.calls.append(("rate", rate))
+            stream._open_or_reuse_i2s(22050, 1, 8192, warm)
+            self.assertEqual([name for name, _ in self.calls], ["rate", "open"])
+            self.assertEqual(self.calls[0], ("rate", 22050))
+            self.assertEqual(_FakeI2S.rate, 22050)
+
+    def test_the_amplifier_can_change_the_rate(self):
+        _FakeI2S.free = 100000
+        stream = self._stream()
+        stream.on_sample_rate = lambda rate: rate + 9
+        stream._open_or_reuse_i2s(22050, 1, 8192, False)
+        self.assertEqual(_FakeI2S.rate, 22059)
 
     def test_when_nothing_fits_the_clock_stops_and_the_codec_is_muted(self):
         _FakeI2S.free = 0

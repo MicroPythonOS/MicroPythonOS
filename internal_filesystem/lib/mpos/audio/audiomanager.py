@@ -54,12 +54,17 @@ class AudioManager:
             on_open=None,
             on_close=None,
             warm_ms=0,
+            on_sample_rate=None,
         ):
             """warm_ms: keep the I2S clocks running and the codec unmuted for this
             many ms after a clip ends, so back-to-back clips start click-free
             (codecs such as the ES8311 click on every clock restart / unmute).
             0 (default) closes the output after every clip. The warm output is
-            also released by WAVStream.release_warm() and before recording."""
+            also released by WAVStream.release_warm() and before recording.
+
+            on_sample_rate: called with the I2S sample rate before on_open, for
+            an amplifier that has to be told the rate. It can return a slightly
+            different rate to run I2S at."""
             if kind not in ("i2s", "buzzer"):
                 raise ValueError("Output.kind must be 'i2s' or 'buzzer'")
             if channels not in (1, 2):
@@ -76,6 +81,7 @@ class AudioManager:
             self.on_open = on_open
             self.on_close = on_close
             self.warm_ms = int(warm_ms or 0)
+            self.on_sample_rate = on_sample_rate
 
             if kind == "i2s":
                 if not i2s_pins:
@@ -976,6 +982,7 @@ class Player:
             on_open=getattr(self.output, "on_open", None),
             on_close=getattr(self.output, "on_close", None),
             warm_ms=getattr(self.output, "warm_ms", 0),
+            on_sample_rate=getattr(self.output, "on_sample_rate", None),
             repeat_count=self._repeat_count,
         )
         self._stream.play()

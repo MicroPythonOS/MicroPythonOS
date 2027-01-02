@@ -11,3 +11,4 @@ diff --git a/ports/esp32/boards/ESP32_GENERIC/mpconfigboard.cmake b/ports/esp32/
  set(SDKCONFIG_DEFAULTS
      boards/sdkconfig.base
      boards/sdkconfig.ble
+ )

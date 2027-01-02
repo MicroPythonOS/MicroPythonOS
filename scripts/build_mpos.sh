@@ -144,6 +144,7 @@ if [ -z "$target" ]; then
     echo "Example: $0 esp32s3 --no-preload-fs (firmware-only image, no preloaded apps/sample media)"
     echo "Example: $0 esp32p4 (ESP32-P4 + ESP32-C6 Wi-Fi co-processor, e.g. Waveshare ESP32-P4-WIFI6-Touch-LCD boards)"
     echo "Example: $0 esp32p4-rev3 (the same boards with an ESP32-P4 of chip revision v3.x, which cannot run the esp32p4 image)"
+    echo "Example: $0 esp32s3-quad (ESP32-S3 with quad PSRAM, e.g. M5Stack CoreS3 SE)"
     echo "Example: $0 unphone"
     echo "Example: $0 lilygo_t4"
     echo "Example: $0 clean"
@@ -155,6 +156,7 @@ if [ "$target" == "clean" ]; then
 	rm -rf "$mydir"/../lvgl_micropython/lib/micropython/ports/unix/build-standard/
 	rm -rf "$mydir"/../lvgl_micropython/lib/micropython/ports/esp32/build-ESP32_GENERIC/
 	rm -rf "$mydir"/../lvgl_micropython/lib/micropython/ports/esp32/build-ESP32_GENERIC_S3-SPIRAM_OCT/
+	rm -rf "$mydir"/../lvgl_micropython/lib/micropython/ports/esp32/build-ESP32_GENERIC_S3/
 	exit 0
 fi
 
@@ -438,7 +440,7 @@ if [ ! -f "$codebasedir"/lvgl_micropython/lib/micropython/mpy-cross/build/mpy-cr
 fi
 
 echo "Refreshing freezefs..."
-if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o "$target" == "esp32-small" -o "$target" == "lilygo_t4" -o "$target" == "esp32p4" ]; then
+if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "esp32s3-quad" -o "$target" == "unphone" -o "$target" == "esp32-small" -o "$target" == "lilygo_t4" -o "$target" == "esp32p4" ]; then
 	builtin_march="xtensawin"
 	[ "$target" == "esp32p4" ] && builtin_march="rv32imc"  # ESP32-P4 is RISC-V
 else
@@ -463,10 +465,11 @@ if [ "$target" != "web" ]; then
 	reset_web_port_changes
 fi
 
-if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o "$target" == "esp32-small" -o "$target" == "lilygo_t4" -o "$target" == "esp32p4" ]; then
+if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "esp32s3-quad" -o "$target" == "unphone" -o "$target" == "esp32-small" -o "$target" == "lilygo_t4" -o "$target" == "esp32p4" ]; then
 	# Cleanup compiled .py files, otherwise if one from lib/ gets delected, the old .mpy might be used
 	rm -r lvgl_micropython/lib/micropython/ports/esp32/build-ESP32_GENERIC-SPIRAM/frozen_mpy 2>/dev/null
 	rm -r lvgl_micropython/lib/micropython/ports/esp32/build-ESP32_GENERIC_S3-SPIRAM_OCT/frozen_mpy 2>/dev/null
+	rm -r lvgl_micropython/lib/micropython/ports/esp32/build-ESP32_GENERIC_S3/frozen_mpy 2>/dev/null
 	rm -r lvgl_micropython/lib/micropython/ports/esp32/build-ESP32_GENERIC_P4-C6_WIFI/frozen_mpy 2>/dev/null
 
 	echo "Applying lvgl_micropython esp32 inisetup warning patch..."
@@ -600,21 +603,29 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		fi
 		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_SPIRAM_XIP_FROM_PSRAM=y $p4_revision_configs"
 		extra_configs="$extra_configs CONFIG_CAMERA_OV5647=y CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y CONFIG_ESP_VIDEO_ENABLE_DVP_VIDEO_DEVICE=n USER_C_MODULE=$codebasedir/c_mpos/csicam/micropython.cmake"
-	else # esp32s3 or unphone
+	else # esp32s3, esp32s3-quad or unphone
         if [ "$target" == "unphone" ]; then
             flash_size="8"
             otasupport="" # too small for 2 OTA partitions + internal storage
         fi
         BOARD=ESP32_GENERIC_S3
         BOARD_VARIANT=SPIRAM_OCT
+        quad_configs=""
+        if [ "$target" == "esp32s3-quad" ]; then
+            # MicroPython's board without a variant has quad PSRAM. Octal PSRAM
+            # takes GPIO33-37, which quad boards can use for other things.
+            BOARD_VARIANT=
+            # The 240 MHz setting comes with SPIRAM_OCT. The default is 160 MHz.
+            quad_configs="CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y"
+        fi
         # These options disable hardware AES, SHA and MPI because they give warnings in QEMU: [AES] Error reading from GDMA buffer
         # There's a 25% https download speed penalty for this, but that's usually not the bottleneck.
-        extra_configs="CONFIG_MBEDTLS_HARDWARE_AES=n CONFIG_MBEDTLS_HARDWARE_SHA=n CONFIG_MBEDTLS_HARDWARE_MPI=n CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT=y CONFIG_ETH_ENABLED=n CONFIG_ETH_USE_SPI_ETHERNET=n CONFIG_ETH_SPI_ETHERNET_DM9051=n CONFIG_ETH_SPI_ETHERNET_W5500=n CONFIG_ETH_SPI_ETHERNET_KSZ8851SNL=n"
+        extra_configs="CONFIG_MBEDTLS_HARDWARE_AES=n CONFIG_MBEDTLS_HARDWARE_SHA=n CONFIG_MBEDTLS_HARDWARE_MPI=n CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT=y CONFIG_ETH_ENABLED=n CONFIG_ETH_USE_SPI_ETHERNET=n CONFIG_ETH_SPI_ETHERNET_DM9051=n CONFIG_ETH_SPI_ETHERNET_W5500=n CONFIG_ETH_SPI_ETHERNET_KSZ8851SNL=n $quad_configs"
         # --py-freertos: add MicroPython FreeRTOS module to expose internals
         #extra_configs="$extra_configs --py-freertos"
         # Enable UART based REPL, in addition to the USB-CDC or JTAG REPL. Can be disabled with esp.uart_repl(False)
         extra_configs="$extra_configs --enable-uart-repl=y"
-        if [ "$target" == "esp32s3" ]; then
+        if [ "$target" == "esp32s3" -o "$target" == "esp32s3-quad" ]; then
             extra_configs="$extra_configs CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y"
         fi
         if [ "$usbhost" == "1" ]; then
@@ -654,7 +665,7 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	partition_csv=""
 	if [ "$preload_fs" = "1" ]; then
 		case "$target" in
-			esp32s3) partition_csv="$codebasedir/partitions/esp32s3_16mb_badge.csv" ;;
+			esp32s3|esp32s3-quad) partition_csv="$codebasedir/partitions/esp32s3_16mb_badge.csv" ;;
 			esp32) partition_csv="$codebasedir/partitions/esp32_16mb.csv" ;;
 			unphone) partition_csv="$codebasedir/partitions/esp32s3_8mb_unphone.csv" ;;
 			esp32p4) partition_csv="$codebasedir/partitions/esp32p4_32mb.csv" ;;
@@ -675,7 +686,7 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	# frozen .py files changed (ninja rebuilds incrementally). C/CMake/config
 	# changes still need a clean build.
 	if [ "${MPOS_NO_CLEAN:-0}" != "1" ]; then
-		rm -rf lib/micropython/ports/esp32/build-$BOARD-$BOARD_VARIANT
+		rm -rf lib/micropython/ports/esp32/build-$BOARD${BOARD_VARIANT:+-$BOARD_VARIANT}
 	fi
 
 	# For more info on the options, see https://github.com/lvgl-micropython/lvgl_micropython

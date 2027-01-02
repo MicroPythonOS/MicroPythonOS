@@ -5,6 +5,11 @@ fwfile="$0"
 #if [ -z "$fwfile" ]; then
 fwfile="$mydir/../lvgl_micropython/build/lvgl_micropy_ESP32_GENERIC_S3-SPIRAM_OCT-16.bin"
 #fi
+# ./scripts/flash_over_usb.sh esp32s3-quad: the image for boards with quad PSRAM
+if [ "$1" == "esp32s3-quad" ]; then
+    fwfile="$mydir/../lvgl_micropython/build/lvgl_micropy_ESP32_GENERIC_S3-16.bin"
+    shift
+fi
 ls -al $fwfile
 echo "Add --erase-all if needed"
 sleep 5

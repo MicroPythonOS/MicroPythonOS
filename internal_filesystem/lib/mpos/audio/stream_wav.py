@@ -180,6 +180,7 @@ class WAVStream:
         on_close=None,
         repeat_count=1,
         warm_ms=0,
+        on_sample_rate=None,
     ):
         """
         Initialize WAV stream.
@@ -198,6 +199,9 @@ class WAVStream:
             warm_ms: Keep the I2S clocks running and the codec unmuted for this
                 many ms after the clip ends so the next clip starts click-free
                 (0 = close the output after every clip)
+            on_sample_rate: Optional callable invoked with the I2S sample rate
+                before on_open, for an amplifier that has to be told the rate.
+                It can return a slightly different rate to run I2S at
         """
         self.file_path = file_path
         self.stream_type = stream_type
@@ -209,6 +213,7 @@ class WAVStream:
         self.on_close = on_close
         self.repeat_count = repeat_count if repeat_count is not None else 1
         self.warm_ms = int(warm_ms or 0)
+        self.on_sample_rate = on_sample_rate
         self._repeat_played = 0
         self._keep_running = True
         self._is_playing = False
@@ -1037,6 +1042,11 @@ class WAVStream:
                 if __debug__: logger.debug("MCLK PWM started at %s Hz with duty cycle %s/65535", freq, duty)
             except Exception as e:
                 logger.error("MCLK PWM init failed: %s", e)
+        if self.on_sample_rate:
+            try:
+                playback_rate = self.on_sample_rate(playback_rate) or playback_rate
+            except Exception as e:
+                logger.error("on_sample_rate failed: %s", e)
         if not keep_warm:
             self._call_on_open()
         if self.i2s_pins.get("sck"):
