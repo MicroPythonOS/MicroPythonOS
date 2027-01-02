@@ -9,10 +9,30 @@ class WifiBootService(Service):
 
     def onStart(self, intent):
         import _thread
+        from ..net.connectivity_manager import HAS_NETWORK_MODULE, ConnectivityManager
         from ..net.wifi_service import WifiService
         from ..task_manager import TaskManager
         _thread.stack_size(TaskManager.good_stack_size())
         _thread.start_new_thread(WifiService.auto_connect, ())
+        if HAS_NETWORK_MODULE:
+            ConnectivityManager.get()
+
+
+class TimeSyncBootService(Service):
+
+    def onStart(self, intent):
+        from .. import time
+        from ..net import wifi_service
+        from ..task_manager import TaskManager
+        if wifi_service.HAS_NETWORK_MODULE:
+            TaskManager.create_supervised_task(time.retry_time_sync)
+
+
+class PowerBootService(Service):
+
+    def onStart(self, intent):
+        from ..power_manager import PowerManager
+        PowerManager.start_policy()
 
 
 class WebServerBootService(Service):
@@ -40,5 +60,7 @@ class AIOReplService(Service):
 
 
 AppManager.register_service("boot_completed", WifiBootService, fullname="com.micropythonos.system")
+AppManager.register_service("boot_completed", TimeSyncBootService, fullname="com.micropythonos.system")
+AppManager.register_service("boot_completed", PowerBootService, fullname="com.micropythonos.system")
 AppManager.register_service("boot_completed", WebServerBootService, fullname="com.micropythonos.system")
 AppManager.register_service("boot_completed", AIOReplService, fullname="com.micropythonos.system")

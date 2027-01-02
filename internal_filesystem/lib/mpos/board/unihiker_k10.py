@@ -190,7 +190,8 @@ indev.set_read_cb(_keypad_read_cb)
 indev.set_group(lv.group_get_default())
 indev.set_display(lv.display_get_default())
 indev.enable(True)
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(
+    lv.KEY.ESC, lv.KEY.NEXT, lv.KEY.LEFT, lv.KEY.RIGHT, lv.KEY.ENTER))
 
 # ── SPI3 (TF card slot + GT30L24A1W font chip) ───────────────────────────────
 # CS3=GPIO38, MISO3=GPIO42 (R19 10K pull-up). SCLK3=GPIO2 (R20 10K pull-up).

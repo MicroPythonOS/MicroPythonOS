@@ -18,7 +18,7 @@ import mpos
 import mpos.ui
 import mpos.ui.topmenu
 
-from mpos import AppearanceManager, AppManager, BuildInfo, DeviceInfo, DisplayMetrics, SharedPreferences, TaskManager
+from mpos import AppearanceManager, AppManager, BuildInfo, DeviceInfo, DisplayManager, DisplayMetrics, PowerManager, SharedPreferences, TaskManager
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ def _get_boot_splash_src():
     except Exception:
         return "M:builtin/res/MicroPythonOS-logo-white-long-w296.png"
 
-def init_rootscreen():
+def init_rootscreen(show_splash=True):
     """Initialize the root screen and set display metrics."""
     screen = lv.screen_active()
     disp = screen.get_display()
@@ -49,6 +49,8 @@ def init_rootscreen():
     DisplayMetrics.set_resolution(width, height)
     DisplayMetrics.set_dpi(dpi)
     if __debug__: logger.debug("init_rootscreen set resolution to %sx%s at %s DPI", width, height, dpi)
+    if not show_splash:
+        return
 
     # Show logo
     img = lv.image(screen)
@@ -58,17 +60,7 @@ def init_rootscreen():
     img.set_blend_mode(lv.BLEND_MODE.DIFFERENCE)
     img.center()
 
-def single_address_i2c_scan(i2c_bus, address):
-    """
-    Scan a specific I2C address to check if a device is present.
-
-    Args:
-        i2c_bus: An I2C bus object (machine.I2C instance)
-        address: Integer address to scan (0-127)
-
-    Returns:
-        True if a device responds at the specified address, False otherwise
-    """
+def i2c_address_answers(i2c_bus, address):
     if __debug__: logger.debug("Attempting to write a single byte to I2C bus address 0x%02x...", address)
     try:
         # Attempt to write a single byte to the address
@@ -83,6 +75,30 @@ def single_address_i2c_scan(i2c_bus, address):
         # Handle any other exceptions gracefully
         if __debug__: logger.debug("scan error: %s", e)
         return False
+
+def single_address_i2c_scan(i2c_bus, address):
+    """
+    Scan a specific I2C address to check if a device is present.
+
+    Args:
+        i2c_bus: An I2C bus object (machine.I2C instance)
+        address: Integer address to scan (0-127)
+
+    Returns:
+        True if a device responds at the specified address, False otherwise
+    """
+    if not i2c_address_answers(i2c_bus, address):
+        return False
+    # On another board these pins can be a camera's data lines. They can look like
+    # an answer now and then while they move, or from every address. A real device
+    # answers again, and the reserved address 0x7F stays silent. That one gets
+    # three tries, because a chip that was reset halfway through a read holds the
+    # line low until it has seen a few clocks.
+    for _ in range(3):
+        if not i2c_address_answers(i2c_bus, 0x7F):
+            return i2c_address_answers(i2c_bus, address)
+    if __debug__: logger.debug("Every address answers, so this is not a device")
+    return False
 
 def detect_d_shell():
     from machine import Pin, SoftI2C
@@ -113,6 +129,47 @@ def detect_d_shell():
         return matches(7, 6, (0x6A, 0x6B), 0, b"\x05")
     except (OSError, ValueError):
         return False
+
+
+def detect_lilygo_t_deck():
+    # GPIO10 powers every T-Deck peripheral; the keyboard (ESP32-C3 at 0x55)
+    # and the GT911 touch share I2C on sda=18/scl=8 and only answer once it is high.
+    from machine import Pin, SoftI2C
+    import time
+
+    power = Pin(10, Pin.OUT, value=1)
+    try:
+        time.sleep_ms(300)
+        bus = SoftI2C(
+            scl=Pin(8, Pin.IN, Pin.PULL_UP),
+            sda=Pin(18, Pin.IN, Pin.PULL_UP),
+            freq=100000,
+            timeout=10000,
+        )
+        # The GT911 answers quickly; the keyboard's ESP32-C3 may still be
+        # booting, so only a board that has the touch waits for it.
+        for _ in range(5):
+            found = set(bus.scan())
+            # The GT911 has one of these addresses. If both answer, all do: a line
+            # is held low, such as the Waveshare 3.5"'s camera line on GPIO18.
+            if (0x5D in found) == (0x14 in found):
+                break
+            if 0x55 in found:
+                # A camera line that changes during the scan can look like both
+                # chips. It cannot give the GT911's product id.
+                try:
+                    if bus.readfrom_mem(0x5D if 0x5D in found else 0x14, 0x8140, 4, addrsize=16) == b"911\x00":
+                        return True
+                except OSError as e:
+                    if __debug__: logger.debug("No GT911 product id: %s", e)
+            time.sleep_ms(200)
+    except (OSError, ValueError) as e:
+        if __debug__: logger.debug("lilygo_t_deck detection failed: %s", e)
+    finally:
+        Pin(8, Pin.IN, pull=None)
+        Pin(18, Pin.IN, pull=None)
+    power.init(Pin.IN, pull=None)
+    return False
 
 
 def detect_lilygo_t_hmi():
@@ -210,7 +267,9 @@ def detect_board():
         return "linux"
     elif sys.platform == "esp32":
 
-        # First do unique_id-based board detections because they're fast and don't mess with actual hardware configurations
+        # First do unique_id-based board detections because they're
+        # fast and don't mess with actual hardware configurations.
+        # Not all prefixes are suitable for detection.
         import machine
         unique_id_prefixes = machine.unique_id()[0:3]
 
@@ -249,6 +308,12 @@ def detect_board():
         if is_esp32s3:
             if detect_d_shell():
                 return "d_shell"
+
+            # Before the T-Watch probe (drives GPIO10/11) and the T-Display S3
+            # fallback (GPIO0 and GPIO14 also read high on a T-Deck).
+            if __debug__: logger.debug("lilygo_t_deck ?")
+            if detect_lilygo_t_deck():
+                return "lilygo_t_deck"
 
             if __debug__: logger.debug("lilygo_t_hmi ?")
             if detect_lilygo_t_hmi():
@@ -322,13 +387,12 @@ def detect_board():
 
         else: # not is_esp32s3
 
-            if __debug__: logger.debug("m5stack_core2 ?")
+            if __debug__: logger.debug("m5stack_core2/fire, t_watch_2020 ?")
             if i2c0 := fail_save_i2c(sda=21, scl=22):
                 if single_address_i2c_scan(i2c0, 0x34): # AXP192 power management (Core2 has it, Fire doesn't)
                     return "m5stack_core2"
-
-            if __debug__: logger.debug("m5stack_fire ?")
-            if i2c0 := fail_save_i2c(sda=21, scl=22):
+                if single_address_i2c_scan(i2c0, 0x35): # AXP202 power management
+                    return "lilygo_t_watch_2020_v1"
                 if single_address_i2c_scan(i2c0, 0x68): # IMU (MPU6886)
                     return "m5stack_fire"
                 restore_i2c(sda=21, scl=22)
@@ -401,6 +465,9 @@ if lv.display_get_default() is None:
     # loop, with no REPL to debug from.
     raise RuntimeError("Board file mpos.board.%s registered no display, exit initialization!" % board)
 
+DisplayManager.init()
+PowerManager.init()
+
 # Allow LVGL M:/path/to/file or M:relative/path/to/file to work for image set_src etc
 import mpos.fs_driver
 fs_drv = lv.fs_drv_t()
@@ -408,8 +475,18 @@ mpos.fs_driver.fs_register(fs_drv, 'M')
 
 prefs = SharedPreferences("com.micropythonos.settings") # if not value is set, it will start the HowTo app
 
+fast_wake_app = None
+if PowerManager.woke_from_deep_sleep():
+    fast_wake_app = PowerManager.get_fast_wake_app(prefs)
+    if fast_wake_app is not None:
+        logger.warning(
+            "deep-sleep wake (%s): fast path to %s",
+            PowerManager.get_wake_cause(),
+            fast_wake_app,
+        )
+
 AppearanceManager.init(prefs)
-init_rootscreen() # shows the boot logo
+init_rootscreen(show_splash=fast_wake_app is None) # shows the boot logo on a normal boot
 mpos.ui.topmenu.create_notification_bar()
 mpos.ui.topmenu.create_drawer()
 mpos.ui.handle_back_swipe()
@@ -447,6 +524,8 @@ def change_task_handler(period_ms=2):
     mpos.ui.task_handler.TASK_HANDLER_FINISHED = task_handler.TASK_HANDLER_FINISHED
     from mpos.ui import render_guard
     render_guard.install(mpos.ui.task_handler, task_handler.TASK_HANDLER_STARTED)
+    from mpos.audio import playback_turn
+    playback_turn.install(mpos.ui.task_handler, task_handler.TASK_HANDLER_STARTED)
 
 mpos.ui.change_task_handler = change_task_handler # make it accessible
 mpos.ui.change_task_handler()
@@ -457,22 +536,32 @@ import utime
 _t0 = utime.ticks_ms()
 launcher_app = AppManager.get_launcher()
 logger.warning("refresh_apps took %d ms", utime.ticks_diff(utime.ticks_ms(), _t0))
-if launcher_app is None:
-    logger.warning("No launcher app found")
-else:
-    started_launcher = AppManager.start_app(launcher_app.fullname)
-    # Then start auto_start_app_early if configured
-    auto_start_app_early = prefs.get_string("auto_start_app_early", "com.micropythonos.howto")
-    if auto_start_app_early and launcher_app.fullname != auto_start_app_early:
-        result = AppManager.start_app(auto_start_app_early)
-        if result is not True:
-            logger.warning("could not run %s app", auto_start_app_early)
+if fast_wake_app is not None:
+    if AppManager.get(fast_wake_app) is not None and AppManager.start_app(fast_wake_app) is True:
+        started_launcher = True
+        logger.warning(
+            "fast wake startup took %d ms",
+            utime.ticks_diff(utime.ticks_ms(), _t0),
+        )
     else:
-        auto_start_app = prefs.get_string("auto_start_app", None)
-        if auto_start_app and launcher_app.fullname != auto_start_app and auto_start_app_early != auto_start_app:
-            result = AppManager.start_app(auto_start_app)
+        fast_wake_app = None
+if fast_wake_app is None:
+    if launcher_app is None:
+        logger.warning("No launcher app found")
+    else:
+        started_launcher = AppManager.start_app(launcher_app.fullname)
+        # Then start auto_start_app_early if configured
+        auto_start_app_early = prefs.get_string("auto_start_app_early", "com.micropythonos.howto")
+        if auto_start_app_early and launcher_app.fullname != auto_start_app_early:
+            result = AppManager.start_app(auto_start_app_early)
             if result is not True:
-                logger.warning("could not run %s app", auto_start_app)
+                logger.warning("could not run %s app", auto_start_app_early)
+        else:
+            auto_start_app = prefs.get_string("auto_start_app", None)
+            if auto_start_app and launcher_app.fullname != auto_start_app and auto_start_app_early != auto_start_app:
+                result = AppManager.start_app(auto_start_app)
+                if result is not True:
+                    logger.warning("could not run %s app", auto_start_app)
 
 # Start boot services (apps declaring boot_completed in manifest)
 try:

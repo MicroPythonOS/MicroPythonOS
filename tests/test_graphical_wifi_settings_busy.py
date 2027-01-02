@@ -60,9 +60,14 @@ class TestGraphicalWifiSettingsBusy(unittest.TestCase):
         self.assertIn("busy", error_label.get_text().lower())
 
     def _assert_scan_button_ready(self):
-        self.assertFalse(self.activity.scan_button.has_state(lv.STATE.DISABLED))
-        self.assertEqual(
-            self.activity.scan_button_label.get_text(), self.activity.scan_button_scan_text
+        self.assertTrue(
+            wait_for_widget(
+                lambda: not self.activity.scan_button.has_state(lv.STATE.DISABLED)
+                and self.activity.scan_button_label.get_text()
+                == self.activity.scan_button_scan_text,
+                timeout=10,
+            ),
+            "Scan button did not become ready again",
         )
 
     @unittest.skipIf(

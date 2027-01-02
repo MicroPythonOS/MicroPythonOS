@@ -6,10 +6,14 @@ of engine need different things:
 
 * ``soc()`` names the chip (``esp32s3``, ``esp32p4``, ``esp32``). A chip selects
   a flash-resident core (``<soc>.xip``), which is linked for that chip's
-  instruction and data windows, so the key has to be the SoC.
+  instruction and data windows, so the key has to be the SoC. On an ESP32-P4
+  of chip revision v3.x that key is ``esp32p4-rev3`` (see ``chip_key()``):
+  v0.x/v1.x and v3.x cannot run the same image, the same split as the
+  firmware files.
 * ``natmod_arch()`` names the ``.mpy`` native module architecture
-  (``xtensawin``, ``x64``). A module only has to match the bytecode ABI, and the
-  same ``xtensawin`` build serves classic ESP32 and the S3.
+  (``xtensawin``, ``rv32imc``, ``x64``). A module only has to match the
+  bytecode ABI, so the same ``xtensawin`` build serves classic ESP32 and the
+  S3, and one ``rv32imc`` build serves both ESP32-P4 chip revisions.
 
 The installer and the apps both read these, so the ``sys.implementation``
 probing lives here once instead of in each of them.
@@ -60,6 +64,42 @@ def soc():
     return None
 
 
+# EFUSE_RD_MAC_SYS_2_REG, at the same address in both of ESP-IDF's register
+# maps for the chip (soc/esp32p4/register/hw_ver1 and hw_ver3).
+_P4_EFUSE_MAC_SYS_2 = 0x5012D04C
+
+
+def _p4_revision(word):
+    return ((word >> 23 & 1) << 2 | (word >> 4 & 3), word & 15)
+
+
+def p4_chip_revision():
+    """An ESP32-P4's chip revision as ``(major, minor)``, or None on any other host.
+
+    v1.x and v3.x chips cannot run the same firmware image, and nothing in
+    MicroPython tells them apart: ``sys.implementation`` is the same on both.
+    """
+    if soc() != "esp32p4":
+        return None
+    import machine
+    return _p4_revision(machine.mem32[_P4_EFUSE_MAC_SYS_2])
+
+
+def chip_key():
+    """The chip's key in a manifest's ``"native"`` map (``esp32s3``, ...).
+
+    The same as :func:`soc`, except on an ESP32-P4 of chip revision v3.x:
+    those boards run the ``esp32p4-rev3`` firmware and cannot run the
+    ``esp32p4`` image or core, so their key is ``esp32p4-rev3`` too.
+    """
+    chip = soc()
+    if chip == "esp32p4":
+        revision = p4_chip_revision()
+        if revision is not None and revision[0] >= 3:
+            return "esp32p4-rev3"
+    return chip
+
+
 def natmod_arch():
     """The native-module architecture key (``x64``, ``xtensawin``), or None.
 
@@ -75,7 +115,7 @@ def natmod_arch():
 def native_keys():
     """The keys this host installs from a manifest's ``"native"`` map."""
     keys = []
-    chip = soc()
+    chip = chip_key()
     if chip is not None:
         keys.append(chip)
     arch = natmod_arch()
@@ -94,7 +134,7 @@ def engine_names():
     these names; the apps look for them in this order.
     """
     names = []
-    chip = soc()
+    chip = chip_key()
     if chip is not None:
         names.append(chip + ".xip")
     arch = natmod_arch()

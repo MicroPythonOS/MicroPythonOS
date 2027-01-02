@@ -191,6 +191,8 @@ def find_release_text(texts, prefix="Release version:"):
 def find_partition_text(texts):
     """Return the partition label rendered by the About app, if present."""
     for text in texts:
+        if text.startswith("Running partition:"):
+            return text.split(":", 1)[1].strip()
         if text.startswith("Partition.RUNNING:"):
             match = re.search(r"label=([^,>\s]+)", text)
             if match:
@@ -319,15 +321,34 @@ def close(controller):
             pass
 
 
-def exec_text(controller, code, timeout=30):
-    output = controller.exec_multiline(code, timeout=timeout)
-    if isinstance(output, bytes):
-        return output.decode("utf-8", errors="replace")
-    return str(output)
+def exec_text(controller, code, timeout=30, marker=None, retries=1):
+    """Run *code* over the REPL and return its text output.
+
+    A board whose UART REPL shares stdin with the OS's asyncio REPL (the
+    MaTouch) sometimes loses bytes of a pasted block, which desynchronises the
+    reply (0.24.0's gate got ``ORS))`` back from the mirror override). The loss
+    is random, so a command whose success is visible in the output is re-sent.
+    """
+    last = ""
+    for _attempt in range(max(1, retries)):
+        try:
+            output = controller.exec_multiline(code, timeout=timeout)
+        except Exception as exc:
+            last = "{}: {}".format(type(exc).__name__, exc)
+        else:
+            if isinstance(output, bytes):
+                last = output.decode("utf-8", errors="replace")
+            else:
+                last = str(output)
+        if marker is None or marker in last:
+            return last
+        time.sleep(0.5)
+    raise ValidationError(
+        "device did not run the command ({}): {}".format(marker, last[-500:]))
 
 
 def read_version(controller):
-    return parse_marker(exec_text(controller, "from mpos import BuildInfo\nprint({!r} + BuildInfo.version.release)".format(VERSION_MARKER)), VERSION_MARKER)
+    return parse_marker(exec_text(controller, "from mpos import BuildInfo\nprint({!r} + BuildInfo.version.release)".format(VERSION_MARKER), marker=VERSION_MARKER, retries=3), VERSION_MARKER)
 
 
 def read_partition(controller):
@@ -335,12 +356,31 @@ def read_partition(controller):
         "from esp32 import Partition\n"
         "print({!r} + Partition(Partition.RUNNING).info()[4])".format(PARTITION_MARKER)
     )
-    return parse_marker(exec_text(controller, code), PARTITION_MARKER)
+    return parse_marker(exec_text(controller, code, marker=PARTITION_MARKER, retries=3), PARTITION_MARKER)
 
 
 def read_hardware_id(controller):
     code = "from mpos import DeviceInfo\nprint('MPOSHARDWARE=' + str(DeviceInfo.hardware_id))"
-    return parse_marker(exec_text(controller, code), "MPOSHARDWARE=")
+    return parse_marker(exec_text(controller, code, marker="MPOSHARDWARE=", retries=3), "MPOSHARDWARE=")
+
+
+def read_update_id(controller):
+    """The <id> of the osupdate_<id>.json the device asks for.
+
+    OSUpdate decides: on an ESP32-P4 of chip revision v3.x it is not the
+    hardware id. Releases up to 0.24.0 always use the hardware id.
+    """
+    code = (
+        "import sys\n"
+        "path = 'builtin/apps/com.micropythonos.osupdate'\n"
+        "if path not in sys.path:\n"
+        "    sys.path.insert(0, path)\n"
+        "import osupdate_core\n"
+        "from mpos import DeviceInfo\n"
+        "get_id = getattr(osupdate_core, 'get_update_id', DeviceInfo.get_hardware_id)\n"
+        "print('MPOSUPDATEID=' + get_id())"
+    )
+    return parse_marker(exec_text(controller, code, marker="MPOSUPDATEID=", retries=3), "MPOSUPDATEID=")
 
 
 def save_wifi_and_reboot(controller, ssid, password):
@@ -349,7 +389,7 @@ def save_wifi_and_reboot(controller, ssid, password):
         "WifiService.save_network({!r}, {!r})\n"
         "print('MPOSWIFI=SAVED')".format(ssid, password)
     )
-    output = exec_text(controller, code)
+    output = exec_text(controller, code, marker="MPOSWIFI=SAVED", retries=3)
     if "MPOSWIFI=SAVED" not in output:
         raise ValidationError("could not save WiFi credentials: {}".format(output[-500:]))
     try:
@@ -369,6 +409,8 @@ def wait_for_ip(controller, timeout):
                 controller,
                 "from mpos import WifiService\nprint({!r} + str(WifiService.get_ipv4_address()))".format(IP_MARKER),
                 timeout=15,
+                marker=IP_MARKER,
+                retries=3,
             )
             last = parse_marker(output, IP_MARKER)
         except Exception as exc:
@@ -405,7 +447,7 @@ def override_update_mirror(controller, mirror_url):
         "    pass\n"
         "print('MPOSMIRROR=' + repr(osupdate_core._UPDATE_MIRRORS))".format(mirror_url)
     )
-    output = exec_text(controller, code)
+    output = exec_text(controller, code, marker="MPOSMIRROR=", retries=3)
     if "MPOSMIRROR=" not in output:
         raise ValidationError("could not override the update mirror: {}".format(output[-500:]))
     return parse_marker(output, "MPOSMIRROR=")
@@ -529,7 +571,9 @@ def scroll_to_partition_info(controller):
         controller,
         "import lvgl as lv\n"
         "from mpos.ui.testing import find_label_with_text, wait_for_render\n"
-        "label = find_label_with_text(lv.screen_active(), 'Partition.RUNNING')\n"
+        "label = find_label_with_text(lv.screen_active(), 'Running partition:')\n"
+        "if label is None:\n"
+        "    label = find_label_with_text(lv.screen_active(), 'Partition.RUNNING')\n"
         "if label is not None:\n"
         "    label.scroll_to_view_recursive(True)\n"
         "    wait_for_render(iterations=40)\n"
@@ -686,8 +730,8 @@ def verify_boot(controller, report, label, expected_version, expected_partition)
     return partition
 
 
-def fetch_update_metadata(base_url, hardware_id, expected_version):
-    url = "{}/osupdate_{}.json".format(base_url.rstrip("/"), hardware_id)
+def fetch_update_metadata(base_url, update_id, expected_version):
+    url = "{}/osupdate_{}.json".format(base_url.rstrip("/"), update_id)
     request = urllib.request.Request(url, headers={"User-Agent": "MicroPythonOS-OTA-Validation"})
     with urllib.request.urlopen(request, timeout=30) as response:
         data = json.loads(response.read())
@@ -800,7 +844,8 @@ def run(args):
         hardware_id = read_hardware_id(controller)
         report.check("hardware_id", bool(hardware_id), str(hardware_id))
 
-        src, download_url = fetch_update_metadata(args.updates_url, hardware_id, args.target_version)
+        update_id = read_update_id(controller)
+        src, download_url = fetch_update_metadata(args.updates_url, update_id, args.target_version)
         report.check("updates.metadata", True, src + " -> " + download_url)
 
         save_wifi_and_reboot(controller, args.wifi_ssid, args.wifi_password)

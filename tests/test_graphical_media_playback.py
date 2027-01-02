@@ -524,8 +524,9 @@ class TestMediaPlayback(unittest.TestCase):
         intent = Intent(action="view", data=CLIP, extras={"loop": "1"})
         self.assertTrue(AppManager.start_app("com.micropythonos.media_player", intent))
         activity = self._current_activity()
-        activity._show_controls(0)
+        activity._show_controls(None)
         self.assertFalse(activity._bar.has_flag(lv.obj.FLAG.HIDDEN))
+        activity._show_controls(1)
         deadline = time.ticks_ms() + 3000
         while time.ticks_ms() < deadline and not activity._bar.has_flag(lv.obj.FLAG.HIDDEN):
             lv.timer_handler()

@@ -5,6 +5,8 @@ import lvgl as lv
 import mpos.time
 import mpos.shared_preferences
 from ..battery_manager import BatteryManager
+from ..display_manager import DisplayManager
+from ..power_manager import PowerManager
 from .display_metrics import DisplayMetrics
 from .appearance_manager import AppearanceManager
 from .input_manager import InputManager
@@ -44,6 +46,28 @@ drawer_notifications_container = None
 drawer = None
 
 _notifications_listener_registered = False
+_screen_timers = []
+
+
+def _set_screen_timers_paused(paused):
+    for timer in _screen_timers:
+        try:
+            if paused:
+                timer.pause()
+            else:
+                timer.resume()
+        except Exception:
+            pass
+
+
+def _on_screen_power_event(event):
+    if event == PowerManager.EVENT_SCREEN_OFF:
+        _set_screen_timers_paused(True)
+    elif event == PowerManager.EVENT_SCREEN_ON:
+        _set_screen_timers_paused(False)
+
+
+PowerManager.add_event_listener(_on_screen_power_event)
 
 _drawer_slider = None          # brightness slider; receives focus when the drawer opens
 _drawer_focusables = []        # widgets added to / removed from the focus group when drawer opens/closes
@@ -103,21 +127,71 @@ def _notification_pressed(event, notification_id):
     NotificationManager.trigger(notification_id)
 
 
+def _notification_image(card, source, size):
+    image = lv.image(card)
+    try:
+        header = lv.image_header_t()
+        image.decoder_get_info(source, header)
+        if header.w and header.h:
+            image.set_src(source)
+            image.set_size(size, size)
+            image.set_scale(max(1, round(size * 256 / max(header.w, header.h))))
+            return image
+    except Exception:
+        pass
+    image.delete()
+    return None
+
+
+def _notification_icon(card, notification, size):
+    icon = notification.icon
+    if isinstance(icon, str) and icon and not _icon_is_image_path(icon):
+        symbol = icon
+    else:
+        if _icon_is_image_path(icon) or isinstance(icon, lv.image_dsc_t):
+            image = _notification_image(card, icon, size)
+            if image is not None:
+                return image
+
+        sender = notification.app_fullname
+        if isinstance(sender, str) and sender:
+            app = AppManager.get(sender)
+            if app and app.icon_data:
+                source = lv.image_dsc_t({"data_size": len(app.icon_data), "data": app.icon_data})
+                image = _notification_image(card, source, size)
+                if image is not None:
+                    return image
+        symbol = lv.SYMBOL.BELL
+
+    font = FontManager.getFont(min(28, size * 2 // 3))
+    label = lv.label(card)
+    label.set_size(lv.SIZE_CONTENT, size)
+    label.set_style_min_width(size, lv.PART.MAIN)
+    label.set_style_text_align(lv.TEXT_ALIGN.CENTER, lv.PART.MAIN)
+    label.set_style_text_font(font, lv.PART.MAIN)
+    label.set_style_pad_top(max(0, (size - font.get_line_height()) // 2), lv.PART.MAIN)
+    label.set_text(symbol)
+    return label
+
+
 def _build_drawer_notification_item(parent, notification):
+    icon_size = max(24, min(64, DisplayMetrics.min_dimension() // 7))
     card = lv.obj(parent)
     card.set_width(lv.pct(100))
-    card.set_height(DisplayMetrics.pct_of_height(20))
+    card.set_height(lv.SIZE_CONTENT)
+    card.set_style_min_height(44, lv.PART.MAIN)
     card.remove_flag(lv.obj.FLAG.SCROLLABLE)
     card.set_style_radius(0, lv.PART.MAIN)
     card.set_style_border_width(0, lv.PART.MAIN)
     card.set_style_bg_color(lv.color_hex(0x000000), lv.PART.MAIN)
     card.set_style_bg_opa(lv.OPA._10, lv.PART.MAIN)
-    card.set_style_pad_all(5, lv.PART.MAIN)
-    card.set_style_pad_column(5, lv.PART.MAIN)
+    padding = max(5, DisplayMetrics.min_dimension() // 40)
+    card.set_style_pad_all(padding, lv.PART.MAIN)
+    card.set_style_pad_column(padding, lv.PART.MAIN)
     card.set_layout(lv.LAYOUT.FLEX)
     card.set_flex_flow(lv.FLEX_FLOW.ROW)
 
-    #card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.START)
+    card.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
     card.add_flag(lv.obj.FLAG.CLICKABLE)
     card.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     card.add_event_cb(
@@ -127,31 +201,12 @@ def _build_drawer_notification_item(parent, notification):
     )
     _register_focus_callbacks(card)
 
-    icon = notification.icon
-    icon_size = DisplayMetrics.pct_of_width(12)
-
-    if _icon_is_image_path(icon) or (icon is not None and not isinstance(icon, str)):
-        try:
-            icon_widget = lv.image(card)
-            icon_widget.set_src(icon)
-            icon_widget.set_size(icon_size, icon_size)
-            icon_widget.set_style_pad_all(0, lv.PART.MAIN)
-            icon_widget.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-            header = lv.image_header_t()
-            icon_widget.decoder_get_info(icon, header)
-            if header.w > 0 and header.h > 0:
-                scale_factor_w = round(icon_size * 256 / header.w)
-                scale_factor_h = round(icon_size * 256 / header.h)
-                icon_widget.set_scale(min(scale_factor_w, scale_factor_h))
-        except Exception:
-            icon = None
-    if isinstance(icon, str) and not _icon_is_image_path(icon):
-        icon_label = lv.label(card)
-        icon_label.set_text(icon)
-        icon_label.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
-        icon_label.remove_flag(lv.obj.FLAG.SCROLLABLE)
+    icon = _notification_icon(card, notification, icon_size)
+    icon.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
+    icon.remove_flag(lv.obj.FLAG.SCROLLABLE)
 
     content_col = lv.obj(card)
+    content_col.set_height(lv.SIZE_CONTENT)
     content_col.remove_flag(lv.obj.FLAG.SCROLLABLE)
     content_col.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     content_col.set_style_border_width(0, lv.PART.MAIN)
@@ -378,7 +433,7 @@ def create_notification_bar():
             #battery_label.set_text(f"{round(percent)}%")
             #battery_label.remove_flag(lv.obj.FLAG.HIDDEN)
         update_battery_icon() # run it immediately instead of waiting for the timer
-        lv.timer_create(update_battery_icon, BATTERY_ICON_UPDATE_INTERVAL, None)
+        _screen_timers.append(lv.timer_create(update_battery_icon, BATTERY_ICON_UPDATE_INTERVAL, None))
 
     # Update time
     def update_time(timer):
@@ -411,10 +466,12 @@ def create_notification_bar():
         else:
             temp_label.set_text("42°C")
 
-    lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None)
-    lv.timer_create(update_temperature, TEMPERATURE_UPDATE_INTERVAL, None)
+    _screen_timers.append(lv.timer_create(update_time, CLOCK_UPDATE_INTERVAL, None))
+    _screen_timers.append(lv.timer_create(update_temperature, TEMPERATURE_UPDATE_INTERVAL, None))
     #lv.timer_create(update_memfree, MEMFREE_UPDATE_INTERVAL, None)
-    lv.timer_create(update_wifi_icon, WIFI_ICON_UPDATE_INTERVAL, None)
+    _screen_timers.append(lv.timer_create(update_wifi_icon, WIFI_ICON_UPDATE_INTERVAL, None))
+    if PowerManager.get_state() == PowerManager.STATE_OFF:
+        _set_screen_timers_paused(True)
 
     _register_notifications_listener()
     _refresh_notification_widgets()
@@ -500,10 +557,7 @@ def create_drawer():
     brightness_row.set_flex_flow(lv.FLEX_FLOW.COLUMN)
     brightness_row.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
 
-    prefs = mpos.shared_preferences.SharedPreferences("com.micropythonos.settings")
-    brightness_int = prefs.get_int("display_brightness", 100)
-    if mpos.ui.main_display:
-        mpos.ui.main_display.set_backlight(brightness_int)
+    brightness_int = DisplayManager.get_brightness()
 
     global _drawer_slider
     slider = lv.slider(brightness_row)
@@ -518,16 +572,10 @@ def create_drawer():
 
     def brightness_slider_changed(e):
         brightness_int = slider.get_value()
-        if mpos.ui.main_display:
-            mpos.ui.main_display.set_backlight(brightness_int)
+        DisplayManager.set_brightness(brightness_int, persist=False)
     def brightness_slider_released(e):
         brightness_int = slider.get_value()
-        prefs = mpos.shared_preferences.SharedPreferences("com.micropythonos.settings")
-        old_brightness_int = prefs.get_int("display_brightness")
-        if old_brightness_int != brightness_int:
-            editor = prefs.edit()
-            editor.put_int("display_brightness", brightness_int)
-            editor.commit()
+        DisplayManager.set_brightness(brightness_int)
     slider.add_event_cb(brightness_slider_changed, lv.EVENT.VALUE_CHANGED, None)
     slider.add_event_cb(brightness_slider_released, lv.EVENT.RELEASED, None)
     slider.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
@@ -587,13 +635,14 @@ def create_drawer():
     launcher_label.set_text(lv.SYMBOL.HOME)
     launcher_label.center()
     def launcher_event(e):
+        global _pre_drawer_focused
         if __debug__: logger.debug("Launch button pressed!")
-        def _on_drawer_hidden():
-            _drawer_panel.on_hidden = None
+        try:
             AppManager.refresh_apps()
+            _pre_drawer_focused = None
             AppManager.restart_launcher()
-        _drawer_panel.on_hidden = _on_drawer_hidden
-        close_drawer(True)
+        finally:
+            close_drawer(to_launcher=True)
     launcher_btn.add_event_cb(launcher_event, lv.EVENT.CLICKED, None)
     launcher_btn.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     _register_focus_callbacks(launcher_btn)
@@ -629,31 +678,7 @@ def create_drawer():
     poweroff_label.set_text(lv.SYMBOL.POWER)
     poweroff_label.center()
     def poweroff_cb(e):
-        if __debug__: logger.debug("Power off action...")
-        from .view import remove_and_stop_current_activity
-        remove_and_stop_current_activity()
-        import sys
-        if sys.platform == "esp32":
-            import machine
-            # Give the board definition a chance to cut its own power
-            # (e.g. release a battery power latch) before deep sleep.
-            try:
-                import importlib
-                from .. import DeviceInfo
-                board_mod = importlib.import_module(
-                    "mpos.board." + DeviceInfo.get_hardware_id()
-                )
-                if hasattr(board_mod, "power_off"):
-                    board_mod.power_off()
-            except Exception as ex:
-                if __debug__: logger.debug("board power_off hook: %s", ex)
-            if __debug__: logger.debug("Entering deep sleep...")
-            machine.deepsleep()
-        else:
-            import mpos ; mpos.TaskManager.stop()
-            lv.deinit()
-            import os
-            os.system("kill $PPID")
+        PowerManager.power_off()
     poweroff_btn.add_event_cb(poweroff_cb, lv.EVENT.CLICKED, None)
     poweroff_btn.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
     _register_focus_callbacks(poweroff_btn)

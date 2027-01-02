@@ -123,15 +123,21 @@ class CameraSettingsActivity(Activity):
         screen = lv.obj()
         screen.set_size(lv.pct(100), lv.pct(100))
         screen.set_style_pad_all(1, lv.PART.MAIN)
+        screen.set_style_pad_row(0, lv.PART.MAIN)
+        screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
 
         # Create tabview
         tabview = lv.tabview(screen)
         tabview.set_tab_bar_size(DisplayMetrics.pct_of_height(15))
+        tabview.set_width(lv.pct(100))
+        tabview.set_flex_grow(1)
         #tabview.set_size(lv.pct(100), pct_of_display_height(80))
 
         # Create Basic tab (always)
         basic_tab = tabview.add_tab("Basic")
         self.create_basic_tab(basic_tab, self.prefs)
+
+        self.add_buttons(screen)
 
         advanced_tab = tabview.add_tab("Advanced")
         self.create_advanced_tab(advanced_tab, self.prefs)
@@ -238,7 +244,8 @@ class CameraSettingsActivity(Activity):
     def add_buttons(self, parent):
         # Save/Cancel buttons at bottom
         button_cont = lv.obj(parent)
-        button_cont.set_size(lv.pct(100), DisplayMetrics.pct_of_height(20))
+        button_cont.set_size(lv.pct(100), lv.SIZE_CONTENT)
+        button_cont.set_style_pad_all(DisplayMetrics.pct_of_height(2), lv.PART.MAIN)
         button_cont.remove_flag(lv.obj.FLAG.SCROLLABLE)
         button_cont.align(lv.ALIGN.BOTTOM_MID, 0, 0)
         button_cont.set_style_border_width(0, lv.PART.MAIN)
@@ -328,8 +335,6 @@ class CameraSettingsActivity(Activity):
         vflip = prefs.get_bool("vflip")
         checkbox, cont = self.create_checkbox(tab, "Vertical Flip", vflip, "vflip")
         self.ui_controls["vflip"] = checkbox
-
-        self.add_buttons(tab)
 
     def create_advanced_tab(self, tab, prefs):
         """Create Advanced settings tab."""
@@ -426,8 +431,6 @@ class CameraSettingsActivity(Activity):
         checkbox, cont = self.create_checkbox(tab, "AWB Gain", awb_gain, "awb_gain")
         self.ui_controls["awb_gain"] = checkbox
 
-        self.add_buttons(tab)
-
         # Special Effect
         special_effect_options = [
             ("None", 0), ("Negative", 1), ("Grayscale", 2),
@@ -490,8 +493,6 @@ class CameraSettingsActivity(Activity):
         checkbox, cont = self.create_checkbox(tab, "Lens Correction", lenc, "lenc")
         self.ui_controls["lenc"] = checkbox
 
-        self.add_buttons(tab)
-
     def create_raw_tab(self, tab, prefs):
         tab.set_flex_flow(lv.FLEX_FLOW.COLUMN)
         tab.set_style_pad_all(0, lv.PART.MAIN)
@@ -546,8 +547,6 @@ class CameraSettingsActivity(Activity):
         binning = prefs.get_bool("binning", self.binning_default)
         checkbox, cont = self.create_checkbox(tab, "Binning?", binning, "binning")
         self.ui_controls["binning"] = checkbox
-
-        self.add_buttons(tab)
 
     def erase_and_close(self):
         self.prefs.edit().remove_all().commit()

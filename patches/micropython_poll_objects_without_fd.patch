@@ -1,0 +1,24 @@
+Subject: [PATCH] extmod/modselect: keep pollfd NULL when the pollfds array moves
+
+With MICROPY_PY_SELECT_POSIX_OPTIMISATIONS (the unix port) a poll set keeps the
+file descriptors of its objects in an array that grows by 4 entries. When the
+array cannot grow in place, every object's pollfd pointer was moved to the new
+array, also the NULL of an object without a file descriptor (a TLS socket, or a
+Python io.IOBase). That NULL became a garbage pointer, which the next poll read
+and wrote through: a segfault, or a damaged heap, as soon as a 5th socket was
+polled together with such an object.
+
+--- a/extmod/modselect.c
++++ b/extmod/modselect.c
+@@ -175,7 +175,10 @@
+                         continue;
+                     }
+ 
+-                    poll_obj->pollfd = new_fds + (poll_obj->pollfd - poll_set->pollfds);
++                    if (poll_obj->pollfd != NULL) {
++                        // Objects without a file descriptor have no entry to move.
++                        poll_obj->pollfd = new_fds + (poll_obj->pollfd - poll_set->pollfds);
++                    }
+                 }
+ 
+                 // Delete the old allocation.

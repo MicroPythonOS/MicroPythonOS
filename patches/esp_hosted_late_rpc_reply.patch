@@ -1,0 +1,30 @@
+diff --git a/host/drivers/rpc/core/rpc_core.c b/host/drivers/rpc/core/rpc_core.c
+index b830409..5d9c0b4 100644
+--- a/host/drivers/rpc/core/rpc_core.c
++++ b/host/drivers/rpc/core/rpc_core.c
+@@ -609,6 +609,25 @@ static ctrl_cmd_t * get_response(int *read_len, ctrl_cmd_t *app_req)
+ 		return NULL;
+ 	}
+ 
++	/* A response that arrives after its request timed out is still queued,
++	 * ahead of this request's own response. Drop such responses: otherwise
++	 * every later synchronous request is handed the response meant for the
++	 * request before it. This request's response is already queued, since
++	 * its semaphore is posted after the response is put in the queue. */
++	while (elem.buf_len && elem.buf &&
++	       ((ctrl_cmd_t *)elem.buf)->uid != app_req->uid) {
++		ctrl_cmd_t *stale = (ctrl_cmd_t *)elem.buf;
++
++		ESP_LOGW(TAG, "Dropping late Resp [0x%x] uid %" PRIu32 " while waiting for uid %" PRIu32,
++				stale->msg_id, stale->uid, app_req->uid);
++		CLEANUP_APP_MSG(stale);
++		memset(&elem, 0, sizeof(elem));
++		if (g_h.funcs->_h_dequeue_item(rpc_rx_q, &elem, 0)) {
++			ESP_LOGE(TAG, "No Resp queued for uid %" PRIu32, app_req->uid);
++			return NULL;
++		}
++	}
++
+ 	if (elem.buf_len) {
+ 
+ 		*read_len = elem.buf_len;

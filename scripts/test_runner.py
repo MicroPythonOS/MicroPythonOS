@@ -304,13 +304,13 @@ def _freeze_ui(backend, log_f=None):
     """Stop the background frame loop before an on-device test run.
 
     The tests drive LVGL themselves (wait_for_render), and on a slow panel
-    link the frame loop is what truncates a pasted payload. A firmware whose
-    mpos.ui has no task_handler (or a test that already disabled it) is fine.
+    link the frame loop is what truncates a pasted payload. A test that
+    already disabled the manager is fine.
     """
     try:
         backend.exec(
-            "import mpos.ui as _mpos_ui\n"
-            "_mpos_ui.task_handler.disable()\n",
+            "from mpos import TaskManager\n"
+            "TaskManager.disable()\n",
             timeout=20,
         )
     except Exception as error:
@@ -1002,21 +1002,43 @@ def _install_test_unittest(port=None):
     frozen copy, and the runner's own assert self-check then repairs the
     module it already imported.
     """
-    source = os.path.join(FS_ROOT, "lib", "unittest", "__init__.py")
-    if not os.path.isfile(source):
-        return
+    sources = (
+        (os.path.join(FS_ROOT, "lib", "unittest", "__init__.py"), "/lib/unittest/__init__.py"),
+        (os.path.join(FS_ROOT, "lib", "mpos", "testing", "mocks.py"), "/lib/mpos_mocks.py"),
+    )
     try:
         subprocess.run(
             _mpremote_cmd(port, "exec",
                           "import os; os.path.isdir('/lib') or os.mkdir('/lib'); "
                           "os.path.isdir('/lib/unittest') or os.mkdir('/lib/unittest')"),
             capture_output=True, timeout=30)
-        subprocess.run(
-            _mpremote_cmd(port, "cp", source, ":/lib/unittest/__init__.py"),
-            capture_output=True, timeout=120)
+        for source, target in sources:
+            if os.path.isfile(source):
+                subprocess.run(
+                    _mpremote_cmd(port, "cp", source, ":" + target),
+                    capture_output=True, timeout=300)
     except Exception:
         # A device without room for it still runs; the runner reports the
         # stripped-unittest FATAL instead of a false green.
+        pass
+
+
+def _prepare_device_test_dirs(port=None):
+    """Create the temporary and fixture directories the tests write into."""
+    try:
+        subprocess.run(
+            _mpremote_cmd(
+                port, "exec",
+                "import os\n"
+                "for path in ('/tmp', '/tests'):\n"
+                "    try:\n"
+                "        os.mkdir(path)\n"
+                "    except OSError:\n"
+                "        pass",
+            ),
+            capture_output=True, timeout=30,
+        )
+    except Exception:
         pass
 
 
@@ -1173,6 +1195,7 @@ def main():
         os.environ["MPOS_TEST_PORT"] = "/dev/ttyACM0"
 
     if args.ondevice:
+        _prepare_device_test_dirs(args.port)
         _install_test_unittest(args.port)
     if args.ondevice and not args.no_install_test_apps:
         _install_test_apps(args.port)

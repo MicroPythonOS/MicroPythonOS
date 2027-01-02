@@ -40,7 +40,7 @@ class Camera:
     Represents a camera device with its characteristics.
     """
 
-    def __init__(self, lens_facing, name=None, vendor=None, version=None, init=None, deinit=None, capture=None, apply_settings=None, rotation_degrees=0, rgb565_byte_swap=False, default_vflip=True):
+    def __init__(self, lens_facing, name=None, vendor=None, version=None, init=None, deinit=None, capture=None, apply_settings=None, rotation_degrees=0, rgb565_byte_swap=False, default_vflip=True, default_resolution=None, encode_jpeg=None):
         """Initialize camera metadata.
 
         Args:
@@ -63,6 +63,8 @@ class Camera:
         self.rotation_degrees = rotation_degrees
         self.rgb565_byte_swap = rgb565_byte_swap
         self.default_vflip = default_vflip
+        self.default_resolution = default_resolution
+        self.encode_jpeg_function = encode_jpeg
 
     def __repr__(self):
         facing_names = {
@@ -97,6 +99,14 @@ class Camera:
 
     def get_default_vflip(self):
         return self.default_vflip
+
+    def get_default_resolution(self):
+        return self.default_resolution
+
+    def encode_jpeg(self, buffer, width, height, colormode):
+        if self.encode_jpeg_function:
+            return self.encode_jpeg_function(buffer, width, height, colormode)
+        return None
 
 
 class CameraManager:

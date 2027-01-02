@@ -16,6 +16,7 @@ those tests skip when none is installed. Put one at ``internal_filesystem/doom1.
 (or /doom1.wad on the device) to run them.
 """
 
+import logging
 import os
 import sys
 import time
@@ -150,6 +151,9 @@ class _FakeEngine:
         self.pauses = 0
         self.stops = 0
         self.quit = False
+        self.menu = False
+        self.menu_taps = []
+        self.menu_scrolls = []
 
     def surface_size(self, display):
         return self.size
@@ -168,6 +172,17 @@ class _FakeEngine:
 
     def key(self, code, pressed):
         self.keys.append((code, pressed))
+
+    def menu_active(self):
+        return self.menu
+
+    def menu_tap(self, x, y):
+        self.menu_taps.append((x, y))
+        return True
+
+    def menu_scroll(self, steps):
+        self.menu_scrolls.append(steps)
+        return True
 
     def stop(self):
         self.stops += 1
@@ -1184,10 +1199,33 @@ class TestDoomOnAHostWithoutAnEngine(unittest.TestCase):
         self.activity.onResume(None)
         self.assertIsNotNone(self.activity.error)
         self.assertIn("no Doom engine", self.activity.hint.get_text())
+        self.assertFalse(self.activity.onBackPressed(None))
         # A message stays on screen; it is not the six-second hint.
         self.assertEqual(self.activity._hint_until, 0)
         self.activity._expire_hint(time.ticks_add(time.ticks_ms(), 60000))
         self.assertIsNotNone(self.activity.hint)
+
+    def test_a_ram_refusal_offers_ok_and_back(self):
+        def refuse(intent, loading):
+            raise RuntimeError("not enough free RAM for Doom's 3072 KB")
+
+        doom._make_engine = lambda preferred=None: _FakeEngine()
+        real_prepare = doom.prepare_wad
+        doom.prepare_wad = refuse
+        self._start_with()
+        try:
+            self.activity.onResume(None)
+        finally:
+            doom.prepare_wad = real_prepare
+        self.assertIsNone(self.activity.error)
+        self.assertFalse(self.activity.onBackPressed(None))
+        self.assertIn("3072 KB", self.activity.hint.get_text())
+        closed = []
+        self.activity.finish = lambda: closed.append(True)
+        ok = lv.group_get_default().get_focused()
+        self.assertEqual(ok.get_child(0).get_text(), "OK")
+        ok.send_event(lv.EVENT.CLICKED, None)
+        self.assertEqual(closed, [True])
 
     def test_a_missing_wad_says_so(self):
         doom._make_engine = lambda preferred=None: _FakeEngine()
@@ -1214,6 +1252,7 @@ class TestDoomActivity(unittest.TestCase):
         self._real_display = mpos.ui.main_display
         self._real_native_display = native_activity.NativeDisplay
         self._real_pointer_xy = InputManager.pointer_xy
+        self._real_button_keys = InputManager._button_keys
         mpos.ui.main_display = _FakeDisplay(240, 320)
         native_activity.NativeDisplay = _FakeSurface
         self.activity = doom.Doom()
@@ -1237,6 +1276,7 @@ class TestDoomActivity(unittest.TestCase):
         native_activity.NativeDisplay = self._real_native_display
         mpos.ui.main_display = self._real_display
         InputManager.pointer_xy = self._real_pointer_xy
+        InputManager._button_keys = self._real_button_keys
 
     # -- the screen belongs to the game ---------------------------------
 
@@ -1303,6 +1343,40 @@ class TestDoomActivity(unittest.TestCase):
             (doom.KEY_USE, True),
         ])
         self.assertIn(doom.KEY_USE, self.activity.holds.held())
+
+    def test_a_one_button_pad_fires_with_its_only_button(self):
+        # A pad whose buttons are Enter, Escape or Next/Prev and nothing else
+        # has no fire key of its own (see InputManager.button_keys), so its one
+        # action button fires as well as using and confirming.
+        InputManager._button_keys = (lv.KEY.ENTER,)
+        self.activity.on_key_event(lv.KEY.ENTER)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False),
+            (doom.KEY_USE, True), (doom.KEY_FIRE, True),
+        ])
+
+    def test_a_badge_keeps_use_and_fire_on_their_own_buttons(self):
+        # The fri3d badges declare "B", so Enter stays the use button: opening
+        # a door must not also shoot it. (tearDown puts the board back.)
+        InputManager._button_keys = (ord("B"), lv.KEY.ENTER, lv.KEY.ESC)
+        self.activity.on_key_event(lv.KEY.ENTER)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False),
+            (doom.KEY_USE, True),
+        ])
+        self.assertFalse(self.activity.holds.is_held(doom.KEY_FIRE))
+
+    def test_a_one_button_pad_does_not_fire_in_a_menu(self):
+        # In a menu the one button is Enter, the only key Doom's menus take; a
+        # shot there would only waste ammo. The touch menu band closes it.
+        InputManager._button_keys = (lv.KEY.ESC,)
+        self.engine.menu = True
+        self.activity.on_key_event(lv.KEY.ESC)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False),
+            (doom.KEY_USE, True),
+        ])
+        self.assertFalse(self.activity.holds.is_held(doom.KEY_FIRE))
 
     def test_the_a_letter_uses_like_enter(self):
         # A keyboard's "A" is the badge's use button; both open doors and both
@@ -1394,8 +1468,8 @@ class TestDoomActivity(unittest.TestCase):
         # Pretend the keypad reports the key up: the frame loop then lets go
         # once the press has outlived its one-tic minimum.
         self.activity.holds.source = lambda: ()
-        self.activity.holds.held()[doom.KEY_LEFT][2] = time.ticks_add(
-            time.ticks_ms(), -1000)
+        self.activity.holds.held()[doom.KEY_LEFT][lv.KEY.LEFT][2] = (
+            time.ticks_add(time.ticks_ms(), -1000))
         self.activity._next_frame_ms = 0
         self.activity._drawframe()
 
@@ -1517,6 +1591,152 @@ class TestDoomActivity(unittest.TestCase):
         self.assertEqual(self.engine.keys, [
             (doom.KEY_ESCAPE, True), (doom.KEY_ESCAPE, False),
         ])
+
+    # -- menus -------------------------------------------------------------
+
+    def _menu_open(self):
+        self.engine.menu = True
+        self.engine.keys = []
+
+    def test_the_menu_uses_the_tuned_scroll_step(self):
+        self.assertEqual(doom.MENU_SWIPE_STEP, 32)
+        self.assertEqual(self.activity._menu_swipe.step,
+                         doom.MENU_SWIPE_STEP)
+
+    def test_a_menu_tap_activates_the_row_under_the_finger(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 110, 70)
+        self._touch_game(lv.EVENT.RELEASED, 110, 70)
+        self.assertEqual(self.engine.menu_taps, [(110, 70)])
+        # Nothing was fired, used, or turned: the tap belongs to the menu.
+        self.assertEqual(self.engine.keys, [])
+
+    def test_a_menu_drag_scrolls_by_travel_and_does_not_tap(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.PRESSING, 80, 60)
+        self._touch_game(lv.EVENT.PRESSING, 80, 20)
+        self._touch_game(lv.EVENT.RELEASED, 80, 20)
+        self.assertEqual(self.engine.menu_scrolls, [-1, -1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_quick_menu_swipe_still_moves_one_row(self):
+        # The frame loop may see only PRESSED and RELEASED: the release point
+        # is where the finger went, so it still scrolls. The default step is
+        # 32 logical px, so the quick swipe has to travel that far.
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.RELEASED, 80, 68)
+        self.assertEqual(self.engine.menu_scrolls, [-1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_menu_drag_can_reverse_and_stop(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._touch_game(lv.EVENT.PRESSING, 80, 68)
+        self._touch_game(lv.EVENT.PRESSING, 80, 100)
+        # Holding still adds nothing, and lifting stops the list.
+        self._touch_game(lv.EVENT.PRESSING, 80, 100)
+        self.assertEqual(self.engine.menu_scrolls, [-1, 1])
+        self._touch_game(lv.EVENT.RELEASED, 80, 100)
+        self.assertEqual(self.engine.menu_scrolls, [-1, 1])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_button_side_confirms_in_a_menu(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 240, 90)
+        self._touch_game(lv.EVENT.RELEASED, 240, 90)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ENTER, True), (doom.KEY_ENTER, False)])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_menu_band_still_toggles_an_open_menu(self):
+        # The top of the button side is the menu/back control, not confirm:
+        # otherwise a menu could only be closed from a keyboard.
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 240, 20)
+        self._touch_game(lv.EVENT.RELEASED, 240, 20)
+        self.assertEqual(self.engine.keys, [
+            (doom.KEY_ESCAPE, True), (doom.KEY_ESCAPE, False)])
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_a_save_slot_tap_goes_to_the_engine_with_its_point(self):
+        self._menu_open()
+        # Save/load rows sit under the main menu area, 16 px apart.
+        self._touch_game(lv.EVENT.PRESSED, 100, 62)
+        self._touch_game(lv.EVENT.RELEASED, 100, 62)
+        self._touch_game(lv.EVENT.PRESSED, 100, 142)
+        self._touch_game(lv.EVENT.RELEASED, 100, 142)
+        self.assertEqual(self.engine.menu_taps, [(100, 62), (100, 142)])
+
+    def test_only_one_finger_drives_an_open_menu(self):
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self.activity.on_touch_finger(
+            1, lv.EVENT.PRESSED, *self._panel(80, 120))
+        self.activity.on_touch_finger(
+            1, lv.EVENT.PRESSING, *self._panel(80, 40))
+        self.assertEqual(self.engine.menu_scrolls, [])
+        self._touch_game(lv.EVENT.RELEASED, 80, 100)
+        self.assertEqual(self.engine.menu_taps, [(80, 100)])
+
+    def test_a_thumb_that_was_walking_keeps_its_zone_in_a_menu(self):
+        # The menu can open under a held thumb (Y with the other hand); the
+        # held thumb must not start driving the list.
+        self._touch_game(lv.EVENT.PRESSED, 80, 100)
+        self._menu_open()
+        self._touch_game(lv.EVENT.PRESSING, 40, 100)
+        self.assertTrue(self.activity.holds.is_held(doom.KEY_LEFT))
+        self.assertEqual(self.engine.menu_scrolls, [])
+        self._touch_game(lv.EVENT.RELEASED, 40, 100)
+        self.assertEqual(self.engine.menu_taps, [])
+
+    def test_the_menu_timer_polls_between_frames(self):
+        # A quick swipe can live in the driver's cache for less than one frame.
+        # The menu timer reads the same cache between frames, and the frame
+        # loop then leaves the panel alone so nothing is seen twice.
+        class _Touch:
+            available = True
+
+            def __init__(self):
+                self.polls = 0
+
+            def poll(self):
+                self.polls += 1
+                return []
+
+        touch = _Touch()
+        self.activity.touch = touch
+        self._menu_open()
+        self.activity._menu_input()
+        self.assertEqual(touch.polls, 1)
+        # The frame loop must not read the same report again.
+        self.activity._poll_touch()
+        self.assertEqual(touch.polls, 1)
+
+        # With the menu closed the timer is idle and the frame loop is back.
+        self.engine.menu = False
+        self.activity._menu_input()
+        self.assertEqual(touch.polls, 1)
+        self.activity._poll_touch()
+        self.assertEqual(touch.polls, 2)
+
+    def test_a_menu_timer_poll_routes_its_events_through_the_menu(self):
+        class _Touch:
+            available = True
+
+            def __init__(self, events):
+                self.events = events
+
+            def poll(self):
+                return list(self.events)
+
+        x, y = self._panel(110, 70)
+        self.activity.touch = _Touch([
+            (0, "pressed", x, y), (0, "released", x, y)])
+        self._menu_open()
+        self.activity._menu_input()
+        self.assertEqual(self.engine.menu_taps, [(110, 70)])
 
     def test_a_thumb_at_the_panel_bottom_is_the_button_side(self):
         # The rotation guard: the panel's bottom edge is Doom's *right*, so it
@@ -1757,6 +1977,38 @@ class TestDoomOnTheRealDisplay(unittest.TestCase):
         self.assertEqual(surface.height, doom.GAME_HEIGHT)
         if surface.display.get_vertical_resolution() > doom.GAME_HEIGHT:
             self.assertTrue(surface._image_y > 0, "the surface is not centred")
+
+
+class TestDoomCoreLog(unittest.TestCase):
+    """The core's log callback writes to the RAM log, not to the UART."""
+
+    class _Capture(logging.Handler):
+        def __init__(self):
+            logging.Handler.__init__(self)
+            self.records = []
+
+        def emit(self, record):
+            # MicroPython's logging reuses one LogRecord, so copy the values.
+            self.records.append((record.levelno, record.message))
+
+    def setUp(self):
+        self.capture = self._Capture()
+        doom.logger.addHandler(self.capture)
+        self.saved_level = doom.logger.level
+        doom.logger.setLevel(logging.INFO)
+
+    def tearDown(self):
+        doom.logger.handlers.remove(self.capture)
+        doom.logger.setLevel(self.saved_level)
+
+    def test_a_profile_line_is_info_with_the_apps_prefix(self):
+        doom._CoreEngine._log(
+            "core: engine 15.2 ms, convert 4.1 ms, present 21.0 ms (gs 4 menu 0)")
+        self.assertEqual(
+            self.capture.records,
+            [(logging.INFO,
+              "doom: core: engine 15.2 ms, convert 4.1 ms, present 21.0 ms "
+              "(gs 4 menu 0)")])
 
 
 if __name__ == "__main__":

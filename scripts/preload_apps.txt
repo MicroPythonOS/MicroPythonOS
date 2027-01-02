@@ -12,7 +12,7 @@
 # target= stages the app only for that target; without it the app ships in
 # both the device image and the browser bundle.
 #
-# Keep this list small: every entry costs flash space in the 7 MB badge
+# Keep this list small: every entry costs flash space in the 9 MB badge
 # filesystem. Precompiled to .mpy these are roughly 500 KiB together.
 
 # Utilities and demos
@@ -35,6 +35,10 @@ repo com.micropythonos.doom target=device
 
 # Communication
 repo com_micropythonos_nostr
+
+# Stores: the built-in AppStore is frozen into /builtin/apps, and uPyStore
+# ships as an ordinary app next to it.
+badgehub com.freakstudio.upystore
 
 # Apps published on BadgeHub (not in this repository)
 badgehub com.lightningpiggy.displaywallet

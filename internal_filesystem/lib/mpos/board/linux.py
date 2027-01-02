@@ -137,7 +137,10 @@ if _webio:
         if group:
             web_buttons_indev.set_group(group)
         web_buttons_indev.enable(True)
-        InputManager.register_indev(web_buttons_indev)
+        InputManager.register_indev(web_buttons_indev, button_keys=(
+            lv.KEY.ESC, lv.KEY.ENTER, lv.KEY.NEXT, ord("B"), lv.KEY.PREV,
+            ord("Y"), lv.KEY.HOME, lv.KEY.UP, lv.KEY.DOWN,
+            lv.KEY.LEFT, lv.KEY.RIGHT))
 
         # START button: on the physical badge this is GPIO 0 (not on the
         # expander) mapped to lv.KEY.END by a separate keypad indev.
@@ -165,7 +168,7 @@ if _webio:
         web_start_indev.enable(True)
         web_start_indev.set_long_press_time(400)
         web_start_indev.set_long_press_repeat_time(100)
-        InputManager.register_indev(web_start_indev)
+        InputManager.register_indev(web_start_indev, button_keys=(lv.KEY.END,))
     except Exception as e:
         logger.error("web badge buttons init got exception: %s" % (e))
 

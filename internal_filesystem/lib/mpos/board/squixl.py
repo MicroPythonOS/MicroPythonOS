@@ -134,6 +134,7 @@ from mpos import (
     AudioManager,
     BatteryManager,
     InputManager,
+    PowerManager,
     SensorManager,
     SharedPreferences,
     TimeZone,
@@ -380,7 +381,7 @@ except Exception as e:
 # FG_INT (GPIO43) empty-battery alert
 if gauge:
     try:
-        gauge.set_empty_alert_threshold(10)  # alert at <=10% SOC
+        gauge.set_empty_alert_threshold(5)
         gauge.clear_alert()
         _fg_int = machine.Pin(FG_INT, machine.Pin.IN, machine.Pin.PULL_UP)
 
@@ -389,14 +390,20 @@ if gauge:
                 pct = gauge.state_of_charge
                 if __debug__: logger.debug("squixl: battery alert, SOC=%.0f%%" % pct)
                 gauge.clear_alert()
-                if pct <= 10 and haptic:
-                    vibrate(1)
+                if pct <= 5:
+                    PowerManager._emit(PowerManager.EVENT_BATTERY_LOW)
             except Exception as e:
                 if __debug__: logger.debug("squixl: fg alert handler:", e)
 
         _fg_int.irq(trigger=machine.Pin.IRQ_FALLING, handler=_fg_alert)
     except Exception as e:
         logger.error("squixl: FG_INT setup failed:", e)
+
+    def _battery_low_haptic(event):
+        if event == PowerManager.EVENT_BATTERY_LOW and haptic:
+            vibrate(1)
+
+    PowerManager.add_event_listener(_battery_low_haptic)
 
 # RTC (RV-3028 @ 0x52) -> machine.RTC + TimeZone.rtc
 try:
@@ -480,7 +487,7 @@ try:
     _kp.set_group(lv.group_get_default())
     _kp.set_display(lv.display_get_default())
     _kp.enable(True)
-    InputManager.register_indev(_kp)
+    InputManager.register_indev(_kp, button_keys=(lv.KEY.ESC,))
 except Exception as e:
     logger.error("squixl: BOOT keypad init failed:", e)
 

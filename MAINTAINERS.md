@@ -8,6 +8,7 @@ This table tracks board definitions from `internal_filesystem/lib/mpos/board/`.
 | `freenove_esp32s3_display.py`                        | Freenove ESP32-S3 Display                       | Rohansi                  | @Rohansi         | Unknown       |
 | `fri3d_2024.py`                                      | Fri3d Camp 2024 badge                           | Thomas Farstrike         | @ThomasFarstrike | @ThomasF7e    |
 | `fri3d_2026.py`                                      | Fri3d Camp 2026 badge                           | Thomas Farstrike         | @ThomasFarstrike | @ThomasF7e    |
+| `lilygo_t_deck.py`                                   | LilyGO T-Deck / T-Deck Plus                     | JustDr00py               | @JustDr00py      | Unknown       |
 | `lilygo_t_display_s3.py`                             | LilyGO T-Display S3                             | Thomas Farstrike         | @ThomasFarstrike | @ThomasF7e    |
 | `lilygo_t_hmi.py`                                    | LilyGO T-HMI                                    | Rivair Sabino dos Santos | @Revers-BR       | Unknown       |
 | `lilygo_t_watch_s3_plus.py`                          | LilyGO T-Watch S3 Plus                          | Thomas Farstrike         | @ThomasFarstrike | @ThomasF7e    |

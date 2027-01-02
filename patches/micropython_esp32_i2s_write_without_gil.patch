@@ -1,0 +1,23 @@
+diff --git a/ports/esp32/machine_i2s.c b/ports/esp32/machine_i2s.c
+--- a/ports/esp32/machine_i2s.c
++++ b/ports/esp32/machine_i2s.c
+@@ -242,7 +242,19 @@
+         delay = portMAX_DELAY;  // block until supplied buffer is emptied
+     }
+ 
++    // A blocking write waits for the DMA buffers to empty, so it takes about as
++    // long as the audio plays. Let other Python threads run meanwhile. In
++    // non-blocking mode this is a FreeRTOS task of its own, without the GIL.
++    // machine.I2S.deinit() in another thread is fine: i2s_channel_disable()
++    // makes the write return first.
++    bool blocking = self->io_mode == BLOCKING;
++    if (blocking) {
++        MP_THREAD_GIL_EXIT();
++    }
+     esp_err_t ret = i2s_channel_write(self->i2s_chan_handle, appbuf->buf, appbuf->len, &num_bytes_written, delay);
++    if (blocking) {
++        MP_THREAD_GIL_ENTER();
++    }
+ 
+     // i2s_channel_write returns ESP_ERR_TIMEOUT when buffer cannot be emptied by the timeout delay.
+     if ((self->io_mode != ASYNCIO) ||

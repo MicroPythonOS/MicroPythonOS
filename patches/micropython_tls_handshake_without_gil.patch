@@ -1,0 +1,313 @@
+diff --git a/extmod/modtls_mbedtls.c b/extmod/modtls_mbedtls.c
+--- a/extmod/modtls_mbedtls.c
++++ b/extmod/modtls_mbedtls.c
+@@ -70,6 +70,17 @@
+ #define MICROPY_MBEDTLS_CONFIG_BARE_METAL (0)
+ #endif
+ 
++// Do the TLS handshake without the GIL. Its public key operations can take
++// hundreds of milliseconds each, in which no other Python thread could run.
++// Not possible when mbedtls allocates on the Python heap, and not done when
++// mbedtls has callbacks into Python that do not take the GIL back.
++#if MICROPY_PY_THREAD && MICROPY_PY_THREAD_GIL && !MICROPY_MBEDTLS_CONFIG_BARE_METAL \
++    && !MICROPY_PY_SSL_ECDSA_SIGN_ALT && !defined(MBEDTLS_DEBUG_C)
++#define SSL_HANDSHAKE_WITHOUT_GIL (1)
++#else
++#define SSL_HANDSHAKE_WITHOUT_GIL (0)
++#endif
++
+ #define MP_STREAM_POLL_RDWR (MP_STREAM_POLL_RD | MP_STREAM_POLL_WR)
+ 
+ #define MP_ENDPOINT_IS_SERVER (1 << 0)
+@@ -85,6 +96,12 @@
+     mp_obj_base_t base;
+     mbedtls_entropy_context entropy;
+     mbedtls_ctr_drbg_context ctr_drbg;
++    #if SSL_HANDSHAKE_WITHOUT_GIL
++    // These do what the GIL does when it is not released, for sockets in different
++    // threads that share this context.
++    mp_thread_mutex_t handshake_mutex; // the certificates and keys
++    mp_thread_mutex_t ctr_drbg_mutex; // also used after the handshake, with the GIL
++    #endif
+     mbedtls_ssl_config conf;
+     mbedtls_x509_crt cacert;
+     mbedtls_x509_crt cert;
+@@ -111,6 +128,11 @@
+     uintptr_t poll_mask; // Indicates which read or write operations the protocol needs next
+     int last_error; // The last error code, if any
+ 
++    #if SSL_HANDSHAKE_WITHOUT_GIL
++    volatile bool handshake_running; // mbedtls is using ssl, with the GIL released
++    volatile bool close_pending; // closed meanwhile, to be done when the handshake call returns
++    #endif
++
+     #ifdef MBEDTLS_SSL_PROTO_DTLS
+     mp_uint_t timer_start_ms;
+     mp_uint_t timer_fin_ms;
+@@ -209,8 +231,75 @@
+     #if MICROPY_PY_SSL_MBEDTLS_NEED_ACTIVE_CONTEXT
+     MP_STATE_THREAD(tls_ssl_context) = ssl_context;
+     #endif
++}
++
++#if SSL_HANDSHAKE_WITHOUT_GIL
++
++// The GIL is never waited for while handshake_mutex is held, nor the other way
++// around, so the two cannot deadlock.
++
++static void ssl_gil_exit(mp_obj_ssl_socket_t *o) {
++    MP_THREAD_GIL_EXIT();
++    mp_thread_mutex_lock(&o->ssl_context->handshake_mutex, 1);
++}
++
++static void ssl_gil_enter(mp_obj_ssl_socket_t *o) {
++    mp_thread_mutex_unlock(&o->ssl_context->handshake_mutex);
++    MP_THREAD_GIL_ENTER();
++}
++
++static void ssl_handshake_finish(void *o_in) {
++    mp_obj_ssl_socket_t *o = o_in;
++    o->handshake_running = false;
++    if (o->close_pending) {
++        o->close_pending = false;
++        int errcode;
++        mp_obj_t sock = o->sock;
++        o->sock = MP_OBJ_NULL;
++        mbedtls_ssl_free(&o->ssl);
++        mp_get_stream(sock)->ioctl(sock, MP_STREAM_CLOSE, 0, &errcode);
++    }
++}
++
++// Run one mbedtls call that does (a part of) the handshake. Only one thread may
++// use o->ssl meanwhile: check handshake_running first. The socket may have been
++// closed when this returns.
++#define SSL_HANDSHAKE_CALL(o, ret, call) \
++    do { \
++        /* A callback can raise an exception, such as KeyboardInterrupt. It has the GIL then. */ \
++        MP_DEFINE_NLR_JUMP_CALLBACK_FUNCTION_1(ctx, ssl_handshake_finish, o); \
++        nlr_push_jump_callback(&ctx.callback, mp_call_function_1_from_nlr_jump_callback); \
++        (o)->handshake_running = true; \
++        ssl_gil_exit(o); \
++        (ret) = (call); \
++        ssl_gil_enter(o); \
++        nlr_pop_jump_callback(true); \
++    } while (0)
++
++// The callbacks from mbedtls need the GIL. They give up when the socket was closed.
++#define SSL_CALLBACK_ENTER(o) do { if ((o)->handshake_running) { ssl_gil_enter(o); } } while (0)
++#define SSL_CALLBACK_EXIT(o) do { if ((o)->handshake_running) { ssl_gil_exit(o); } } while (0)
++#define SSL_IS_CLOSED(o) ((o)->close_pending)
++
++static int ssl_context_random(void *ctx, unsigned char *buf, size_t len) {
++    mp_obj_ssl_context_t *self = ctx;
++    mp_thread_mutex_lock(&self->ctr_drbg_mutex, 1);
++    int ret = mbedtls_ctr_drbg_random(&self->ctr_drbg, buf, len);
++    mp_thread_mutex_unlock(&self->ctr_drbg_mutex);
++    return ret;
+ }
++#define SSL_CONTEXT_RANDOM(self) ssl_context_random, (self)
+ 
++#else
++
++#define SSL_HANDSHAKE_CALL(o, ret, call) do { (ret) = (call); } while (0)
++#define SSL_CALLBACK_ENTER(o)
++#define SSL_CALLBACK_EXIT(o)
++#define SSL_IS_CLOSED(o) (false)
++#define SSL_CONTEXT_RANDOM(self) mbedtls_ctr_drbg_random, &(self)->ctr_drbg
++
++#endif
++
+ static void ssl_check_async_handshake_failure(mp_obj_ssl_socket_t *sslsock, int *errcode) {
+     if (
+         #if MBEDTLS_VERSION_NUMBER >= 0x03000000
+@@ -261,6 +350,16 @@
+     return mp_obj_get_int(mp_call_function_2(o->handler, MP_OBJ_FROM_PTR(&cert), MP_OBJ_NEW_SMALL_INT(depth)));
+ }
+ 
++#if SSL_HANDSHAKE_WITHOUT_GIL
++static int ssl_socket_cert_verify(void *ptr, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
++    mp_obj_ssl_socket_t *o = ptr;
++    SSL_CALLBACK_ENTER(o);
++    int ret = ssl_sock_cert_verify(o->ssl_context, crt, depth, flags);
++    SSL_CALLBACK_EXIT(o);
++    return ret;
++}
++#endif
++
+ /******************************************************************************/
+ // SSLContext type.
+ 
+@@ -284,6 +383,10 @@
+     mbedtls_ssl_config_init(&self->conf);
+     mbedtls_entropy_init(&self->entropy);
+     mbedtls_ctr_drbg_init(&self->ctr_drbg);
++    #if SSL_HANDSHAKE_WITHOUT_GIL
++    mp_thread_mutex_init(&self->handshake_mutex);
++    mp_thread_mutex_init(&self->ctr_drbg_mutex);
++    #endif
+     mbedtls_x509_crt_init(&self->cacert);
+     mbedtls_x509_crt_init(&self->cert);
+     mbedtls_pk_init(&self->pkey);
+@@ -323,7 +426,7 @@
+     }
+     mbedtls_ssl_conf_authmode(&self->conf, self->authmode);
+     mbedtls_ssl_conf_verify(&self->conf, &ssl_sock_cert_verify, self);
+-    mbedtls_ssl_conf_rng(&self->conf, mbedtls_ctr_drbg_random, &self->ctr_drbg);
++    mbedtls_ssl_conf_rng(&self->conf, SSL_CONTEXT_RANDOM(self));
+     #ifdef MBEDTLS_DEBUG_C
+     mbedtls_ssl_conf_dbg(&self->conf, mbedtls_debug, NULL);
+     #endif
+@@ -444,7 +547,7 @@
+     const unsigned char *key = asn1_get_data(key_obj, &key_len);
+     int ret;
+     #if MBEDTLS_VERSION_NUMBER >= 0x03000000
+-    ret = mbedtls_pk_parse_key(&self->pkey, key, key_len, NULL, 0, mbedtls_ctr_drbg_random, &self->ctr_drbg);
++    ret = mbedtls_pk_parse_key(&self->pkey, key, key_len, NULL, 0, SSL_CONTEXT_RANDOM(self));
+     #else
+     ret = mbedtls_pk_parse_key(&self->pkey, key, key_len, NULL, 0);
+     #endif
+@@ -546,12 +649,18 @@
+ // SSLSocket type.
+ 
+ static int _mbedtls_ssl_send(void *ctx, const byte *buf, size_t len) {
+-    mp_obj_t sock = *(mp_obj_t *)ctx;
++    mp_obj_ssl_socket_t *o = ctx;
++    mp_obj_t sock = o->sock;
+ 
+     const mp_stream_p_t *sock_stream = mp_get_stream(sock);
+-    int err;
++    int err = MP_EBADF;
++    mp_uint_t out_sz = MP_STREAM_ERROR;
+ 
+-    mp_uint_t out_sz = sock_stream->write(sock, buf, len, &err);
++    SSL_CALLBACK_ENTER(o);
++    if (!SSL_IS_CLOSED(o)) {
++        out_sz = sock_stream->write(sock, buf, len, &err);
++    }
++    SSL_CALLBACK_EXIT(o);
+     if (out_sz == MP_STREAM_ERROR) {
+         if (mp_is_nonblocking_error(err)) {
+             return MBEDTLS_ERR_SSL_WANT_WRITE;
+@@ -564,12 +673,18 @@
+ 
+ // _mbedtls_ssl_recv is called by mbedtls to receive bytes from the underlying socket
+ static int _mbedtls_ssl_recv(void *ctx, byte *buf, size_t len) {
+-    mp_obj_t sock = *(mp_obj_t *)ctx;
++    mp_obj_ssl_socket_t *o = ctx;
++    mp_obj_t sock = o->sock;
+ 
+     const mp_stream_p_t *sock_stream = mp_get_stream(sock);
+-    int err;
++    int err = MP_EBADF;
++    mp_uint_t out_sz = MP_STREAM_ERROR;
+ 
+-    mp_uint_t out_sz = sock_stream->read(sock, buf, len, &err);
++    SSL_CALLBACK_ENTER(o);
++    if (!SSL_IS_CLOSED(o)) {
++        out_sz = sock_stream->read(sock, buf, len, &err);
++    }
++    SSL_CALLBACK_EXIT(o);
+     if (out_sz == MP_STREAM_ERROR) {
+         if (mp_is_nonblocking_error(err)) {
+             return MBEDTLS_ERR_SSL_WANT_READ;
+@@ -631,6 +746,10 @@
+     o->sock = sock;
+     o->poll_mask = 0;
+     o->last_error = 0;
++    #if SSL_HANDSHAKE_WITHOUT_GIL
++    o->handshake_running = false;
++    o->close_pending = false;
++    #endif
+ 
+     int ret;
+     uint32_t flags = 0;
+@@ -683,10 +802,17 @@
+     }
+     #endif
+ 
+-    mbedtls_ssl_set_bio(&o->ssl, &o->sock, _mbedtls_ssl_send, _mbedtls_ssl_recv, NULL);
++    mbedtls_ssl_set_bio(&o->ssl, o, _mbedtls_ssl_send, _mbedtls_ssl_recv, NULL);
++    #if SSL_HANDSHAKE_WITHOUT_GIL
++    mbedtls_ssl_set_verify(&o->ssl, ssl_socket_cert_verify, o);
++    #endif
+ 
+     if (do_handshake_on_connect) {
+-        while ((ret = mbedtls_ssl_handshake(&o->ssl)) != 0) {
++        for (;;) {
++            SSL_HANDSHAKE_CALL(o, ret, mbedtls_ssl_handshake(&o->ssl));
++            if (ret == 0) {
++                break;
++            }
+             if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+                 goto cleanup;
+             }
+@@ -743,6 +869,30 @@
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(mod_ssl_cipher_obj, mod_ssl_cipher);
+ 
++// Read or write, with the handshake first if that is not finished yet. Returns
++// false, with *errcode set, when there is no mbedtls result to look at.
++static bool ssl_socket_transfer(mp_obj_ssl_socket_t *o, bool is_read, void *buf, size_t size, int *ret, int *errcode) {
++    #if SSL_HANDSHAKE_WITHOUT_GIL
++    if (o->handshake_running) {
++        // Another thread is doing the handshake, or a callback from within it got here.
++        *errcode = MP_EWOULDBLOCK;
++        return false;
++    }
++    if (o->sock != MP_OBJ_NULL && !mbedtls_ssl_is_handshake_over(&o->ssl)) {
++        SSL_HANDSHAKE_CALL(o, *ret, is_read ? mbedtls_ssl_read(&o->ssl, buf, size) : mbedtls_ssl_write(&o->ssl, buf, size));
++        if (o->sock == MP_OBJ_NULL) {
++            // Closed during the handshake.
++            *errcode = MP_EBADF;
++            return false;
++        }
++        return true;
++    }
++    #endif
++    (void)errcode;
++    *ret = is_read ? mbedtls_ssl_read(&o->ssl, buf, size) : mbedtls_ssl_write(&o->ssl, buf, size);
++    return true;
++}
++
+ static mp_uint_t socket_read(mp_obj_t o_in, void *buf, mp_uint_t size, int *errcode) {
+     mp_obj_ssl_socket_t *o = MP_OBJ_TO_PTR(o_in);
+     o->poll_mask = 0;
+@@ -755,7 +905,10 @@
+     // Store the current SSL context.
+     store_active_context(o->ssl_context);
+ 
+-    int ret = mbedtls_ssl_read(&o->ssl, buf, size);
++    int ret;
++    if (!ssl_socket_transfer(o, true, buf, size, &ret, errcode)) {
++        return MP_STREAM_ERROR;
++    }
+     if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+         // end of stream
+         return 0;
+@@ -799,7 +952,10 @@
+     // Store the current SSL context.
+     store_active_context(o->ssl_context);
+ 
+-    int ret = mbedtls_ssl_write(&o->ssl, buf, size);
++    int ret;
++    if (!ssl_socket_transfer(o, false, (void *)buf, size, &ret, errcode)) {
++        return MP_STREAM_ERROR;
++    }
+     if (ret >= 0) {
+         return ret;
+     }
+@@ -843,6 +999,14 @@
+             // Already closed socket, do nothing.
+             return 0;
+         }
++        #if SSL_HANDSHAKE_WITHOUT_GIL
++        if (self->handshake_running) {
++            // Another thread, or the caller of this one, is still using ssl and
++            // the underlying socket: ssl_handshake_finish() closes them.
++            self->close_pending = true;
++            return 0;
++        }
++        #endif
+         self->sock = MP_OBJ_NULL;
+         mbedtls_ssl_free(&self->ssl);
+     } else if (request == MP_STREAM_POLL) {

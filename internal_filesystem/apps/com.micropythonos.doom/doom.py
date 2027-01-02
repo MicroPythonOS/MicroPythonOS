@@ -41,6 +41,7 @@ Controls - keyboard, mouse and badge buttons:
                         Doom sees it (on a badge that is the X button)
 """
 
+import logging
 import os
 import sys
 import time
@@ -49,10 +50,11 @@ import lvgl as lv
 
 from mpos import DisplayMetrics
 from mpos.ui.input_manager import InputManager
-from mpos.ui.native_activity import NativeActivity, surface_for_display
+from mpos.ui.native_activity import (
+    NativeActivity, TOUCH_EVENTS, surface_for_display)
 from mpos.ui.native_assets import (
     absolute, asset_buffer, free_asset_buffer, prefs_directory)
-from mpos.ui.native_input import ThumbZones
+from mpos.ui.native_input import MenuSwipe, ThumbZones
 from doom_overlay import TouchOverlay
 
 try:
@@ -71,6 +73,8 @@ try:
     from mpos import zipasset
 except ImportError:
     zipasset = None
+
+logger = logging.getLogger(__name__)
 
 GAME_WIDTH = 320
 GAME_HEIGHT = 200
@@ -101,6 +105,13 @@ KEY_FIRE = 0xA3
 KEY_ENTER = 13
 KEY_ESCAPE = 27
 
+# The button a pad without a fire key of its own acts with (see
+# Doom._action_key), best first. A pad that can send one of FIRE_KEYS already
+# has a fire button - the fri3d badges send "B" - so its use button keeps its
+# documented meaning, and its menu button keeps opening the menu.
+ACTION_KEYS = (lv.KEY.ENTER, lv.KEY.ESC, lv.KEY.NEXT, lv.KEY.PREV)
+FIRE_KEYS = (ord("B"), ord("b"), ord(" "))
+
 HINT_TEXT = "Hold sideways: the outlined areas are touch controls"
 # The zone map is a hint, not chrome: it is shown at start and whenever the
 # menu opens, then hidden so a heavy frame keeps its whole refresh slot.
@@ -110,6 +121,14 @@ TOUCH_HINT_MS = 6000
 ENGINE_HINT_MS = 3000
 # Holding the menu band instead of tapping it opens the licenses screen.
 LICENSE_HOLD_MS = 600
+# How often the panel is polled between frames while a menu is open. The
+# touch driver is read by LVGL every LV_DEF_REFR_PERIOD (33 ms); polling the
+# same cache faster than the frame loop (about 55 ms in game) means a swipe
+# that is in the cache for only one driver read is still seen.
+MENU_POLL_MS = 20
+# The demo's tuned scroll step. The badge firmware's frozen framework may
+# still have the older default, so the app does not rely on it.
+MENU_SWIPE_STEP = 32
 
 WAD_ZIP_NAME = "doom1.wad.zip"
 APP_NAME = "com.micropythonos.doom"
@@ -297,10 +316,9 @@ def _require_ram(size):
     if largest is not None:
         if largest < needed:
             raise RuntimeError(
-                "not enough free RAM for Doom's %d KB of engine memory; close "
-                "another app or restart the badge (%d KB is free in one block, "
-                "%d KB needed)" % (ZONE_BYTES // 1024, largest // 1024,
-                                   needed // 1024))
+                "Not enough free RAM. Doom needs %d KB in one block, "
+                "but only %d KB is available. Close other apps or restart "
+                "the device." % ((needed + 1023) // 1024, largest // 1024))
         return
     try:
         import gc
@@ -384,8 +402,11 @@ class _CoreEngine:
         self._keys = []
         self._files = {}
         self._wad = None
-        # ABI 7 added the request; an older core cannot make one.
+        # ABI 13 added the menu API; an older core keeps gameplay touch only.
         self._quit_query = getattr(mpos_core, "quit_requested", None)
+        self._menu_active = getattr(mpos_core, "menu_active", None)
+        self._menu_tap = getattr(mpos_core, "menu_tap", None)
+        self._menu_scroll = getattr(mpos_core, "menu_scroll", None)
 
     def surface_size(self, display):
         # The engine presents a landscape 320x200 surface as the frame itself
@@ -441,11 +462,10 @@ class _CoreEngine:
             wad.name, surface.width, surface.height,
             surface.buffer, surface.rows_per_band, crc, self._config_dir,
             *self._file_callbacks)
-        if __debug__:
-            print("doom: core %s extent at 0x%x, %d bytes (crc %08x), "
-                  "mapped 0x%x, %d bytes, wad %s" % (
-                      path, offset, length, crc,
-                      self._core.mapped(), self._core.mapped_size(), wad.name))
+        logger.info("doom: core %s extent at 0x%x, %d bytes (crc %08x), "
+                    "mapped 0x%x, %d bytes, wad %s",
+                    path, offset, length, crc,
+                    self._core.mapped(), self._core.mapped_size(), wad.name)
 
     # -- the engine's own files (ABI 12) ------------------------------------
     #
@@ -531,6 +551,18 @@ class _CoreEngine:
     def key(self, code, pressed):
         self._keys.append((code, pressed))
 
+    def menu_active(self):
+        query = self._menu_active
+        return bool(query()) if query is not None else False
+
+    def menu_tap(self, x, y):
+        tap = self._menu_tap
+        return bool(tap(x, y)) if tap is not None else False
+
+    def menu_scroll(self, steps):
+        scroll = self._menu_scroll
+        return bool(scroll(steps)) if scroll is not None else False
+
     def stop(self):
         try:
             self._core.stop()
@@ -598,8 +630,9 @@ class _CoreEngine:
 
     @staticmethod
     def _log(line):
-        if __debug__:
-            print("doom: %s" % line)
+        # The core logs through this one callback with no level: keep the
+        # lines in the RAM log, not on a UART nothing is reading.
+        logger.info("doom: %s", line)
 
 
 # The native module is kept loaded for the whole boot: the PSRAM loader commits
@@ -649,6 +682,10 @@ class _NatmodEngine:
         self._zone_supported = getattr(self._doom, "destroy", None) is not None
         self._zone = None
         self._surface = None
+        # ABI 13 added the menu API; an older module keeps gameplay touch only.
+        self._menu_active = getattr(self._doom, "menu_active", None)
+        self._menu_tap = getattr(self._doom, "menu_tap", None)
+        self._menu_scroll = getattr(self._doom, "menu_scroll", None)
         # The module holds the callback in C, which the collector does not
         # trace: keep the bound method alive here for as long as it is set.
         self._present = None
@@ -690,9 +727,8 @@ class _NatmodEngine:
         self._present = self._present_band
         self._doom.surface(surface.buffer, surface.width, surface.height,
                            surface.rows_per_band, self._present)
-        if __debug__:
-            print("doom: native module, wad %s, zone %s" % (
-                wad.path, "C heap" if self._zone is not None else "GC heap"))
+        logger.info("doom: native module, wad %s, zone %s",
+                    wad.path, "C heap" if self._zone is not None else "GC heap")
 
     def _new_zone(self):
         """RAM for the engine's zone, outside the collector, or None."""
@@ -728,7 +764,7 @@ class _NatmodEngine:
                 # The engine may still hold the zone: leaking it is safe, a
                 # freed buffer the engine still points at is not.
                 released = False
-                print("doom: engine teardown failed: %s" % (error,))
+                logger.error("doom: engine teardown failed: %s", error)
         else:
             try:
                 self._doom.surface(None, 0, 0, 0, None)
@@ -763,6 +799,18 @@ class _NatmodEngine:
 
     def key(self, code, pressed):
         self._doom.key(code, pressed)
+
+    def menu_active(self):
+        query = self._menu_active
+        return bool(query()) if query is not None else False
+
+    def menu_tap(self, x, y):
+        tap = self._menu_tap
+        return bool(tap(x, y)) if tap is not None else False
+
+    def menu_scroll(self, steps):
+        scroll = self._menu_scroll
+        return bool(scroll(steps)) if scroll is not None else False
 
     def stop(self):
         self._teardown()
@@ -845,9 +893,17 @@ class Doom(NativeActivity):
     _letter_key = None
     # When the menu band went down, for the licenses long press.
     _menu_since = 0
+    # The finger driving an open menu and what its touch means. A menu is
+    # latched per touch: a thumb that was walking when the menu opened keeps
+    # its game zone, and a second finger cannot fight it for the list.
+    _menu_finger = None
+    _menu_action = None
+    _menu_swipe = None
+    _menu_timer = None
     # The demo chooser, empty once nothing is left to offer.
     _chooser = ()
     _chooser_visible = False
+    _launch_failed = False
     # The execution path a launch asked for (an intent extra or the chooser),
     # and whether this activity instance has already picked one.
     _engine_preference = None
@@ -951,16 +1007,49 @@ class Doom(NativeActivity):
         calls ``back_screen()`` for it, so without this the X button would
         close the game the first time it is pressed; the engine's own menu
         (X or Y, then Quit) is the way out. The engine chooser has no game to
-        keep, so back leaves it like any other screen.
+        keep, and neither does a failed launch.
         """
-        return not self._chooser_visible
+        return not (self._chooser_visible or self._launch_failed)
+
+    def show_message(self, text):
+        """Give a failed launch an exit even when there is no game menu."""
+        if self._ready:
+            return super().show_message(text)
+
+        # A refused WAD returns False without setting NativeActivity.error.
+        # Let Back work even if memory is too tight to build the dialog.
+        self._launch_failed = True
+        self._clear_hint()
+        dialog = None
+        try:
+            dialog = lv.msgbox(self.screen)
+            dialog.set_width(lv.pct(92))
+            dialog.set_style_max_width(480, 0)
+            dialog.set_style_max_height(lv.pct(94), 0)
+            dialog.add_title("Doom cannot start")
+            self.hint = dialog.add_text(text)
+            self._hint_until = 0
+            ok = dialog.add_footer_button("OK")
+            ok.set_style_min_height(44, 0)
+            ok.set_style_min_width(96, 0)
+            ok.add_event_cb(lambda event: self.finish(), lv.EVENT.CLICKED, None)
+            group = lv.group_get_default()
+            if group is not None:
+                group.add_obj(ok)
+                lv.group_focus_obj(ok)
+            dialog.center()
+        except MemoryError:
+            if dialog is not None:
+                dialog.delete()
+            self.hint = None
+            return super().show_message(text)
+        self._repaint()
 
     # -- engine -----------------------------------------------------------
 
     def make_engine(self):
         engine = _make_engine(self._engine_preference)
-        if __debug__:
-            print("doom: engine %s" % (engine.name,))
+        logger.info("doom: engine %s", engine.name)
         return engine
 
     def _extent_progress(self, phase, percent):
@@ -976,7 +1065,7 @@ class Doom(NativeActivity):
             wad = prepare_wad(
                 getattr(self, "intent", None), self.show_progress)
         except Exception as error:
-            self.show_message("Doom cannot start:\n%s" % (error,))
+            self.show_message(str(error))
             return False
         if wad is None:
             self.show_message(
@@ -1025,6 +1114,15 @@ class Doom(NativeActivity):
             "up": KEY_UP, "down": KEY_DOWN,
             "menu": KEY_ESCAPE, "use": KEY_USE, "fire": KEY_FIRE,
         }, self.holds)
+        self._menu_swipe = MenuSwipe(step=MENU_SWIPE_STEP)
+        self._menu_finger = None
+        self._menu_action = None
+        # The driver cache only changes when LVGL reads the controller (every
+        # LV_DEF_REFR_PERIOD), and the engine's frame is slower than that, so a
+        # quick swipe can appear in the cache and be cleared again between two
+        # frame polls. Read the same cache between frames while a menu is up;
+        # _poll_touch() skips its own poll then, so no sample is doubled.
+        self._menu_timer = lv.timer_create(self._menu_input, MENU_POLL_MS, None)
 
     def _show_touch_hints(self, ms=TOUCH_HINT_MS):
         if self.overlay is not None:
@@ -1050,10 +1148,21 @@ class Doom(NativeActivity):
         # No frame loop runs while paused, so no finger is down when the game
         # comes back: a hold that straddles the pause must not continue.
         self.zones.reset()
+        self._menu_finger = None
+        self._menu_action = None
+        if self._menu_swipe is not None:
+            self._menu_swipe.reset()
 
     def onStop(self, screen):
         # The engine drops its own WAD reference first, then the buffer goes
         # back to the heap the core's zone has to come from.
+        timer = self._menu_timer
+        self._menu_timer = None
+        if timer is not None:
+            try:
+                timer.delete()
+            except Exception:
+                pass
         super().onStop(screen)
         # The chooser's widgets belong to this screen, which is about to go.
         self._chooser = ()
@@ -1076,7 +1185,50 @@ class Doom(NativeActivity):
             self._overlay_until = 0
         self.engine.tick(now)
 
+    def _action_key(self):
+        """The key a pad's only button sends, when that pad has no fire key.
+
+        A board declares which keys its buttons can send
+        (``InputManager.button_keys``). A pad that can produce a fire key of
+        its own keeps every button as documented; one whose buttons only open
+        doors, open the menu or turn gets the remaining one as its action
+        button. A board that declared nothing - the desktop, a touch-only
+        panel - is unknown and keeps the defaults.
+        """
+        getter = getattr(InputManager, "button_keys", None)
+        keys = getter() if getter is not None else None
+        if keys is None:
+            return None
+        for key in FIRE_KEYS:
+            if key in keys:
+                return None
+        for key in ACTION_KEYS:
+            if key in keys:
+                return key
+        return None
+
+    def _action_button(self, key):
+        """One button: fire in the game, confirm in the engine's menu.
+
+        Doom's menus and its save-name prompt only take Enter, so every action
+        also taps Enter; a held button opens doors (USE) and keeps shooting
+        (FIRE) for as long as the hardware reports it down. Firing while a menu
+        is open would only waste a shot when the player meant to select, so the
+        trigger is held only in the game; the menu band on the touch screen
+        opens and closes the menu. A keypad that synthesizes repeats must not
+        tap Enter on each one, or a held button would step through a menu.
+        """
+        if not self.holds.is_held(KEY_USE):
+            self.holds.tap(KEY_ENTER)
+        self.holds.hold(KEY_USE, key)
+        if not self._menu_open():
+            self.holds.hold(KEY_FIRE, key)
+
     def on_key_event(self, key):
+        action = self._action_key()
+        if action is not None and key == action:
+            self._action_button(key)
+            return
         if key == lv.KEY.LEFT:
             self.holds.hold(KEY_LEFT, key)
         elif key == lv.KEY.RIGHT:
@@ -1137,6 +1289,8 @@ class Doom(NativeActivity):
 
     def _touch(self, finger, event_code, x, y):
         sx, sy = self.to_game(x, y)
+        if self._menu_touch(finger, event_code, sx, sy):
+            return
         if event_code == lv.EVENT.PRESSED:
             zone = self.zones.pressed(sx, sy, finger)
             self._last_touch = (finger, "p", x, y, sx, sy)
@@ -1159,6 +1313,83 @@ class Doom(NativeActivity):
                 self._show_licenses()
             if zone == "menu":
                 self._menu_since = 0
+
+    def _menu_touch(self, finger, event_code, sx, sy):
+        """Route a touch to the engine's menu while one is open.
+
+        Returns True when the event belongs to the menu, so it never reaches
+        the game controls. The menu band keeps its in-game meaning - it opens
+        and closes the menu - and a thumb that was walking before the menu
+        opened keeps its zone.
+        """
+        if event_code == lv.EVENT.PRESSED:
+            if not self._menu_open() or self._menu_band(sx, sy):
+                return False
+            if self._menu_finger is not None:
+                return True
+            self._menu_finger = finger
+            if sx >= self.zones.stick_width:
+                # The button side confirms, so a save name or a message that
+                # wants a key can be answered without a keyboard.
+                self._menu_action = "confirm"
+                self.holds.tap(KEY_ENTER)
+            else:
+                self._menu_action = "list"
+                self._menu_swipe.pressed(finger, sy)
+            return True
+
+        if finger == self._menu_finger:
+            if event_code == lv.EVENT.PRESSING:
+                if self._menu_action == "list":
+                    self._menu_scroll(self._menu_swipe.moving(finger, sy))
+            elif event_code == lv.EVENT.RELEASED:
+                action = self._menu_action
+                self._menu_finger = None
+                self._menu_action = None
+                if action == "list":
+                    steps, scrolled = self._menu_swipe.released(finger, sy)
+                    self._menu_scroll(steps)
+                    # A drag moves the cursor; only a touch that never crossed
+                    # a row also activates the row it ends on.
+                    if not scrolled:
+                        self.engine.menu_tap(sx, sy)
+            return True
+
+        if self.zones.zone(finger) is not None:
+            return False
+        return self._menu_open()
+
+    def _menu_open(self):
+        engine = self.engine
+        return engine is not None and engine.menu_active()
+
+    def _menu_polling(self):
+        """True while the menu owns the panel, so the frame loop leaves it."""
+        return self._menu_open() or self._menu_finger is not None
+
+    def _menu_input(self, timer=None):
+        """Poll the panel between frames while a menu is open."""
+        if (self._paused or self._surface is None
+                or self.touch is None or not self.touch.available):
+            return
+        if not self._menu_polling():
+            return
+        for finger, phase, x, y in self.touch.poll():
+            self.on_touch_finger(finger, TOUCH_EVENTS[phase], x, y)
+
+    def _poll_touch(self):
+        # The menu timer owns the panel while a menu is up; polling it here
+        # as well would read the same report twice and invent a double step.
+        if self._menu_polling():
+            return
+        super()._poll_touch()
+
+    def _menu_band(self, sx, sy):
+        return sx >= self.zones.stick_width and sy < self.zones.menu_bottom
+
+    def _menu_scroll(self, steps):
+        if steps and self.engine is not None:
+            self.engine.menu_scroll(steps)
 
     def _show_licenses(self):
         try:

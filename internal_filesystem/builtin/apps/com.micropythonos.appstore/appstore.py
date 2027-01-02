@@ -274,7 +274,9 @@ class AppStore(Activity):
 
             self.update_all_label.set_text(f"Updating {app_data.get('name', fullname)}...")
             try:
-                await AppManager.download_and_install_package(download_url, fullname)
+                await AppManager.download_and_install_package(
+                    download_url, fullname,
+                    download_url_size=app_data.get("download_url_size"))
                 if __debug__: logger.debug("updated %s", fullname)
             except Exception as e:
                 logger.warning("update of %s failed: %s", fullname, e)

@@ -318,15 +318,15 @@ class ClientSession:
                 "\r\n".join(f"{k}: {v}" for k, v in headers.items()) + "\r\n",
                 data,
             )
-        if timeout is not None:
-            await asyncio.wait_for(writer.awrite(query), timeout)
-        else:
-            await writer.awrite(query)
-
-        if not is_handshake:
-            return reader
-        else:
-            return reader, writer
+        try:
+            if timeout is not None:
+                await asyncio.wait_for(writer.awrite(query), timeout)
+            else:
+                await writer.awrite(query)
+        except BaseException:
+            await writer.aclose()
+            raise
+        return (reader, writer) if is_handshake else reader
 
     def request(self, method, url, data=None, json=None, ssl=None, params=None, headers=None, timeout=None):
         return _RequestContextManager(
@@ -369,6 +369,11 @@ class ClientSession:
 
     async def _ws_connect(self, url, ssl=None):
         ws_client = WebSocketClient(self._base_headers.copy())
-        await ws_client.connect(url, ssl=ssl, handshake_request=self.request_raw)
+        try:
+            await ws_client.connect(url, ssl=ssl, handshake_request=self.request_raw)
+        except BaseException:
+            if ws_client.writer:
+                await ws_client.writer.aclose()
+            raise
         self._reader = ws_client.reader
         return ClientWebSocketResponse(ws_client)

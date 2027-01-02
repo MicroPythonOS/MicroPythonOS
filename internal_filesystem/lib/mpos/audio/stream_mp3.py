@@ -9,6 +9,7 @@ import os
 import sys
 import time
 
+from mpos.audio import playback_turn
 from mpos.audio.mp3 import decode_to_wav, get_info
 from mpos.audio.stream_wav import WAVStream
 
@@ -64,13 +65,15 @@ class MP3Stream(WAVStream):
             if self._original_rate <= 0 or self._channels <= 0:
                 raise ValueError("Invalid MP3 stream parameters")
 
-            ibuf = 8192 * 4
+            ibuf = self._i2s_ibuf = self.compute_i2s_buffer_size(
+                self._playback_rate, self._channels)
             try:
                 self._open_or_reuse_i2s(
                     self._playback_rate, self._channels, ibuf, self.warm_ms > 0)
             except Exception as e:
                 logger.error("I2S init failed: %s", e)
                 return
+            ibuf = self._i2s_ibuf
 
             decoder = mp3dec.Decoder()
             out = bytearray(16384)
@@ -99,6 +102,7 @@ class MP3Stream(WAVStream):
                                 played_samples = samples
                                 continue
                             if self._paused:
+                                playback_turn.idle()
                                 time.sleep_ms(10)
                                 continue
                             data = f.read(chunk_size)
@@ -109,6 +113,7 @@ class MP3Stream(WAVStream):
                                 if self._seek_ms is not None:
                                     break
                                 if self._paused:
+                                    playback_turn.idle()
                                     time.sleep_ms(10)
                                     continue
                                 shift = WAVStream._volume_percent_to_shift(self.volume)
@@ -116,15 +121,7 @@ class MP3Stream(WAVStream):
                                 data = b""
                                 if not written:
                                     break
-                                remaining = memoryview(out)[:written]
-                                while remaining:
-                                    sent = self._i2s.write(remaining)
-                                    if sent is None:
-                                        sent = len(remaining)
-                                    if sent <= 0:
-                                        time.sleep_ms(1)
-                                        continue
-                                    remaining = remaining[sent:]
+                                self._write_i2s(memoryview(out)[:written])
                                 samples = written // (2 * self._channels)
                                 self._progress_samples += samples
                                 if self._progress_samples > self._total_samples:
@@ -137,6 +134,7 @@ class MP3Stream(WAVStream):
             finally:
                 decoder.close()
 
+            playback_turn.idle()
             if self._i2s and self._keep_running:
                 elapsed_ms = time.ticks_diff(time.ticks_ms(), play_start_ms)
                 played_ms = played_samples * 1000 // self._playback_rate

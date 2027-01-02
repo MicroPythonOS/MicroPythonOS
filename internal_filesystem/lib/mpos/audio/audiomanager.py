@@ -9,6 +9,7 @@ import sys
 
 from ..shared_preferences import SharedPreferences
 from ..task_manager import TaskManager
+from . import playback_turn
 
 logger = logging.getLogger(__name__)
 
@@ -687,7 +688,12 @@ class AudioManager:
         self._register_session(player)
 
         _thread.stack_size(TaskManager.good_stack_size())
-        _thread.start_new_thread(player._play_thread, ())
+        playback_turn.begin()
+        try:
+            _thread.start_new_thread(player._play_thread, ())
+        except Exception:
+            playback_turn.end()
+            raise
 
     def _start_recorder(self, recorder):
         if recorder.input_device is None:
@@ -867,6 +873,7 @@ class Player:
             else:
                 self._play_wav()
         finally:
+            playback_turn.end()
             if not (self._stream and getattr(self._stream, "runs_async", False)):
                 if self._buzzer:
                     try:

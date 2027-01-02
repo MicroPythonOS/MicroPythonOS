@@ -328,6 +328,22 @@ static int core_quit_requested(void) {
     return mpos_quit_requested;
 }
 
+static int core_menu_active(void) {
+    return mpos_menu_active();
+}
+
+static int core_menu_item(void) {
+    return mpos_menu_item();
+}
+
+static int core_menu_tap(int x, int y) {
+    return mpos_menu_tap(x, y);
+}
+
+static int core_menu_scroll(int steps) {
+    return mpos_menu_scroll(steps);
+}
+
 static int core_init(const mpos_core_abi_t *abi, const char *wad_path,
                      const char *config_dir) {
     mpos_libc_init(abi);
@@ -483,4 +499,8 @@ const mpos_core_entry_t mpos_core_entry = {
     .stop = core_stop,
     .audio_mix = mpos_sound_mix,
     .quit_requested = core_quit_requested,
+    .menu_active = core_menu_active,
+    .menu_item = core_menu_item,
+    .menu_tap = core_menu_tap,
+    .menu_scroll = core_menu_scroll,
 };

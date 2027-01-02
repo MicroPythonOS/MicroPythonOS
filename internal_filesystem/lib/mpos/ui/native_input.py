@@ -33,6 +33,18 @@ MIN_HOLD_MS = 60
 # A pointer that lands on the joystick and lifts within this window has not
 # dragged anywhere; a caller can use that as a tap.
 TAP_MS = 450
+# How far a finger travels to move a menu one row, in logical pixels. A Doom
+# menu row is 16 px apart, but one row per 16 px of travel crossed the list
+# twice as fast as a thumb expected on a loaded badge, so the default is two
+# drawn rows per step. Deliberately not the drawn row height: the touch target
+# and the text row are different distances, and the playtest tuning is about
+# how much finger travel feels like one row.
+MENU_SWIPE_STEP = 32
+
+
+# Who is holding a key: a finger (press/release, both edges), one physical
+# button (its own LVGL key), or a tap that releases itself after a deadline.
+TOUCH_SOURCE = "touch"
 
 
 class KeyHolds:
@@ -49,6 +61,11 @@ class KeyHolds:
     ``source_key`` is then refreshed while it is in that container and released
     one frame after it leaves, instead of living on a 180 ms deadline that ends
     before the keypad's first repeat arrives.
+
+    One key can be held by more than one source at once - a touch band and a
+    physical button both mean fire on a one-button pad. Each source gets its
+    own entry, and the engine sees the release only when the last one lets go,
+    so lifting a thumb does not cancel a trigger the player is still holding.
     """
 
     def __init__(self, send, hold_ms=HOLD_MS, source=None):
@@ -56,37 +73,49 @@ class KeyHolds:
         self.hold_ms = hold_ms
         self.min_hold_ms = MIN_HOLD_MS
         self.source = source
+        # engine code -> {source: [deadline, source_key, pressed_at]}
         self._held = {}
+        self._taps = 0
 
     def held(self):
         return self._held
 
     def is_held(self, code):
-        return code in self._held
+        return bool(self._held.get(code))
 
-    def hold(self, code, source_key=None):
+    def hold(self, code, source_key=None, source=None):
         """Press for ``hold_ms`` unless refreshed: a keypad reports presses only.
 
         ``source_key`` is the key as the hardware reports it, when that differs
         from the engine code (``ord("B")`` fires, ``KEY_FIRE`` is the engine's
-        name for it). It is what :attr:`source` is asked about.
+        name for it). It is what :attr:`source` is asked about, and it is also
+        the source: two keys that map to one action stay independent.
         """
-        entry = self._held.get(code)
+        if source is None:
+            source = source_key if source_key is not None else TOUCH_SOURCE
+        entries = self._held.get(code)
+        first = entries is None
+        if first:
+            entries = self._held[code] = {}
+        entry = entries.get(source)
         now = time.ticks_ms()
         deadline = time.ticks_add(now, self.hold_ms)
         if entry is None:
-            self._send(code, True)
-            self._held[code] = [deadline, source_key, now]
+            entries[source] = [deadline, source_key, now]
         else:
             entry[0] = deadline
             if source_key is not None:
                 entry[1] = source_key
-
-    def press(self, code):
-        """Press and keep down until :meth:`release`: a pointer reports both edges."""
-        if code not in self._held:
+        if first:
             self._send(code, True)
-        self._held[code] = [None, None, time.ticks_ms()]
+
+    def press(self, code, source=TOUCH_SOURCE):
+        """Press and keep down until :meth:`release`: a pointer reports both edges."""
+        entries = self._held.get(code)
+        if entries is None:
+            entries = self._held[code] = {}
+            self._send(code, True)
+        entries[source] = [None, None, time.ticks_ms()]
 
     def tap(self, code):
         """Press and release at once: an event-driven action (a menu select)."""
@@ -106,14 +135,23 @@ class KeyHolds:
         if hold_ms is None:
             hold_ms = self.min_hold_ms
         now = time.ticks_ms()
-        if code not in self._held:
+        entries = self._held.get(code)
+        if entries is None:
+            entries = self._held[code] = {}
             self._send(code, True)
-        self._held[code] = [time.ticks_add(now, hold_ms), None, now]
+        # Every tap is its own source: two overlapping taps on one key must not
+        # share the deadline, or the earlier release would cancel the later one.
+        self._taps += 1
+        entries[("tap", self._taps)] = [
+            time.ticks_add(now, hold_ms), None, now]
 
-    def release(self, code):
-        if code in self._held:
-            self._send(code, False)
+    def release(self, code, source=TOUCH_SOURCE):
+        entries = self._held.get(code)
+        if entries is None:
+            return
+        if entries.pop(source, None) is not None and not entries:
             del self._held[code]
+            self._send(code, False)
 
     def release_all(self):
         for code in list(self._held):
@@ -122,21 +160,25 @@ class KeyHolds:
 
     def tick(self, now):
         down = self.source() if self.source is not None else None
-        for code, entry in list(self._held.items()):
-            deadline, source_key, pressed_at = entry
-            if source_key is not None and down is not None:
-                if source_key in down:
-                    entry[0] = time.ticks_add(now, self.hold_ms)
-                    continue
-                # The hardware says it is up. Keep it just long enough for an
-                # engine tic to see it, then let the deadline below release it.
-                deadline = time.ticks_add(pressed_at, self.min_hold_ms)
-                entry[0] = deadline
-                if time.ticks_diff(now, deadline) < 0:
-                    continue
-            if deadline is not None and time.ticks_diff(now, deadline) >= 0:
-                self._send(code, False)
+        for code, entries in list(self._held.items()):
+            for source, entry in list(entries.items()):
+                deadline, source_key, pressed_at = entry
+                if source_key is not None and down is not None:
+                    if source_key in down:
+                        entry[0] = time.ticks_add(now, self.hold_ms)
+                        continue
+                    # The hardware says it is up. Keep it just long enough for
+                    # an engine tic to see it, then let the deadline below
+                    # release it.
+                    deadline = time.ticks_add(pressed_at, self.min_hold_ms)
+                    entry[0] = deadline
+                    if time.ticks_diff(now, deadline) < 0:
+                        continue
+                if deadline is not None and time.ticks_diff(now, deadline) >= 0:
+                    del entries[source]
+            if not entries:
                 del self._held[code]
+                self._send(code, False)
 
 
 class TouchFingers:
@@ -295,13 +337,17 @@ class TouchMonitor:
 class _FingerState:
     """Where one finger is and which direction keys it holds."""
 
-    __slots__ = ("zone", "anchor", "horizontal", "vertical")
+    __slots__ = ("zone", "anchor", "horizontal", "vertical", "direction_sent")
 
     def __init__(self):
         self.zone = None
         self.anchor = None
         self.horizontal = 0
         self.vertical = 0
+        # True once this touch has asked for any direction. A release with no
+        # MOVING sample before it (a quick swipe, sampled once per frame)
+        # would otherwise be lost, because a press alone asks for nothing.
+        self.direction_sent = False
 
 
 class ThumbZones:
@@ -385,28 +431,26 @@ class ThumbZones:
         state = self._fingers.get(finger)
         if state is None or state.zone != "stick" or state.anchor is None:
             return
-        horizontal = 0
-        if sx < state.anchor[0] - self.deadzone:
-            horizontal = self.keys["left"]
-        elif sx > state.anchor[0] + self.deadzone:
-            horizontal = self.keys["right"]
-        vertical = 0
-        if sy < state.anchor[1] - self.deadzone:
-            vertical = self.keys["up"]
-        elif sy > state.anchor[1] + self.deadzone:
-            vertical = self.keys["down"]
+        horizontal, vertical = self._direction(state, sx, sy)
         self._apply(state, horizontal, vertical)
 
     def released(self, sx, sy, finger=0):
-        """A finger lifted; returns the zone it was in, or None."""
-        state = self._fingers.pop(finger, None)
+        """A finger lifted; returns the zone it was in, or None.
+
+        A quick swipe can be sampled as PRESSED and then RELEASED with no
+        MOVING in between, when the frame loop is slower than the gesture. The
+        release point is then the only evidence of where the thumb went, so a
+        touch that never asked for a direction gets one from it.
+        """
+        state = self._fingers.get(finger)
         if state is None:
             return None
+        if state.zone == "stick":
+            self._release_stick(state, sx, sy)
+        del self._fingers[finger]
         if state.zone is not None and self._band_fingers.get(state.zone) == finger:
             del self._band_fingers[state.zone]
-        if state.zone == "stick":
-            self._apply(state, 0, 0)
-        elif state.zone == "use":
+        if state.zone == "use":
             self.hold.release(self.keys["use"])
         elif state.zone == "fire":
             self.hold.release(self.keys["fire"])
@@ -418,6 +462,39 @@ class ThumbZones:
             self.released(None, None, finger)
         self._fingers = {}
         self._band_fingers = {}
+
+    def _direction(self, state, sx, sy):
+        """The direction keys a point asks for, relative to the anchor."""
+        horizontal = 0
+        if sx < state.anchor[0] - self.deadzone:
+            horizontal = self.keys["left"]
+        elif sx > state.anchor[0] + self.deadzone:
+            horizontal = self.keys["right"]
+        vertical = 0
+        if sy < state.anchor[1] - self.deadzone:
+            vertical = self.keys["up"]
+        elif sy > state.anchor[1] + self.deadzone:
+            vertical = self.keys["down"]
+        return horizontal, vertical
+
+    def _release_stick(self, state, sx, sy):
+        """End a stick touch, giving a quick swipe the direction it never sent.
+
+        The one-shot is a dominant axis only: a diagonal quick swipe must move
+        one menu row, not two at once.
+        """
+        if sx is not None and sy is not None and not state.direction_sent:
+            horizontal, vertical = self._direction(state, sx, sy)
+            if horizontal or vertical:
+                dx = sx - state.anchor[0]
+                dy = sy - state.anchor[1]
+                if horizontal and vertical:
+                    code = horizontal if abs(dx) >= abs(dy) else vertical
+                else:
+                    code = horizontal or vertical
+                self.hold.tap_held(code)
+                state.direction_sent = True
+        self._apply(state, 0, 0)
 
     def _claim(self, zone, finger):
         """Give a zone to the first finger that landed in it.
@@ -443,3 +520,81 @@ class ThumbZones:
             hold.press(vertical)
         state.horizontal = horizontal
         state.vertical = vertical
+        if horizontal or vertical:
+            state.direction_sent = True
+
+
+class MenuSwipe:
+    """Finger travel as menu-row steps: no timer, no inertia, no flick.
+
+    A menu that follows the finger needs the *accumulated* movement, not the
+    direction it started in: one long swipe must cross as many rows as it
+    travelled, and lifting the finger must stop it at once. Each call returns
+    the signed number of rows the movement since the last call crossed
+    (positive is down, matching the y axis), and the leftover travel carries
+    over, so splitting the same movement across more frames does not change the
+    count.
+
+    Reversing while the finger is still down drops the old accumulator instead
+    of spending the new direction cancelling it: a finger that moved down 12 px
+    and then up 12 px responds on the first few pixels up, rather than after
+    24 px of travel.
+    """
+
+    def __init__(self, step=MENU_SWIPE_STEP):
+        self.step = step
+        self._track = {}
+
+    def pressed(self, finger, y):
+        """Start following a finger that landed at ``y``."""
+        self._track[finger] = [y, 0, False]
+
+    def moving(self, finger, y):
+        """Feed the finger's new position; returns the rows it crossed."""
+        track = self._track.get(finger)
+        if track is None:
+            return 0
+        steps = self._advance(track, y)
+        if steps:
+            track[2] = True
+        return steps
+
+    def released(self, finger, y):
+        """Feed the release position; returns ``(steps, scrolled)``.
+
+        ``scrolled`` is True when the gesture moved the list at any point
+        (including this final movement), which is what tells a caller that the
+        touch was a swipe and must not also activate the row under it.
+        """
+        track = self._track.pop(finger, None)
+        if track is None:
+            return 0, False
+        steps = self._advance(track, y)
+        if steps:
+            track[2] = True
+        return steps, track[2]
+
+    def scrolled(self, finger=0):
+        """True when the gesture has already moved the list by a row."""
+        track = self._track.get(finger)
+        return bool(track and track[2])
+
+    def reset(self):
+        self._track = {}
+
+    def _advance(self, track, y):
+        last, travel = track[0], track[1]
+        delta = y - last
+        track[0] = y
+        if travel and delta and ((travel > 0) != (delta > 0)):
+            travel = 0
+        travel += delta
+        steps = 0
+        while travel >= self.step:
+            steps += 1
+            travel -= self.step
+        while travel <= -self.step:
+            steps -= 1
+            travel += self.step
+        track[1] = travel
+        return steps

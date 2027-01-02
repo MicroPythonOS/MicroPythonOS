@@ -34,6 +34,7 @@ In the engine's menus the stick moves the cursor and A or Y confirm; START goes
 back.
 """
 
+import logging
 import os
 import sys
 import time
@@ -64,6 +65,8 @@ try:
 except ImportError:
     zipasset = None
 
+logger = logging.getLogger(__name__)
+
 SELFTEST_PATH = "/duke3d_selftest"
 # Run the engine on the MicroPython task instead of its own, for measuring the
 # difference on a badge without rebuilding anything.
@@ -77,6 +80,19 @@ DEBUG_LOG_PATH = "/duke3d.log"
 DEBUG_LOG_PREV_PATH = "/duke3d.prev.log"
 
 _DEBUG_LOG = None
+
+# A core logs through one text callback, with no level. These are the lines the
+# core itself writes when a fatal error or an assertion ended the frame; the
+# reason it died is whatever was logged just before them.
+FATAL_LOG_PREFIXES = ("core: a fatal error", "assert failed:")
+
+
+def core_log_level(line):
+    """The level to log one core line at: errors on the UART, the rest in RAM."""
+    for prefix in FATAL_LOG_PREFIXES:
+        if line.startswith(prefix):
+            return logging.ERROR
+    return logging.INFO
 
 
 def _debug(text):
@@ -129,15 +145,12 @@ def _log_run_start():
 GAME_WIDTH = 320
 GAME_HEIGHT = 200
 
-# Where the engine comes from. An installed app carries ``esp32s3.xip`` and the
+# Where the engine comes from. An ESP32-S3 app carries ``esp32s3.xip`` and the
 # loader turns it into a contiguous littlefs2e extent inside the filesystem
-# partition. A development badge can instead have the same blob flashed into
-# the reserved retro-core partition (the layout has one for a retro engine),
-# which costs no filesystem space - the app uses the file when it is there and
-# falls back to the partition when it is not.
+# partition; there is no separate core slot. An ESP32-P4 (and a desktop) runs
+# the MicroPython native module instead (``module_rv32imc.mpy`` /
+# ``module_x64.mpy``).
 CORE_PARTITION = "vfs"
-RETRO_CORE_PARTITION = "retro-core"
-RETRO_CORE_SIZE = 0xF0000
 
 # Duke's logic runs at 30 tics and a 320x200 frame is what limits the picture;
 # the engine is ticked once per display frame. On its own task it renders as
@@ -170,6 +183,11 @@ CONTROLS_HINT_MS = 12000
 # SDL F1: the driver hands F-keys through as their own codes (282 is F1 in
 # drivers/indev/sdl_keyboard.py). LVGL has no F1 of its own.
 HELP_KEY = 282
+
+# The button a one-button pad fires with when it has no Enter (see
+# Duke3D._action_key), best first. Enter is already the trigger on a pad that
+# has one; the action pad on the touch screen keeps the menu and the weapons.
+ACTION_KEYS = (lv.KEY.ESC, lv.KEY.NEXT, lv.KEY.PREV)
 
 # What an LVGL key means to the engine. A badge's X reports ESC and is
 # labelled crouch on the action pad; a keyboard has no pad and Esc is the
@@ -451,7 +469,7 @@ class _CoreEngine:
             # call back into Python for a file, so this asset forces the
             # on-task engine (which is also the only one that can read it).
             if self._worker:
-                print("duke3d: external GRP, running the engine on the MicroPython task")
+                logger.info("duke3d: external GRP, running the engine on the MicroPython task")
                 self._worker = False
         self.quit = False
         try:
@@ -462,21 +480,20 @@ class _CoreEngine:
             raise RuntimeError(
                 "Duke Nukem 3D needs a newer MicroPythonOS (no littlefs2e extent support)")
         path, name = find_engine()
+        if path is None:
+            raise RuntimeError(
+                "Duke Nukem 3D's engine (%s) is not installed; reinstall Duke3D"
+                % ", ".join(mpos_platform.engine_names()))
+        if not name.endswith(".xip"):
+            raise RuntimeError("Duke3D has no XIP core for this SoC")
         # The collector does not trace the C-side callback pointers.
         self._callbacks = (
             self._present_band, self._palette, self._poll_key,
             self._read_file, self._file_size, self._log)
-        if path is not None:
-            if not name.endswith(".xip"):
-                raise RuntimeError("Duke3D has no XIP core for this SoC")
-            partition = CORE_PARTITION
-            offset, length, crc = extent.ensure(
-                path, align=extent.XIP_ALIGN_BLOCKS, defrag_first=True,
-                progress=getattr(self, "progress", None))
-        else:
-            # A development badge with the blob flashed into its partition.
-            partition = RETRO_CORE_PARTITION
-            offset, length, crc = 0, RETRO_CORE_SIZE, 0
+        partition = CORE_PARTITION
+        offset, length, crc = extent.ensure(
+            path, align=extent.XIP_ALIGN_BLOCKS, defrag_first=True,
+            progress=getattr(self, "progress", None))
         config_dir = _make_config_dir()
         self._config_dir = config_dir
         if self._worker:
@@ -627,8 +644,8 @@ class _CoreEngine:
         try:
             self._surface.flush()
         except Exception as error:
-            print("duke3d: present exception type=%s repr=%r"
-                  % (type(error), error))
+            logger.error("duke3d: present exception type=%s repr=%r",
+                         type(error), error)
             sys.print_exception(error)
             raise
 
@@ -780,18 +797,23 @@ class _CoreEngine:
                     line = "%s, stack free %d" % (line, query())
                 except Exception:
                     pass
-        try:
-            print("duke3d: %s" % line)
-        except Exception:
-            # The REPL can stop draining while the engine owns the CPU; a
-            # failed log line must not become a failed frame.
-            pass
         # The console is a serial port nobody is holding a reader to while the
         # badge is in a hand. Keep the last lines where a probe (or the file on
         # stop) can find them.
         tail = getattr(self, "_log_tail", None)
         if tail is None:
             tail = self._log_tail = []
+        level = core_log_level(line)
+        try:
+            if level == logging.ERROR and tail:
+                # The callback has no level, so the line before the core's
+                # fatal marker is the reason it died: put that on the UART.
+                logger.error("duke3d: %s (after: %s)", line, tail[-1])
+            else:
+                logger.log(level, "duke3d: %s", line)
+        except Exception:
+            # A failed log line must not become a failed frame.
+            pass
         tail.append(line)
         if len(tail) > 20:
             del tail[0]
@@ -928,6 +950,12 @@ def _make_engine():
         raise RuntimeError(
             "Duke Nukem 3D needs a newer MicroPythonOS (mpos.platform is missing)")
     if sys.platform == "esp32":
+        # A badge runs its SoC's flash-resident core when the package has one
+        # (ESP32-S3); an ESP32-P4 has no core build and runs the native module
+        # from PSRAM.
+        _path, name = find_engine()
+        if name is not None and not name.endswith(".xip"):
+            return _NatmodEngine()
         return _CoreEngine()
     return _NatmodEngine()
 
@@ -999,6 +1027,10 @@ class Duke3D(NativeActivity):
             return
         if self._controls is not None and self._controls.visible:
             self._controls.set_visible(False)
+        action = self._action_key()
+        if action is not None and key == action:
+            self.holds.hold(KEY_FIRE, key)
+            return
         action = key_action(key, self.touch_pad)
         if action is None:
             return
@@ -1010,6 +1042,40 @@ class Duke3D(NativeActivity):
         else:
             self.holds.hold(code, key)
 
+    def _action_key(self):
+        """The key a pad's only button fires with, or None.
+
+        A board declares which keys its buttons can send
+        (``InputManager.button_keys``). Enter is Duke's trigger on a pad that
+        has one, so its buttons keep their documented meanings; a pad whose
+        buttons only turn or go back gets the remaining one as its trigger,
+        and the touch pad still has the menu and the weapons. A board that
+        declared nothing - the desktop, a touch-only panel - is unknown and
+        keeps the defaults.
+        """
+        getter = getattr(InputManager, "button_keys", None)
+        keys = getter() if getter is not None else None
+        if keys is None:
+            return None
+        if lv.KEY.ENTER in keys or ord("A") in keys:
+            return None
+        for key in ACTION_KEYS:
+            if key in keys:
+                return key
+        return None
+
+    def _touch_key(self, code, pressed):
+        """A thumb on the action pad holds the same key as a physical button.
+
+        Both go through KeyHolds so that each source is released on its own:
+        lifting a thumb while the trigger button is still down must not send
+        the release the engine would take as "stop firing".
+        """
+        if pressed:
+            self.holds.press(code)
+        else:
+            self.holds.release(code)
+
     def _show_controls(self, ms=CONTROLS_HINT_MS):
         """Put the key list up (F1, and once at launch on a desktop)."""
         if self._controls is None:
@@ -1020,10 +1086,10 @@ class Duke3D(NativeActivity):
     def onCreate(self):
         _debug("onCreate")
         # These are created before the base class can deliver a touch or ask
-        # for an engine. The tap callback is looked up at call time: the key
-        # holds it needs are created by the base class's onCreate().
+        # for an engine. The callbacks are looked up at call time: the key
+        # holds they need are created by the base class's onCreate().
         self._touch = DukeTouch(
-            self.key,
+            self._touch_key,
             lambda code: self.holds.tap_held(code, MENU_TAP_MS))
         self._overlay = None
         self._overlay_until = 0
@@ -1104,7 +1170,7 @@ class Duke3D(NativeActivity):
             _debug("start: data ready in %d ms"
                    % (time.ticks_diff(time.ticks_ms(), began),))
         except Exception as error:
-            print("duke3d: prepare failed: %s" % (error,))
+            logger.error("duke3d: prepare failed: %s", error)
             sys.print_exception(error)
             _debug("prepare failed: %r" % (error,))
             self._release_grp()
@@ -1138,7 +1204,7 @@ class Duke3D(NativeActivity):
             # Do not leave the loading message on screen for ever, and do not
             # keep 2.4 MB of GRP that nothing is going to read: say what went
             # wrong and give the memory back, so leaving and retrying works.
-            print("duke3d: engine start failed: %s" % (error,))
+            logger.error("duke3d: engine start failed: %s", error)
             sys.print_exception(error)
             _debug("engine start failed: %r" % (error,))
             self._release_grp()
@@ -1237,7 +1303,7 @@ class Duke3D(NativeActivity):
         for code in codes:
             self.key(code, True)
         self._selftest_down = codes
-        print("duke3d: selftest step %d %s" % (step, codes))
+        logger.info("duke3d: selftest step %d %s", step, codes)
 
     def _start_progress(self, permille, text):
         """The engine says which start-up phase it is in and how far it got.
@@ -1299,7 +1365,7 @@ class Duke3D(NativeActivity):
             self.engine.tick(now)
         except Exception as error:
             _debug("frame exception: %r" % (error,))
-            print("duke3d: frame exception type=%s repr=%r" % (type(error), error))
+            logger.error("duke3d: frame exception type=%s repr=%r", type(error), error)
             try:
                 sys.print_exception(error)
             except Exception:

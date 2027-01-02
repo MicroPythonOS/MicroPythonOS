@@ -4,7 +4,7 @@ import sys
 
 from .font_manager import FontManager
 from .input_manager import InputManager
-from .topmenu import open_bar, close_drawer
+from . import topmenu
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,56 @@ screen_stack = []
 # the activity was removed. It cannot be deleted right away, so the next
 # screen load frees it through LVGL's auto_del.
 _orphan_screen = None
+
+_SLIDE_PICTURE_HEADROOM = 64 * 1024
+_slide_pictures = []
+
+
+def _set_activity_wake_lock(activity, enabled):
+    if activity is None or not getattr(activity, "keep_screen_on", False):
+        return
+    from ..power_manager import PowerManager
+    if enabled:
+        PowerManager.acquire_wake_lock("activity")
+    else:
+        PowerManager.release_wake_lock("activity")
+
+
+def _snapshot_for_slide(screen):
+    width = screen.get_width()
+    height = screen.get_height()
+    size = width * height * 2
+    buf = bytearray(size)
+    try:
+        headroom = bytearray(_SLIDE_PICTURE_HEADROOM)
+    except MemoryError:
+        return None
+    del headroom
+    dsc = lv.image_dsc_t()
+    lv.snapshot_take_to_buf(screen, lv.COLOR_FORMAT.RGB565, dsc, buf, size)
+    if int(dsc.header.w) <= 0 or int(dsc.header.h) <= 0:
+        return None
+    return dsc, buf
+
+
+def _release_slide_picture(picture):
+    for i, kept in enumerate(_slide_pictures):
+        if kept is picture:
+            del _slide_pictures[i]
+            return
+
+
+def _show_slide_picture(screen, picture):
+    dsc, _ = picture
+    screen.set_style_pad_all(0, lv.PART.MAIN)
+    screen.set_style_border_width(0, lv.PART.MAIN)
+    screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
+    image = lv.image(screen)
+    image.add_flag(lv.obj.FLAG.FLOATING)
+    image.set_pos(0, 0)
+    image.set_src(dsc)
+    _slide_pictures.append(picture)
+    image.add_event_cb(lambda e, kept=picture: _release_slide_picture(kept), lv.EVENT.DELETE, None)
 
 
 def close_top_layer_msgboxes():
@@ -66,6 +116,7 @@ def setContentView(new_activity, new_screen):
     global screen_stack, _orphan_screen
     if screen_stack:
         current_activity, current_screen, current_focusgroup, _ = screen_stack[-1]
+        _set_activity_wake_lock(current_activity, False)
         try:
             current_activity.onPause(current_screen)
         except Exception as e:
@@ -100,18 +151,24 @@ def setContentView(new_activity, new_screen):
     # repaint during a blocking start lands on it instead of the old screen.
     transition_ms = getattr(new_activity, "screen_transition_ms", 500)
     if transition_ms:
-        lv.screen_load_anim(
-            new_screen, lv.SCREEN_LOAD_ANIM.OVER_LEFT, transition_ms, 0, auto_del)
+        animation = lv.SCREEN_LOAD_ANIM.OVER_LEFT
     else:
-        lv.screen_load_anim(
-            new_screen, lv.SCREEN_LOAD_ANIM.NONE, 0, 0, auto_del)
+        animation = lv.SCREEN_LOAD_ANIM.NONE
+    # The drawer already animates the return Home. A second slide would
+    # reveal the abandoned app underneath it as the drawer lifts.
+    if auto_del and topmenu.drawer_open:
+        animation = lv.SCREEN_LOAD_ANIM.NONE
+        transition_ms = 0
+    lv.screen_load_anim(new_screen, animation, transition_ms or 0, 0, auto_del)
     _drop_keys_pressed_on_the_previous_screen()
+    _set_activity_wake_lock(new_activity, True)
     if new_activity:
         try:
             new_activity.onResume(new_screen)
         except Exception as e:
             logger.error("onResume caught exception:")
             sys.print_exception(e)
+            _set_activity_wake_lock(new_activity, False)
             from mpos.ui.errordialog import show_app_error_dialog
             show_app_error_dialog(
                 new_activity.appFullName, e, is_lifecycle=True
@@ -124,11 +181,13 @@ def remove_and_stop_all_activities():
         remove_and_stop_current_activity()
     # Every app is gone. Drop the cached TTF fonts.
     FontManager._clear_cache()
+    lv.image.cache_drop(None)
 
 def remove_and_stop_current_activity():
     global _orphan_screen
     current_activity, current_screen, current_focusgroup, _ = screen_stack.pop()
     if current_activity:
+        _set_activity_wake_lock(current_activity, False)
         try:
             current_activity.onPause(current_screen)
         except Exception as e:
@@ -192,7 +251,21 @@ def finish_current_activity():
 
     close_top_layer_msgboxes()
 
+    closing_screen = screen_stack[-1][1]
+    picture = None
+    if closing_screen and closing_screen == lv.screen_active():
+        try:
+            picture = _snapshot_for_slide(closing_screen)
+        except Exception as e:
+            logger.warning("finish_current_activity: no picture for the slide: %s", e)
+
     remove_and_stop_current_activity()
+
+    if picture is not None and _orphan_screen is not None and _orphan_screen == closing_screen:
+        try:
+            _show_slide_picture(closing_screen, picture)
+        except Exception as e:
+            logger.warning("finish_current_activity: could not show the slide picture: %s", e)
 
     # Load previous
     prev_activity, prev_screen, prev_focusgroup, prev_focused = screen_stack[-1]
@@ -212,11 +285,12 @@ def finish_current_activity():
             except lv.LvReferenceError:
                 pass
 
+    _set_activity_wake_lock(prev_activity, True)
     if prev_activity:
         prev_activity.onResume(prev_screen)
 
     if len(screen_stack) == 1:
-        open_bar()
+        topmenu.open_bar()
         # Only the launcher is left. Drop the app fonts from the cache, so
         # the GC can reclaim them. A font that app code still holds stays
         # alive until that code is gone too.
@@ -233,9 +307,8 @@ def back_screen():
             cb()
         return False
 
-    from . import topmenu
     if topmenu.drawer_open:
-        close_drawer()
+        topmenu.close_drawer()
         return True
 
     if len(screen_stack) <= 1:

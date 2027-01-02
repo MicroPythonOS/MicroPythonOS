@@ -58,27 +58,19 @@ spi_bus = SPI.Bus(
 )
 
 # Would be better to do this only when the LoRa app starts:
+lora_spi_device = None
 try:
-    # cs=-1 disables hardware CS on the SPI.Device — the SX1262 driver manages
-    # CS manually via GPIO 45 (passed to SX1262() below as cs_pin). This is
-    # necessary because SPItransfer() must hold CS low across multiple
-    # spi.write()/read() calls for a single command frame. If SPI.Device handled
-    # CS automatically, it would toggle between each call, fragmenting the
-    # command. The BUSY wait was moved outside the CS-low span by PR #222.
-    # A full fix would batch all bytes into one spi.write_readinto() call,
-    # allowing hardware CS — but that requires a driver rewrite.
-    lora_spi_device = SPI.Device(spi_bus=spi_bus, freq=16000000, cs=-1, polarity=0, phase=0, firstbit=SPI.Device.MSB, bits=8)
+    # Hardware CS on GPIO 45: the SPI hardware asserts CS for each transfer and the
+    # adapter coalesces each SX1262 command into one transfer, so a display refresh on
+    # the shared bus cannot land inside a command. The BUSY wait stays outside the CS
+    # span (PR #222).
+    # 8 MHz, not 16 MHz: a one-shot GetPacketType transfer misreads its payload at
+    # 16 MHz on this board (the byte-wise path was fine because every byte got its own
+    # transaction).
+    lora_spi_device = SPI.Device(spi_bus=spi_bus, freq=8000000, cs=45, polarity=0, phase=0, firstbit=SPI.Device.MSB, bits=8)
 except Exception as e:
     import sys
     sys.print_exception(e)
-else:
-    from drivers.lora.sx1262 import SX1262
-    rf_sw = Pin(46, Pin.OUT)
-    rf_sw.value(1)
-    if __debug__: logger.debug("RF_SW set to HIGH") # Logic high level means enable receiver mode
-    sx = SX1262(lora_spi_device, 40, 11, 41, 45) # reset pin is actually driven by CH32 Expander but expects a value so set to 11 (IR receiver) here for now
-    from mpos import LoRaManager
-    LoRaManager.radioChip = sx
 
 display_bus = lcd_bus.SPIBus(
     spi_bus=spi_bus,
@@ -154,6 +146,26 @@ expander.config = 0x01 # 3v3 aux on + LCD off + Lora Off
 time.sleep_ms(100)
 expander.config = 0x13 # 3v3 aux + LCD on + Lora on
 
+if lora_spi_device is not None:
+    try:
+        from mpos.lora_spi import make_radio
+        from mpos import LoRaManager
+        rf_sw = Pin(46, Pin.OUT)
+        rf_sw.value(1)
+        if __debug__: logger.debug("RF_SW set to HIGH") # Logic high level means enable receiver mode
+        # Construct after the CH32 releases LoRa reset; the upstream driver talks to the
+        # chip in its constructor. Reset=None: the CH32 expander drives the reset pin.
+        LoRaManager.radioChip = make_radio(
+            lora_spi_device,
+            irq=40,
+            busy=41,
+            reset=None,
+            dio2_rf_sw=False,
+            tcxo_millivolts=int(LoRaManager.tcxoVoltage * 1000),
+        )
+    except Exception as e:
+        logger.warning("Fri3d 2026 LoRa init failed: %s", e)
+
 # see ./lvgl_micropython/api_drivers/py_api_drivers/frozen/display/display_driver_framework.py
 mpos.ui.main_display = st7789.ST7789(
     data_bus=display_bus,
@@ -172,6 +184,7 @@ mpos.ui.main_display.set_power(True)
 mpos.ui.main_display.set_backlight(100)
 mpos.ui.main_display.set_color_inversion(True)
 mpos.ui.main_display.set_backlight = lambda percent: setattr(expander, "lcd_brightness", percent)
+mpos.ui.main_display.get_backlight = lambda: expander.lcd_brightness
 
 # Touch handling:
 # touch pad interrupt TP Int is on ESP.IO13
@@ -224,7 +237,7 @@ indev.set_display(disp)  # different from display
 indev.enable(True)
 indev.set_long_press_time(400)
 indev.set_long_press_repeat_time(100)
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(lv.KEY.END,))
 
 # initialize the expander as indev driver
 try:
@@ -234,7 +247,9 @@ try:
     tindev_buttons.set_group(group)
     #tindev_buttons.set_display(disp) # error? weird? probably a fluke...
     tindev_buttons.enable(True)
-    InputManager.register_indev(tindev_buttons)
+    InputManager.register_indev(tindev_buttons, button_keys=(
+        lv.KEY.ESC, lv.KEY.ENTER, lv.KEY.NEXT, ord("B"), lv.KEY.PREV, ord("Y"),
+        lv.KEY.HOME, lv.KEY.UP, lv.KEY.DOWN, lv.KEY.LEFT, lv.KEY.RIGHT))
 except Exception as e:
     logger.error("expander init got exception: %s" % (e))
 

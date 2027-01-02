@@ -4,9 +4,15 @@ The web build ships it as `/.bundled_data` and copies it to `/data` on first
 boot; the ESP32-family full images pack the same tree into their internal
 filesystem, so a fresh install already has sample media to open.
 
+This tree also carries the samples from the Fri3d badge firmware's
+`internalsd/shared/data`: when that directory changes, copy its files here
+(not the other way around), so the badge image and the generic images stay in
+sync. This tree additionally has the video, the MP3 and this README.
+
 # Images
 
-- `images/unicorn.png`				PNG image with transparent background
+- `images/unicorn.png`				PNG image with transparent background (palette-optimized)
+- `images/pussy.png`				Kitten cut-out PNG with transparent background
 - `images/lenna.jpg`				JPEG image, basic (= non-progressive) profile ([history](https://en.wikipedia.org/wiki/Lenna))
 - `images/visible_light_spectrum_rgb565.bmp`	BMP image (RGB565 instead of RGB888 to reduce filesize)
 
@@ -88,6 +94,8 @@ filesystem, so a fresh install already has sample media to open.
 
 - `audio/O-O.wav`			RIFF (little-endian) data, WAVE audio, mono, 8000 Hz, 8-bit unsigned PCM
 - `audio/type.wav`			RIFF (little-endian) data, WAVE audio, mono, 11025 Hz, 16-bit signed little endian, compressed to ADPCM IMA with adpcm-xq
+- `audio/fri3d_badge_of_honor.wav`	Fri3d Camp badge theme, mono 11025 Hz IMA ADPCM, 13 s, ~72 KiB
+- `audio/farts.wav`			Sound effect, mono 11025 Hz IMA ADPCM, 4 s, ~24 KiB
 
 ## RTTTL files
 

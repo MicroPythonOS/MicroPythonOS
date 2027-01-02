@@ -1,0 +1,280 @@
+diff --git a/host/drivers/rpc/core/rpc_core.c b/host/drivers/rpc/core/rpc_core.c
+--- a/host/drivers/rpc/core/rpc_core.c
++++ b/host/drivers/rpc/core/rpc_core.c
+@@ -167,6 +167,25 @@
+ 	return CALLBACK_NOT_REGISTERED;
+ }
+ 
++
++/* Put a response in rpc_rx_q, but never block on it for good: if it stays full
++ * for a second, its oldest entry is one that no request fetches any more. */
++static int queue_sync_resp(esp_queue_elem_t *elem)
++{
++	if (!rpc_rx_q)
++		return FAILURE;
++
++	while (g_h.funcs->_h_queue_item(rpc_rx_q, elem, pdMS_TO_TICKS(1000))) {
++		esp_queue_elem_t oldest = {0};
++
++		if (g_h.funcs->_h_dequeue_item(rpc_rx_q, &oldest, 0))
++			continue;
++		ctrl_cmd_t *stale = (ctrl_cmd_t *)oldest.buf;
++		ESP_LOGW(TAG, "Dropping an unclaimed Resp, the queue is full");
++		CLEANUP_APP_MSG(stale);
++	}
++	return SUCCESS;
++}
+ 
+ static int process_rpc_tx_msg(ctrl_cmd_t *app_req)
+ {
+@@ -290,7 +309,7 @@
+ 		elem.buf = app_resp;
+ 		elem.buf_len = sizeof(ctrl_cmd_t);
+ 
+-		if (g_h.funcs->_h_queue_item(rpc_rx_q, &elem, HOSTED_BLOCK_MAX)) {
++		if (queue_sync_resp(&elem)) {
+ 			ESP_LOGE(TAG, "RPC Q put fail");
+ 		} else if (CALLBACK_AVAILABLE == is_sync_resp_sem_available(app_resp->uid)) {
+ 			ESP_LOGV(TAG, "trigger semaphore to react to failed message uid %ld", app_resp->uid);
+@@ -389,6 +408,16 @@
+ 			 **/
+ 
+ 
++			/* Drop a response that no request waits for any more. It would
++			 * stay in rpc_rx_q, and once that queue is full this thread
++			 * blocks for good, and with it all data from the slave. */
++			if (CALLBACK_AVAILABLE != is_sync_resp_sem_available(app_resp->uid)) {
++				ESP_LOGW(TAG, "Dropping Resp [0x%x] uid %" PRIu32 ", nothing waits for it",
++						app_resp->msg_id, app_resp->uid);
++				CLEANUP_APP_MSG(app_resp);
++				goto free_buffers;
++			}
++
+ 			/* User is RESPONSIBLE to free memory from
+ 			 * app_resp in case of async callbacks NOT provided
+ 			 * to free memory, please refer CLEANUP_APP_MSG macro
+@@ -396,7 +425,7 @@
+ 			elem.buf = app_resp;
+ 			elem.buf_len = sizeof(ctrl_cmd_t);
+ 
+-			if (g_h.funcs->_h_queue_item(rpc_rx_q, &elem, HOSTED_BLOCK_MAX)) {
++			if (queue_sync_resp(&elem)) {
+ 				ESP_LOGE(TAG, "RPC Q put fail");
+ 				goto free_buffers;
+ 			}
+@@ -773,6 +802,11 @@
+ 	} else if (!app_req->rpc_rsp_cb) {
+ 		/* For sync, set sem */
+ 		app_req->rx_sem = g_h.funcs->_h_create_semaphore(1);
++		if (!app_req->rx_sem) {
++			/* No memory: fail now. A request sent without it cannot wait
++			 * for its response. */
++			return CALLBACK_NOT_REGISTERED;
++		}
+ 		g_h.funcs->_h_get_semaphore(app_req->rx_sem, 0);
+ 
+ 		for (i = 0; i < MAX_SYNC_RPC_TRANSACTIONS; i++) {
+diff --git a/host/drivers/rpc/slaveif/rpc_slave_if.c b/host/drivers/rpc/slaveif/rpc_slave_if.c
+--- a/host/drivers/rpc/slaveif/rpc_slave_if.c
++++ b/host/drivers/rpc/slaveif/rpc_slave_if.c
+@@ -15,7 +15,7 @@
+     assert(req);                                                                \
+     req->msg_id = msGiD;                                                        \
+     if(SUCCESS != rpc_send_req(req)) {                                          \
+-        ESP_LOGE(TAG,"Failed to send control req 0x%x\n", req->msg_id);         \
++        ESP_LOGE(TAG,"Failed to send control req 0x%x\n", msGiD);               \
+         return NULL;                                                            \
+     }                                                                           \
+ } while(0);
+diff --git a/host/drivers/transport/transport_drv.c b/host/drivers/transport/transport_drv.c
+--- a/host/drivers/transport/transport_drv.c
++++ b/host/drivers/transport/transport_drv.c
+@@ -264,7 +264,12 @@
+ 
+ 	/*  Prepare transport buffer directly consumable */
+ 	copy_buff = mempool_alloc(((struct mempool*)chan_arr[ESP_STA_IF]->memp), MAX_TRANSPORT_BUFFER_SIZE, true);
+-	assert(copy_buff);
++	if (!copy_buff) {
++		/* No DMA memory left for the packet. Report it instead of writing to
++		 * NULL (assert() is compiled out in release builds): lwIP keeps a TCP
++		 * segment that it could not send and sends it again later. */
++		return ESP_ERR_NO_MEM;
++	}
+ 	g_h.funcs->_h_memcpy(copy_buff+H_ESP_PAYLOAD_HEADER_OFFSET, buffer, len);
+ 
+ 	return esp_hosted_tx(ESP_STA_IF, 0, copy_buff, len, H_BUFF_ZEROCOPY, copy_buff, transport_sta_free_cb, 0);
+@@ -281,7 +286,12 @@
+ 
+ 	/*  Prepare transport buffer directly consumable */
+ 	copy_buff = mempool_alloc(((struct mempool*)chan_arr[ESP_AP_IF]->memp), MAX_TRANSPORT_BUFFER_SIZE, true);
+-	assert(copy_buff);
++	if (!copy_buff) {
++		/* No DMA memory left for the packet. Report it instead of writing to
++		 * NULL (assert() is compiled out in release builds): lwIP keeps a TCP
++		 * segment that it could not send and sends it again later. */
++		return ESP_ERR_NO_MEM;
++	}
+ 	g_h.funcs->_h_memcpy(copy_buff+H_ESP_PAYLOAD_HEADER_OFFSET, buffer, len);
+ 
+ 	return esp_hosted_tx(ESP_AP_IF, 0, copy_buff, len, H_BUFF_ZEROCOPY, copy_buff, transport_ap_free_cb, 0);
+diff --git a/host/drivers/transport/sdio/sdio_drv.c b/host/drivers/transport/sdio/sdio_drv.c
+--- a/host/drivers/transport/sdio/sdio_drv.c
++++ b/host/drivers/transport/sdio/sdio_drv.c
+@@ -721,7 +721,8 @@
+ }
+ 
+ // pushes received packet data on to rx queue
+-static esp_err_t sdio_push_pkt_to_queue(uint8_t * rxbuff, uint16_t len, uint16_t offset)
++static esp_err_t sdio_push_pkt_to_queue(uint8_t * rxbuff, uint16_t len, uint16_t offset,
++		void (*free_func)(void* ptr))
+ {
+ 	uint8_t pkt_prio = PRIO_Q_OTHERS;
+ 	struct esp_payload_header *h= NULL;
+@@ -732,7 +733,7 @@
+ 	memset(&buf_handle, 0, sizeof(interface_buffer_handle_t));
+ 
+ 	buf_handle.priv_buffer_handle = rxbuff;
+-	buf_handle.free_buf_handle    = sdio_buffer_free;
++	buf_handle.free_buf_handle    = free_func;
+ 	buf_handle.payload_len        = len;
+ 	buf_handle.if_type            = h->if_type;
+ 	buf_handle.if_num             = h->if_num;
+@@ -800,7 +801,7 @@
+ 		return ESP_FAIL;
+ 	}
+ 
+-	if (sdio_push_pkt_to_queue(buf, len, offset)) {
++	if (sdio_push_pkt_to_queue(buf, len, offset, sdio_buffer_free)) {
+ 		ESP_LOGE(TAG, "Failed to push Rx packet to queue");
+ 		return ESP_FAIL;
+ 	}
+@@ -822,12 +823,16 @@
+ 	uint8_t ** buf = &double_buf.buffer[index].buf;
+ 
+ 	if (len > double_buf.buffer[index].buf_size) {
++		uint8_t * new_buf = (uint8_t *)g_h.funcs->_h_malloc_align(len, HOSTED_MEM_ALIGNMENT_64);
++		if (!new_buf) {
++			// no DMA memory: keep the old buffer, smaller transfers still fit
++			return NULL;
++		}
+ 		if (*buf) {
+ 			// free already allocated memory
+ 			g_h.funcs->_h_free_align(*buf);
+ 		}
+-		*buf = (uint8_t *)g_h.funcs->_h_malloc_align(len, HOSTED_MEM_ALIGNMENT_64);
+-		assert(*buf);
++		*buf = new_buf;
+ 		double_buf.buffer[index].buf_size = len;
+ 		ESP_LOGD(TAG, "buf %d size: %ld", index, double_buf.buffer[index].buf_size);
+ 	}
+@@ -847,6 +852,7 @@
+ 	uint16_t len = 0;
+ 	uint16_t offset = 0;
+ 	uint32_t packet_size;
++	void (*free_func)(void* ptr);
+ 
+ 	// break up the data stream into packets to send to the queue
+ 	do {
+@@ -857,20 +863,29 @@
+ 			/* TODO: Free by caller? */
+ 			return ESP_FAIL;
+ 		}
+-		/* Allocate rx buffer */
+-		pkt_rxbuff = sdio_buffer_alloc(MEMSET_REQUIRED);
+-		assert(pkt_rxbuff);
+-
+ 		packet_size = len + offset;
+ 		if (packet_size > buf_len) {
+ 			ESP_LOGE(TAG, "packet size[%lu]>[%lu] too big for remaining stream data",
+ 					packet_size, buf_len);
+ 			return ESP_FAIL;
+ 		}
+-		memcpy(pkt_rxbuff, buf, packet_size);
++		/* Allocate rx buffer */
++		pkt_rxbuff = sdio_buffer_alloc(MEMSET_REQUIRED);
++		free_func = sdio_buffer_free;
++		if (!pkt_rxbuff) {
++			/* No DMA memory left. This copy does not need it, so use any
++			 * memory there is, such as PSRAM. */
++			pkt_rxbuff = g_h.funcs->_h_malloc(packet_size);
++			free_func = g_h.funcs->_h_free;
++		}
++		if (!pkt_rxbuff) {
++			ESP_LOGD(TAG, "No buffer for a packet from stream, dropped");
++		} else {
++			memcpy(pkt_rxbuff, buf, packet_size);
+ 
+-		if (sdio_push_pkt_to_queue(pkt_rxbuff, len, offset)) {
+-			ESP_LOGI(TAG, "Failed to push a packet to queue from stream");
++			if (sdio_push_pkt_to_queue(pkt_rxbuff, len, offset, free_func)) {
++				ESP_LOGI(TAG, "Failed to push a packet to queue from stream");
++			}
+ 		}
+ 
+ 		// move to the next packet in the stream
+@@ -917,6 +932,7 @@
+ 	uint8_t *rxbuff = NULL;
+ 	int ret;
+ 	uint32_t len_from_slave;
++	uint8_t *drop_buf = NULL;
+ 
+ 	uint32_t data_left;
+ 	uint32_t len_to_read;
+@@ -943,6 +959,8 @@
+ 	reg_buf = g_h.funcs->_h_malloc_align(REG_BUF_LEN, HOSTED_MEM_ALIGNMENT_64);
+ 	assert(reg_buf);
+ #endif
++	drop_buf = g_h.funcs->_h_malloc_align(ESP_BLOCK_SIZE, HOSTED_MEM_ALIGNMENT_64);
++	assert(drop_buf);
+ 
+ 	// display which SDIO mode we are operating in
+ #if H_SDIO_HOST_RX_MODE == H_SDIO_HOST_STREAMING_MODE
+@@ -1040,13 +1058,15 @@
+ 
+ 		/* Allocate rx buffer */
+ 		rxbuff = sdio_rx_get_buffer(len_from_slave);
+-		assert(rxbuff);
+ 
++		/* No DMA memory left for the data: still read it, a block at a time,
++		 * and drop it. Data that is not read puts the host and the slave out
++		 * of step, and the peer sends lost TCP segments again. */
+ 		data_left = len_from_slave;
+-		pos = rxbuff;
++		pos = rxbuff ? rxbuff : drop_buf;
+ 
+ 		do {
+-			len_to_read = data_left;
++			len_to_read = rxbuff ? data_left : H_MIN(data_left, ESP_BLOCK_SIZE);
+ 
+ #if H_SDIO_RX_BLOCK_ONLY_XFER
+ 			/* Extend the transfer length to do block only transfers.
+@@ -1069,7 +1089,8 @@
+ 				break;
+ 			}
+ 			data_left -= len_to_read;
+-			pos += len_to_read;
++			if (rxbuff)
++				pos += len_to_read;
+ 		} while (data_left);
+ 
+ 		SDIO_DRV_UNLOCK();
+@@ -1079,7 +1100,7 @@
+ 		sdio_rx_byte_count += len_from_slave;
+ 		sdio_rx_byte_count = sdio_rx_byte_count % ESP_RX_BYTE_MAX;
+ 
+-		if (unlikely(ret))
++		if (unlikely(ret || !rxbuff))
+ 			continue;
+ 
+ 		if (double_buf.read_index < 0) {
+diff --git a/host/port/esp/freertos/src/port_esp_hosted_host_os.c b/host/port/esp/freertos/src/port_esp_hosted_host_os.c
+--- a/host/port/esp/freertos/src/port_esp_hosted_host_os.c
++++ b/host/port/esp/freertos/src/port_esp_hosted_host_os.c
+@@ -493,6 +493,7 @@
+ 
+ 	if (!*sem_id) {
+ 		ESP_LOGE(TAG, "sem create failed\n");
++		hosted_free(sem_id);
+ 		return NULL;
+ 	}
+ 

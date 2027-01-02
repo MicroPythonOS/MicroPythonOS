@@ -9,6 +9,7 @@ Usage:
     python3 tests/cpython_screen_camera.py
 """
 
+import base64
 import json
 import os
 import sys
@@ -158,7 +159,7 @@ class TestScreenCamera(unittest.TestCase):
     def test_config_roundtrip(self):
         config = cam.CameraConfig(device="/dev/video9", focus=45, auto_focus=False,
                                   exposure=389, auto_exposure=False, wb_temperature=4300,
-                                  gain=49, out_dir="tmp/camtests")
+                                  gain=49, zoom=150, out_dir="tmp/camtests")
         restored = cam.CameraConfig.from_dict(config.to_dict())
         self.assertEqual(restored, config)
         with tempfile.TemporaryDirectory() as tmp:
@@ -189,6 +190,189 @@ class TestScreenCamera(unittest.TestCase):
         for entry in devices:
             self.assertIn("device", entry)
             self.assertIn("name", entry)
+
+    def _two_screen_frame(self, left_ref, right_ref=None, half=(960, 1080)):
+        right_ref = self.reference if right_ref is None else right_ref
+        left = simulate_camera(left_ref, scale=1.6, angle_deg=3.0, sigma=1.0, canvas=half)
+        right = simulate_camera(right_ref, scale=1.6, angle_deg=-3.0, sigma=1.0, canvas=half)
+        return np.hstack([left, right])
+
+    def test_region_aligns_each_screen_in_a_two_screen_frame(self):
+        frame = self._two_screen_frame(self.reference)
+        left = cam.align(self.reference, frame, region=[0, 0, 960, 1080])
+        right = cam.align(self.reference, frame, region=[960, 0, 960, 1080])
+        self.assertIsNotNone(left)
+        self.assertIsNotNone(right)
+        left_center = left.quad.mean(axis=0)
+        right_center = right.quad.mean(axis=0)
+        self.assertLess(left_center[0], 960.0)
+        self.assertGreater(right_center[0], 960.0)
+        self.assertGreaterEqual(left.inliers, 20)
+        self.assertGreaterEqual(right.inliers, 20)
+
+    def test_region_rejects_out_of_bounds(self):
+        frame = np.zeros((100, 200, 3), np.uint8)
+        with self.assertRaises(cam.CameraError):
+            cam.crop_region(frame, [150, 0, 100, 100])
+        with self.assertRaises(cam.CameraError):
+            cam._parse_region("1,2,3")
+        with self.assertRaises(cam.CameraError):
+            cam._parse_region("1,2,0,4")
+
+    def test_measure_region_scores_the_right_screen(self):
+        other = make_reference(seed=99)
+        frame = self._two_screen_frame(self.reference, other)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = cam.CameraConfig(region=[0, 0, 960, 1080], out_dir=tmp,
+                                   thresholds={"min_inliers": 20, "min_ncc_gray": 0.55,
+                                               "min_ncc_gradient": 0.55, "min_eff_px_per_screen_px": 0.70})
+            measured = cam.measure(config=cfg, reference=self.reference, frame=frame,
+                                   label="left", out_dir=tmp)
+            self.assertTrue(measured["ok"], measured.get("failures"))
+            self.assertGreater(measured["ncc_gray"], 0.85)
+            self.assertAlmostEqual(measured["eff_px_per_screen_px"], 1.6, delta=0.25)
+
+    def test_rig_config_and_screen_overrides(self):
+        rig = cam.RigConfig.from_dict({
+            "device": "/dev/video0",
+            "capture_size": "2304x1536",
+            "thresholds": {"min_inliers": 60, "min_ncc_gray": 0.85},
+            "screens": {
+                "fri3d": {"port": "/dev/ttyACM1", "region": [0, 0, 1152, 1536],
+                          "thresholds": {"min_inliers": 20}},
+                "p4": {"port": "/dev/ttyACM0", "region": [1152, 0, 1152, 1536],
+                       "thresholds": {"min_eff_px_per_screen_px": 0.70}},
+            },
+        })
+        self.assertEqual(rig.camera.capture_size, "2304x1536")
+        fri3d = cam.screen_config(rig, "fri3d")
+        self.assertEqual(fri3d.region, [0, 0, 1152, 1536])
+        self.assertEqual(fri3d.thresholds["min_inliers"], 20)
+        self.assertEqual(fri3d.thresholds["min_ncc_gray"], 0.85)
+        self.assertEqual(cam.screen_config(rig, "p4").region, [1152, 0, 1152, 1536])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "rig.json")
+            with open(path, "w") as handle:
+                json.dump(rig.to_dict(), handle)
+            self.assertEqual(cam.load_rig(path).screens, rig.screens)
+        with self.assertRaises(cam.CameraError):
+            cam.RigConfig.from_dict({"screens": {"x": {"bogus": 1}}})
+
+    def test_rig_measure_two_screens_in_one_frame(self):
+        other = make_reference(seed=99)
+        frame = self._two_screen_frame(self.reference, other)
+        rig = cam.RigConfig(
+            camera=cam.CameraConfig(out_dir="unused",
+                                    thresholds={"min_inliers": 20, "min_ncc_gray": 0.55,
+                                                "min_ncc_gradient": 0.55, "min_cell_ncc_min": None,
+                                                "min_eff_px_per_screen_px": 0.70}),
+            screens={
+                "left": {"region": [0, 0, 960, 1080]},
+                "right": {"region": [960, 0, 960, 1080]},
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cam.rig_measure(rig, frame=frame,
+                                     references={"left": self.reference, "right": other},
+                                     out_dir=tmp)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(result["screens"]["left"]["ok"])
+            self.assertTrue(result["screens"]["right"]["ok"])
+            for name in ("left", "right"):
+                self.assertTrue(os.path.isfile(result["screens"][name]["artifacts"]["aligned"]))
+            only_left = cam.rig_measure(rig, frame=frame, references={"left": self.reference},
+                                        out_dir=tmp, screens=["left"])
+            self.assertEqual(list(only_left["screens"]), ["left"])
+
+    def test_rig_measure_three_screens_in_one_frame(self):
+        refs = {
+            "left": self.reference,
+            "center": make_reference(width=240, height=240, seed=77),
+            "right": make_reference(width=400, height=240, seed=99),
+        }
+        panels = []
+        for name, angle in (("left", 3.0), ("center", -2.0), ("right", 2.0)):
+            canvas = (640, 1080)
+            panels.append(simulate_camera(refs[name], scale=1.2, angle_deg=angle, sigma=1.0,
+                                          canvas=canvas))
+        frame = np.hstack(panels)
+        rig = cam.RigConfig(
+            camera=cam.CameraConfig(out_dir="unused",
+                                    thresholds={"min_inliers": 20, "min_ncc_gray": 0.55,
+                                                "min_ncc_gradient": 0.55, "min_cell_ncc_min": None,
+                                                "min_eff_px_per_screen_px": 0.70}),
+            screens={
+                "left": {"region": [0, 0, 640, 1080]},
+                "center": {"region": [640, 0, 640, 1080]},
+                "right": {"region": [1280, 0, 640, 1080]},
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cam.rig_measure(rig, frame=frame, references=refs, out_dir=tmp)
+            self.assertTrue(result["ok"], result)
+            for name in ("left", "center", "right"):
+                self.assertTrue(result["screens"][name]["ok"], result["screens"][name])
+                self.assertTrue(os.path.isfile(result["screens"][name]["artifacts"]["aligned"]))
+
+    def test_rig_measure_reports_dark_screen_per_screen(self):
+        frame = self._two_screen_frame(self.reference)
+        frame[:, 960:] = 20
+        rig = cam.RigConfig(
+            camera=cam.CameraConfig(thresholds={"min_inliers": 20, "min_ncc_gray": 0.55,
+                                                "min_ncc_gradient": 0.55, "min_cell_ncc_min": None,
+                                                "min_eff_px_per_screen_px": 0.70}),
+            screens={
+                "left": {"region": [0, 0, 960, 1080]},
+                "right": {"region": [960, 0, 960, 1080]},
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cam.rig_measure(rig, frame=frame, references={"left": self.reference,
+                                                                  "right": self.reference},
+                                     out_dir=tmp)
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["screens"]["left"]["ok"])
+            self.assertFalse(result["screens"]["right"]["ok"])
+            self.assertIn("error", result["screens"]["right"])
+
+
+class TestScreenAwake(unittest.TestCase):
+
+    def test_wake_lock_code_wakes_acquires_and_releases(self):
+        calls = []
+
+        class FakeController:
+            def exec(self, code, timeout=10):
+                calls.append(code)
+                return b""
+
+        cam._set_screen_awake(FakeController(), True)
+        cam._set_screen_awake(FakeController(), False)
+        self.assertIn("PowerManager.wake()", calls[0])
+        self.assertIn("acquire_wake_lock", calls[0])
+        self.assertIn("release_wake_lock", calls[1])
+
+
+class TestReadRemoteBytes(unittest.TestCase):
+
+    def test_retries_corrupt_and_short_chunks(self):
+        class FakeController:
+            def __init__(self):
+                self.outputs = [
+                    b"MPOSB64QmFkIQ\n",  # corrupt padding
+                    b"MPOSB64YWJj\n",     # short chunk (3 of 4 bytes)
+                    b"MPOSB64YWJjZA==\n",
+                    b"MPOSB64ZWZnaA==\n",
+                ]
+                self.calls = 0
+
+            def exec(self, code, timeout=120):
+                self.calls += 1
+                return self.outputs.pop(0)
+
+        controller = FakeController()
+        self.assertEqual(cam._read_remote_bytes(controller, "/x", 8, chunk_size=4), b"abcdefgh")
+        self.assertEqual(controller.calls, 4)
 
 
 if __name__ == "__main__":

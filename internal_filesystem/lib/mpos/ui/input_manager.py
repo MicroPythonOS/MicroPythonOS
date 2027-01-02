@@ -22,6 +22,12 @@ class InputManager:
     
     _registered_indevs = []  # List of registered input devices
 
+    # The keys the board's buttons and keypads can send, as declared by the
+    # board that registered them. None until a board declares anything: an app
+    # then keeps its default key map, because it cannot tell which button a
+    # board has.
+    _button_keys = None
+
     _has_haptic_feedback = False
 
     _back_screen_disabled = False
@@ -49,16 +55,36 @@ class InputManager:
 
     
     @classmethod
-    def register_indev(cls, indev):
+    def register_indev(cls, indev, button_keys=None):
         """
         Register an input device for later querying.
         Called by board initialization code.
         
         Parameters:
         - indev: LVGL input device object
+        - button_keys: the keys this device's buttons send, when the board can
+          say. A game uses it to pick a control from what the hardware offers
+          instead of assuming a badge layout.
         """
         if indev and indev not in cls._registered_indevs:
             cls._registered_indevs.append(indev)
+        if button_keys is not None:
+            keys = cls._button_keys or ()
+            for key in button_keys:
+                if key not in keys:
+                    keys = keys + (key,)
+            cls._button_keys = keys
+
+    @classmethod
+    def button_keys(cls):
+        """The keys the board's buttons can send, or None when undeclared.
+
+        Every board that has a keypad registers its buttons' keys, so a game
+        can ask "does this pad have a fire button?" instead of mapping one
+        board's letters onto another's. A board that registered nothing keeps
+        the old meaning: unknown, so the app does not change its controls.
+        """
+        return cls._button_keys
     
     @classmethod
     def unregister_indev(cls, indev):

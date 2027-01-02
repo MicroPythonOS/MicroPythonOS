@@ -7,6 +7,7 @@ progress, and the badge's joystick and buttons must send the action pad's own
 engine keys. The engine's own menu (START) is the way out.
 """
 
+import logging
 import os
 import sys
 import time
@@ -81,6 +82,10 @@ class TestDuke3DButtons(unittest.TestCase):
         self.engine = _FakeEngine()
         self.activity.engine = self.engine
         self.activity.holds = KeyHolds(self.activity.key)
+        self._real_button_keys = InputManager._button_keys
+
+    def tearDown(self):
+        InputManager._button_keys = self._real_button_keys
 
     def _code_for(self, key):
         self.activity.holds.release_all()
@@ -113,6 +118,31 @@ class TestDuke3DButtons(unittest.TestCase):
                           (ord("Y"), duke3d.KEY_USE)):
             self.assertEqual(self._code_for(key), [(code, True)],
                              "wrong engine key for %r" % (key,))
+
+    def test_a_one_button_pad_fires_with_its_only_button(self):
+        # A pad with no Enter (a two-button LilyGo, an Escape-only board) has
+        # no trigger of its own, so the remaining button fires; the touch pad
+        # still has the menu and the weapons.
+        InputManager._button_keys = (lv.KEY.NEXT, lv.KEY.PREV, lv.KEY.ESC)
+        self.assertEqual(self._code_for(lv.KEY.ESC), [(duke3d.KEY_FIRE, True)])
+
+    def test_a_badge_keeps_escape_as_the_pads_crouch(self):
+        # The fri3d badges declare Enter, which already fires, so their X
+        # (which arrives as ESC) keeps the action pad's crouch meaning.
+        InputManager._button_keys = (lv.KEY.ENTER, lv.KEY.ESC, ord("B"))
+        self.activity.touch_pad = True
+        self.assertEqual(self._code_for(lv.KEY.ESC), [(duke3d.KEY_CROUCH, True)])
+
+    def test_a_thumb_and_the_trigger_button_hold_fire_together(self):
+        # Both sources go through KeyHolds: lifting the thumb must not release
+        # the trigger the player is still holding (and vice versa).
+        self.activity._touch_key(duke3d.KEY_FIRE, True)
+        self.activity.on_key_event(lv.KEY.ENTER)
+        self.assertEqual(self.engine.keys, [(duke3d.KEY_FIRE, True)])
+
+        self.activity._touch_key(duke3d.KEY_FIRE, False)
+        self.assertFalse((duke3d.KEY_FIRE, False) in self.engine.keys)
+        self.assertTrue(self.activity.holds.is_held(duke3d.KEY_FIRE))
 
     def test_a_keyboard_escape_opens_the_menu_instead_of_crouching(self):
         # On a keyboard Esc is what a player reaches for, and the pad's X (the
@@ -426,6 +456,68 @@ class TestDuke3DControlsOverlay(unittest.TestCase):
         activity.on_key_event(lv.KEY.UP)
         self.assertFalse(activity._controls.visible,
                          "a key press should dismiss the list")
+
+
+class _LogCapture(logging.Handler):
+    """Keep (level, message) per record: MicroPython reuses one LogRecord."""
+
+    def __init__(self):
+        logging.Handler.__init__(self)
+        self.records = []
+
+    def emit(self, record):
+        self.records.append((record.levelno, record.message))
+
+
+class _LogEngine(duke3d._CoreEngine):
+    """The engine's log rule without booting a core."""
+
+    def __init__(self):
+        self._stack_query = None
+
+
+class TestDuke3DCoreLog(unittest.TestCase):
+    """The engine's log goes into the RAM log; only a fatal line hits the UART.
+
+    The core's callback carries text and nothing else, so the app decides the
+    level. A frame profile line is routine; the core's own fatal marker means
+    the line just before it is the reason the game stopped.
+    """
+
+    def setUp(self):
+        self.engine = _LogEngine()
+        self.capture = _LogCapture()
+        duke3d.logger.addHandler(self.capture)
+        self.saved_level = duke3d.logger.level
+        duke3d.logger.setLevel(logging.INFO)
+
+    def tearDown(self):
+        duke3d.logger.handlers.remove(self.capture)
+        duke3d.logger.setLevel(self.saved_level)
+
+    def test_a_frame_profile_line_stays_in_the_ram_log(self):
+        self.engine._log("duke: 123 frames in 5019 ms (24.5 fps), fail 0")
+        self.assertEqual(len(self.capture.records), 1)
+        level, message = self.capture.records[0]
+        self.assertEqual(level, logging.INFO)
+        self.assertEqual(message,
+                         "duke3d: duke: 123 frames in 5019 ms (24.5 fps), fail 0")
+
+    def test_the_reason_before_the_fatal_marker_reaches_the_uart(self):
+        self.engine._log("RG_PANIC: cannot allocate 64 KB for a tile")
+        self.engine._log("core: a fatal error ended the frame")
+        level, message = self.capture.records[-1]
+        self.assertEqual(level, logging.ERROR)
+        self.assertTrue("cannot allocate 64 KB for a tile" in message,
+                        "the reason the core died must travel with the marker")
+
+    def test_an_assertion_is_an_error(self):
+        self.engine._log("assert failed: game.c:12: p > 0")
+        self.assertEqual(self.capture.records[-1][0], logging.ERROR)
+
+    def test_the_yield_sentinel_never_reaches_the_log(self):
+        self.engine._log("\x01yield")
+        self.assertEqual(self.capture.records, [])
 
 
 if __name__ == "__main__":

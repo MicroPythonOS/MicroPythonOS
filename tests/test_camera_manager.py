@@ -47,6 +47,19 @@ class TestCameraClass(unittest.TestCase):
         )
         self.assertFalse(cam.get_default_vflip())
 
+    def test_camera_default_resolution_is_none(self):
+        cam = CameraManager.Camera(
+            lens_facing=CameraManager.CameraCharacteristics.LENS_FACING_FRONT
+        )
+        self.assertIsNone(cam.get_default_resolution())
+
+    def test_camera_default_resolution(self):
+        cam = CameraManager.Camera(
+            lens_facing=CameraManager.CameraCharacteristics.LENS_FACING_BACK,
+            default_resolution=(480, 480)
+        )
+        self.assertEqual(cam.get_default_resolution(), (480, 480))
+
     def test_camera_repr(self):
         """Test Camera __repr__ method."""
         cam = CameraManager.Camera(

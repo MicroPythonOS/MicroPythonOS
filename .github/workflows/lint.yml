@@ -33,3 +33,13 @@ jobs:
 
       - name: Run D-Shell host regressions
         run: make test-d-shell-host
+
+      - name: Run LilyGO T-Deck host regressions
+        run: make test-lilygo-t-deck-host
+
+      - name: Run board detection host tests
+        run: make test-board-detection-host
+      - name: Run AXP2101 driver host test
+        run: make test-axp2101-host
+      - name: Run SX1262 LoRa driver host regressions
+        run: make test-sx1262-host

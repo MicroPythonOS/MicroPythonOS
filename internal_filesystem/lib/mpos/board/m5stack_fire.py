@@ -176,6 +176,7 @@ indev.set_group(group) # is this needed? maybe better to move the default group 
 disp = lv.display_get_default()  # NOQA
 indev.set_display(disp)  # different from display
 indev.enable(True)  # NOQA
-InputManager.register_indev(indev)
+InputManager.register_indev(indev, button_keys=(
+    lv.KEY.ESC, lv.KEY.PREV, lv.KEY.ENTER, lv.KEY.NEXT))
 
 if __debug__: logger.debug("m5stack_fire.py finished")

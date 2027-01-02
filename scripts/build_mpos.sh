@@ -46,6 +46,20 @@ apply_patch() {
 		echo "Patch $2 already applied, skipping."
 	else
 		echo "FATAL: patch $2 does not apply in $1" >&2
+		# A checkout that built this target before still has the previous
+		# version of a patch that was updated in the repo, so neither direction
+		# matches. Name the files to restore, otherwise the failure reads as a
+		# broken patch file.
+		_patch_files=$(grep '^+++ b/' "$2" 2>/dev/null | sed 's|^+++ b/||' | tr '\n' ' ')
+		_patch_files=${_patch_files% }
+		if git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+			echo "If an older version of this patch is already applied there, restore the files it touches and build again (this discards local edits to them):" >&2
+			if [ -n "$_patch_files" ]; then
+				echo "  git -C $1 checkout -- $_patch_files" >&2
+			else
+				echo "  git -C $1 checkout -- ." >&2
+			fi
+		fi
 		exit 1
 	fi
 }
@@ -86,6 +100,11 @@ reset_web_port_changes() {
 }
 
 target="$1"
+p4_rev3=0
+if [ "$target" == "esp32p4-rev3" ]; then
+	target=esp32p4
+	p4_rev3=1
+fi
 buildtype="$2"
 
 # USB host support is opt-in and ESP32-S3-only (needs USB OTG):
@@ -124,6 +143,7 @@ if [ -z "$target" ]; then
     echo "Example: $0 esp32s3 --usb (USB host support: display adapters + HID, ESP32-S3 USB host)"
     echo "Example: $0 esp32s3 --no-preload-fs (firmware-only image, no preloaded apps/sample media)"
     echo "Example: $0 esp32p4 (ESP32-P4 + ESP32-C6 Wi-Fi co-processor, e.g. Waveshare ESP32-P4-WIFI6-Touch-LCD boards)"
+    echo "Example: $0 esp32p4-rev3 (the same boards with an ESP32-P4 of chip revision v3.x, which cannot run the esp32p4 image)"
     echo "Example: $0 unphone"
     echo "Example: $0 lilygo_t4"
     echo "Example: $0 clean"
@@ -197,6 +217,17 @@ if ! grep esp_new_jpeg "$idfile"; then
     version: "*"' >> "$idfile"
 else
 	echo "No need to add esp_new_jpeg to $idfile"
+fi
+
+echo "Check need to add esp_video to $idfile"
+if ! grep esp_video "$idfile"; then
+	echo "Adding esp_video to $idfile"
+        echo '  espressif/esp_video:
+    rules:
+      - if: "target == esp32p4"
+    version: "2.6.0"' >> "$idfile"
+else
+	echo "No need to add esp_video to $idfile"
 fi
 
 echo "Resulting $idfile file:"
@@ -275,6 +306,12 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 echo "Applying 24 KiB MicroPython task stack patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_task_stack_24k.patch
 
+# On the ESP32-P4 the native games run on the MicroPython task itself (the
+# ESP32-S3 gives them the core's 48 KiB worker task), and Duke's deepest path
+# needs about 38 KiB, so the P4 board gets 48 KiB.
+echo "Applying 48 KiB MicroPython task stack patch for ESP32-P4..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_task_stack_48k_p4.patch
+
 # A native module's BSS/rodata has to be addressable with 32 bits for engines
 # that keep pointers in 32-bit words (Duke3D's Build renderer). On x86_64 the
 # unix port maps it below 4 GB and falls back to the heap when that fails.
@@ -285,6 +322,8 @@ apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patch
 # R_XTENSA_32 addends must be honoured (e.g. newlib _ctype_+1).
 echo "Applying Xtensa mpy_ld GOT fixes..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_xtensa_got.patch
+echo "Applying RISC-V mpy_ld .srodata support..."
+apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/mpy_ld_riscv_srodata.patch
 
 echo "Applying lvgl_micropython/lib/lvgl bmp scaling fix patch..."
 apply_patch "$codebasedir"/lvgl_micropython/lib/lvgl "$codebasedir"/lvgl_micropython/lib_lvgl_lv_bmp.c.patch
@@ -335,6 +374,23 @@ if [ -f "$_tinyusb_dwc2" ]; then
 	apply_patch "$_tinyusb_dir" "$codebasedir"/patches/tinyusb_isr_double_free.patch
 else
 	echo "tinyusb component not fetched yet; if the ESP32 build fetches it, the ISR patch is applied after that build and the firmware is built again."
+fi
+
+# ESP32-P4: esp_hosted queues a reply that arrives after its request timed
+# out, and the next request takes it as its own, so from then on every
+# request gets the reply of the one before it until the board restarts (seen
+# when Bluetooth asks the C6 for its version during a Wi-Fi scan). The
+# component is fetched at build time, like tinyusb above.
+_esp_hosted_dir="$codebasedir"/lvgl_micropython/lib/micropython/ports/esp32/managed_components/espressif__esp_hosted
+_esp_hosted_rpc="$_esp_hosted_dir"/host/drivers/rpc/core/rpc_core.c
+if [ -f "$_esp_hosted_rpc" ]; then
+	echo "Applying esp_hosted late RPC reply patch..."
+	apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch
+	# Also: without internal RAM for a Wi-Fi packet or a request to the C6,
+	# it writes to NULL, loses step with the C6 or waits forever. Apply this
+	# one second, both patches change rpc_core.c.
+	echo "Applying esp_hosted no DMA memory patch..."
+	apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_no_dma_memory.patch
 fi
 
 # Fast emoji rendering: bake a codepoint range filter into lv_imgfont so
@@ -447,6 +503,54 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	echo "Applying MicroPython PSRAM native-exec loader patch..."
 	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_psram_native_exec.patch
 
+	# ESP32-P4: the MIPI-CSI camera controls its sensor over the I2C bus that
+	# touch and the audio codec share, through ESP-IDF's i2c_master driver, so
+	# machine.I2C has to be built on i2c_master too. That is a property of the
+	# board, not of the camera module.
+	echo "Applying MicroPython ESP32-P4 new I2C driver patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_p4_new_i2c_driver.patch
+
+	# ESP32-P4: from esp_hosted 2.5.2 on, the ESP32-C6 co-processor keeps its
+	# Bluetooth controller off until the host turns it on, which MicroPython
+	# never does, so bluetooth.BLE().active(True) timed out. The patch turns
+	# it on when the C6 firmware is 2.5.2 or newer. Only compiled in when
+	# CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE is set (C6_WIFI variant).
+	echo "Applying MicroPython esp_hosted Bluetooth controller patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_hosted_bt_controller.patch
+	# bluetooth.BLE().active(True) raises OSError instead of crashing the
+	# board when ESP-IDF's nimble_port_init() fails (e.g. ESP_ERR_NO_MEM with
+	# little internal RAM left). Backport of MicroPython b3d88cf210 (v1.28),
+	# with the check widened from "< 0" to "!= 0": most esp_err_t codes,
+	# ESP_ERR_NO_MEM included, are positive.
+	echo "Applying MicroPython NimBLE init error patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_init_error.patch
+	echo "Applying MicroPython NimBLE start timeout teardown patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_start_timeout_teardown.patch
+	echo "Applying MicroPython NimBLE static-state patch (needed with ESP-IDF 5.5.5)..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_nimble_static_state.patch
+
+	# The TLS handshake held the GIL during its public key operations, so no
+	# other Python thread ran for up to 0.3 s (1.3 s with a certificate
+	# check) and playing audio dropped out. See issue #418.
+	echo "Applying MicroPython TLS handshake without GIL patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_tls_handshake_without_gil.patch
+
+	# The Fri3d badge app slot is fixed at 3.5 MiB by the partition table
+	# those boards share. ESP-IDF 5.5.5 plus the builtin apps leave no room
+	# for the btree module (~21 KiB), and nothing in the OS or its apps uses
+	# it (the web port disables it too), so the ESP32-S3 board does not build
+	# it.
+	echo "Applying MicroPython ESP32-S3 no-btree patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32s3_no_btree.patch
+	# The classic ESP32 app slots are fixed as well, and have no room for it.
+	echo "Applying MicroPython ESP32 no-btree patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32_no_btree.patch
+
+	# A blocking machine.I2S write held the GIL until its audio had played, up
+	# to half a second at a time, so the screen froze while a sound played.
+	echo "Applying MicroPython I2S write without GIL patch..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_esp32_i2s_write_without_gil.patch
+
 	partition_size=3670016 # 3.5MiB is enough and is the maximum for the Fri3d 2024/2026 devices due to the partition table
 	flash_size="16"
 	otasupport="--ota"
@@ -489,7 +593,13 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		# builds a v3-only image and overrides MicroPython's own
 		# CONFIG_ESP32P4_REV_MIN_0=y (sdkconfig.p4). ESP-IDF 5.5.1 does not
 		# have the option yet, so it is ignored there.
-		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
+		p4_revision_configs="CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
+		if [ "$p4_rev3" == "1" ]; then
+			echo "Building the esp32p4 image for chip revision v3.x (v3.0 to v3.99)"
+			p4_revision_configs="CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n CONFIG_ESP32P4_REV_MIN_300=y"
+		fi
+		extra_configs="CONFIG_IDF_EXPERIMENTAL_FEATURES=y CONFIG_SPIRAM_SPEED_200M=y CONFIG_CACHE_L2_CACHE_256KB=y CONFIG_CACHE_L2_CACHE_LINE_128B=y CONFIG_SPIRAM_XIP_FROM_PSRAM=y $p4_revision_configs"
+		extra_configs="$extra_configs CONFIG_CAMERA_OV5647=y CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y CONFIG_ESP_VIDEO_ENABLE_DVP_VIDEO_DEVICE=n USER_C_MODULE=$codebasedir/c_mpos/csicam/micropython.cmake"
 	else # esp32s3 or unphone
         if [ "$target" == "unphone" ]; then
             flash_size="8"
@@ -504,6 +614,9 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
         #extra_configs="$extra_configs --py-freertos"
         # Enable UART based REPL, in addition to the USB-CDC or JTAG REPL. Can be disabled with esp.uart_repl(False)
         extra_configs="$extra_configs --enable-uart-repl=y"
+        if [ "$target" == "esp32s3" ]; then
+            extra_configs="$extra_configs CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y"
+        fi
         if [ "$usbhost" == "1" ]; then
             # USB host (needs the adapter behind a USB hub to
             # enumerate: explicit IDF usb_host external-hub support, off by
@@ -535,7 +648,7 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 
 	# Partition table used for the final flash image (the builder's generated
 	# table pads the preamble and puts ota_0 at 0x20000; partitions/ keeps the
-	# badge's compact layout and the 7 MB filesystem). The app and OTA images
+	# badge's compact layout and the ~9 MB filesystem). The app and OTA images
 	# are partition-offset independent, so building with the generated table
 	# and merging with ours is safe.
 	partition_csv=""
@@ -551,6 +664,9 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 		esac
 	fi
 
+	# Leave test-only mocks out of the firmware image to keep the fixed app
+	# slots within budget; the test runner stages them on the device.
+	export MPOS_LEAN_FROZEN=1
 	manifest=$(readlink -f "$codebasedir"/manifests/manifest.py)
 	frozenmanifest="FROZEN_MANIFEST=$manifest" # Comment this out if you want to make a build without any frozen files, just an empty MicroPython + whatever files you have on the internal storage
 	echo "Note that you can also prevent the builtin filesystem from being mounted by umounting it and creating a builtin/ folder."
@@ -625,10 +741,27 @@ if [ "$target" == "esp32" -o "$target" == "esp32s3" -o "$target" == "unphone" -o
 	# the patch isn't in the component now, apply it (apply_patch stops the
 	# build if it doesn't fit) and build again, so the firmware has it
 	# (#352). --force keeps patch from asking whether to apply it forward.
+	_build_again=0
 	if [ $build_status -eq 0 ] && [ -f "$_tinyusb_dwc2" ] &&
 		! patch -p1 --reverse --force --dry-run -d "$_tinyusb_dir" < "$codebasedir"/patches/tinyusb_isr_double_free.patch >/dev/null 2>&1; then
 		echo "Applying tinyusb ISR double-free patch to the fetched component and building again..."
 		apply_patch "$_tinyusb_dir" "$codebasedir"/patches/tinyusb_isr_double_free.patch
+		_build_again=1
+	fi
+	# Same for the esp_hosted component that the ESP32-P4 build fetches.
+	if [ $build_status -eq 0 ] && [ -f "$_esp_hosted_rpc" ] &&
+		! patch -p1 --reverse --force --dry-run -d "$_esp_hosted_dir" < "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch >/dev/null 2>&1; then
+		echo "Applying esp_hosted late RPC reply patch to the fetched component and building again..."
+		apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_late_rpc_reply.patch
+		_build_again=1
+	fi
+	if [ $build_status -eq 0 ] && [ -f "$_esp_hosted_rpc" ] &&
+		! patch -p1 --reverse --force --dry-run -d "$_esp_hosted_dir" < "$codebasedir"/patches/esp_hosted_no_dma_memory.patch >/dev/null 2>&1; then
+		echo "Applying esp_hosted no DMA memory patch to the fetched component and building again..."
+		apply_patch "$_esp_hosted_dir" "$codebasedir"/patches/esp_hosted_no_dma_memory.patch
+		_build_again=1
+	fi
+	if [ $_build_again -eq 1 ]; then
 		esp32_make
 		build_status=$?
 	fi
@@ -794,6 +927,13 @@ elif [ "$target" == "unix" -o "$target" == "macOS" ]; then
 	# was measured unusable: config-parser spin, exclusive card access).
 	echo "Applying lvgl_micropython unix dynamic-link patch..."
 	apply_patch "$codebasedir"/lvgl_micropython "$codebasedir"/patches/unix_desktop_dynamic.patch
+
+	# select.poll() crashed the desktop binary when a 5th socket was polled
+	# together with an object that has no file descriptor, such as a TLS socket.
+	# Only the unix port compiles this code (it keeps file descriptors in an
+	# array for the system's poll()); ESP32 builds don't have it.
+	echo "Applying unix poll patch for objects without a file descriptor..."
+	apply_patch "$codebasedir"/lvgl_micropython/lib/micropython "$codebasedir"/patches/micropython_poll_objects_without_fd.patch
 
 	# If it's still running, kill it, otherwise "text file busy"
 	pkill -9 -f /lvgl_micropy_unix

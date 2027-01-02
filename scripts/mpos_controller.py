@@ -257,12 +257,18 @@ for _k in list(globals().keys()):
     code += test_content + "\n"
     code += """\
 suite = unittest.TestSuite()
+_uncollected = []
 for _k in dir():
     _v = globals()[_k]
     if isinstance(_v, type):
         try:
             if issubclass(_v, unittest.TestCase):
                 suite.addTest(_v)
+            else:
+                for _a in dir(_v):
+                    if _a.startswith("test") and callable(getattr(_v, _a)):
+                        _uncollected.append(_k)
+                        break
         except Exception:
             pass
 """
@@ -270,8 +276,11 @@ for _k in dir():
     code += "    print('TEST WAS A FAILURE')\n"
     code += "else:\n"
     code += "    result = unittest.TextTestRunner().run(suite)\n"
-    code += ("    print('TEST WAS A SUCCESS' if result.wasSuccessful() "
-             "else 'TEST WAS A FAILURE')\n")
+    code += ("    if result.testsRun == 0 and _uncollected:\n"
+             "        print('MPOS_TEST_RUNNER FATAL: test classes not collected as "
+             "unittest.TestCase: %s' % _uncollected)\n"
+             "    print('TEST WAS A SUCCESS' if result.wasSuccessful() and "
+             "(result.testsRun or not _uncollected) else 'TEST WAS A FAILURE')\n")
     return code
 
 
@@ -347,9 +356,24 @@ def _build_import_runner_code(tests_dir=None, coverage=False, coverage_paths=Non
     code += "    else:\n"
     code += "        sys.modules.pop('_runner_test', None)\n"
     code += "        import _runner_test as _test_mod\n"
+    code += ("        _uncollected = []\n"
+             "        for _k in dir(_test_mod):\n"
+             "            _v = getattr(_test_mod, _k)\n"
+             "            if isinstance(_v, type):\n"
+             "                try:\n"
+             "                    if not issubclass(_v, unittest.TestCase):\n"
+             "                        for _a in dir(_v):\n"
+             "                            if _a.startswith('test') and callable(getattr(_v, _a)):\n"
+             "                                _uncollected.append(_k)\n"
+             "                                break\n"
+             "                except Exception:\n"
+             "                    pass\n")
     code += "        result = unittest.main(module=_test_mod)\n"
-    code += ("        print('TEST WAS A SUCCESS' if result.wasSuccessful() "
-             "else 'TEST WAS A FAILURE')\n")
+    code += ("        if result.testsRun == 0 and _uncollected:\n"
+             "            print('MPOS_TEST_RUNNER FATAL: test classes not collected as "
+             "unittest.TestCase: %s' % _uncollected)\n"
+             "        print('TEST WAS A SUCCESS' if result.wasSuccessful() and "
+             "(result.testsRun or not _uncollected) else 'TEST WAS A FAILURE')\n")
     if coverage:
         code += ("    _cov_rpt = {}\n"
                  "    try:\n"
@@ -1105,7 +1129,8 @@ class ProcessBackend:
         with open(path, "rb") as f:
             return f.read()
 
-    def write_remote_file(self, path, data, progress=None):
+    def write_remote_file(self, path, data, progress=None, stop_tasks=False,
+                          stream=False):
         import base64
         chunk_size = 1024
         payload = bytes(data)
@@ -1523,6 +1548,143 @@ class SerialBackend:
         _os.unlink(tmppath)
         return data
 
+    def _mpremote_exec(self, code, timeout=120):
+        """Run one line through mpremote, with its own connection."""
+        result = subprocess.run(
+            _mpremote_cmd(self.port, "exec", code),
+            capture_output=True, timeout=timeout)
+        if result.returncode != 0:
+            message = result.stderr.decode("utf-8", "replace").strip()
+            raise OSError(message or "mpremote exec failed")
+        return result.stdout
+
+    def _write_b64_chunks_stopped(self, encoded, path, progress):
+        """Copy the base64 in a session that first halts the OS's tasks.
+
+        Call :meth:`write_remote_file` with ``stop_tasks=True`` instead of
+        this directly. Returns None when the whole file arrived, or the reason
+        it did not.
+        """
+        import re
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix=".b64", delete=False) as tmp:
+            tmp.write(encoded.encode("ascii"))
+            tmp_path = tmp.name
+        try:
+            # One invocation per step: a command chained after the stop in the
+            # same mpremote session loses the raw-REPL handshake.
+            self._mpremote_exec("import mpos; mpos.TaskManager.stop()",
+                                timeout=60)
+            if progress is not None:
+                progress(0, len(encoded))
+            result = subprocess.run(
+                _mpremote_cmd(self.port, "cp", tmp_path,
+                              ":{}".format(path)),
+                capture_output=True, timeout=1800)
+            if result.returncode != 0:
+                message = result.stderr.decode("utf-8", "replace").strip()
+                return message or "mpremote exited with {}".format(
+                    result.returncode)
+            out = self._mpremote_exec(
+                "import os; print('BSIZE', os.stat({!r})[6])".format(path),
+                timeout=120)
+            match = re.search(rb"BSIZE (\d+)", out)
+            if match is None:
+                return "the device did not report the file size"
+            arrived = int(match.group(1))
+            if arrived != len(encoded):
+                return "the device stored {} of {} bytes".format(
+                    arrived, len(encoded))
+            if progress is not None:
+                progress(len(encoded), len(encoded))
+            return None
+        except OSError as e:
+            return str(e)
+        finally:
+            os.unlink(tmp_path)
+
+    def _write_streamed_stopped(self, raw, path, progress):
+        """Append ``raw`` to ``path`` in parts, for a small filesystem.
+
+        Each part is base64 on flash next to the growing target and is removed
+        once appended, so storage peaks at one part plus the target instead of
+        the base64 text plus the target. No gzip: the target is usually an
+        archive that is already compressed, and a gzip member cannot be
+        appended part by part.
+
+        Returns ``(error, stdout)``; stdout carries the WROTE line that the
+        caller verifies like the decoded path's.
+        """
+        import base64
+        import tempfile
+
+        # A multiple of 3, so every part's base64 ends on a whole quantum and
+        # decodes on its own.
+        chunk_size = (192 * 1024) // 3 * 3
+        chunks = [raw[i:i + chunk_size] for i in range(0, len(raw), chunk_size)]
+        temp_paths = []
+        try:
+            # One invocation per step. TaskManager.stop() ends the asyncio
+            # REPL, and a command chained after it in the same mpremote
+            # session loses the raw-REPL handshake ("could not complete raw
+            # paste"); a fresh connection is clean, and does not boot the OS
+            # again as long as the port open leaves the control lines alone.
+            self._mpremote_exec("import mpos; mpos.TaskManager.stop()",
+                                timeout=60)
+            self._mpremote_exec("open({!r}, 'wb').close()".format(path),
+                                timeout=60)
+            done = 0
+            for index, chunk in enumerate(chunks):
+                part_path = "/_mpos_part{}".format(index)
+                with tempfile.NamedTemporaryFile(
+                        suffix=".b64", delete=False) as tmp:
+                    tmp.write(base64.b64encode(chunk))
+                    tmp_path = tmp.name
+                temp_paths.append(tmp_path)
+                result = subprocess.run(
+                    _mpremote_cmd(self.port, "fs", "cp", tmp_path,
+                                  ":{}".format(part_path)),
+                    capture_output=True, timeout=900)
+                if result.returncode != 0:
+                    message = result.stderr.decode(
+                        "utf-8", "replace").strip()
+                    return (message or "mpremote exited with {}".format(
+                        result.returncode)), b""
+                self._mpremote_exec(
+                    "import os, ubinascii\n"
+                    "_p = {part!r}\n"
+                    "_d = ubinascii.a2b_base64(open(_p, 'rb').read())\n"
+                    "_f = open({path!r}, 'ab')\n"
+                    "_f.write(_d)\n"
+                    "_f.close()\n"
+                    "del _d\n"
+                    "os.remove(_p)\n".format(part=part_path, path=path),
+                    timeout=300)
+                done += len(chunk)
+                if progress is not None:
+                    progress(done, len(raw))
+            check = (
+                "import binascii\n"
+                "_s = 0\n"
+                "_c = 0\n"
+                "_f = open({!r}, 'rb')\n"
+                "while True:\n"
+                "    _b = _f.read(16384)\n"
+                "    if not _b:\n"
+                "        break\n"
+                "    _s += len(_b)\n"
+                "    _c = binascii.crc32(_b, _c)\n"
+                "_f.close()\n"
+                "print('WROTE', _s, '%08x' % (_c & 0xffffffff))\n"
+            ).format(path)
+            return None, self._mpremote_exec(check, timeout=600)
+        except OSError as e:
+            return str(e), b""
+        finally:
+            for temp_path in temp_paths:
+                os.unlink(temp_path)
+
     def _write_b64_chunks(self, encoded, path, progress):
         """Put the base64 text on the device and check that all of it arrived.
 
@@ -1532,6 +1694,11 @@ class SerialBackend:
         caller waits out the exec timeout), while mpremote's own raw-REPL
         writer has carried a megabyte of base64 over this link. A short copy
         is retried once; the size check is what catches it.
+
+        Returns None when the whole file arrived, or the reason it did not.
+        mpremote's own message is carried through: a bare "did not accept all
+        bytes" hides whether the port was busy, the paste lost an ack, or the
+        filesystem was full.
         """
         import re
         import tempfile
@@ -1540,25 +1707,35 @@ class SerialBackend:
             tmp.write(encoded.encode("ascii"))
             tmp_path = tmp.name
         try:
+            match = None
             for attempt in (0, 1):
                 if progress is not None:
                     progress(0, len(encoded))
-                subprocess.run(
+                result = subprocess.run(
                     _mpremote_cmd(self.port, "cp", tmp_path,
                                   ":{}".format(path)),
                     capture_output=True, timeout=900)
+                if result.returncode != 0:
+                    message = result.stderr.decode("utf-8", "replace").strip()
+                    if not message:
+                        message = "mpremote exited with {}".format(
+                            result.returncode)
+                    return message
                 out = self.exec(
                     "import os; print('BSIZE', os.stat({!r})[6])".format(path))
                 match = re.search(rb"BSIZE (\d+)", out)
                 if match is not None and int(match.group(1)) == len(encoded):
                     if progress is not None:
                         progress(len(encoded), len(encoded))
-                    return True
+                    return None
+            arrived = int(match.group(1)) if match is not None else 0
+            return "the device stored {} of {} bytes".format(
+                arrived, len(encoded))
         finally:
             os.unlink(tmp_path)
-        return False
 
-    def write_remote_file(self, path, data, progress=None):
+    def write_remote_file(self, path, data, progress=None, stop_tasks=False,
+                          stream=False):
         """Write *data* to *path* on the device, whatever its size.
 
         `mpremote fs cp` cannot carry a binary file (raw paste dies on the
@@ -1575,6 +1752,20 @@ class SerialBackend:
         The frame loop is frozen for the copy (the REPL drops pasted bytes
         while it runs) and restored afterwards, so the UI does not repaint
         until the file is complete.
+
+        ``stop_tasks`` halts the OS's asyncio tasks for the whole copy and
+        resets the board afterwards. A board whose UART REPL is shared with
+        the OS's async REPL loses raw-REPL bytes to the REPL task at random
+        offsets, which no amount of chunking fixes (measured on the MaTouch:
+        a 1.2 MB file stopped at 398 KB and at 512 KB in two runs); with the
+        tasks stopped the same file arrives byte-for-byte. The reset is
+        required because ``TaskManager.stop()`` cannot be undone.
+
+        ``stream`` appends the file in parts instead of writing one base64
+        copy and decoding it: for a filesystem too small to hold the base64
+        text and the target at the same time (a 2.8 MB app package on a 9 MB
+        filesystem). Each part is deleted once appended, so storage peaks at
+        one part plus the target. It implies ``stop_tasks``.
         """
         import base64
         import binascii
@@ -1583,63 +1774,91 @@ class SerialBackend:
         import tempfile
 
         raw = bytes(data)
+        crc = binascii.crc32(raw) & 0xFFFFFFFF
         payload = raw
         packed = False
-        if len(raw) > 4096:
-            candidate = gzip.compress(raw, 6)
-            if len(candidate) < len(raw):
-                payload = candidate
-                packed = True
-
-        crc = binascii.crc32(raw) & 0xFFFFFFFF
-        encoded = base64.b64encode(payload).decode("ascii")
+        encoded = ""
+        if not stream:
+            if len(raw) > 4096:
+                candidate = gzip.compress(raw, 6)
+                if len(candidate) < len(raw):
+                    payload = candidate
+                    packed = True
+            encoded = base64.b64encode(payload).decode("ascii")
         b64_path = "/_mpos_push.b64"
         gz_path = "/_mpos_push.gz"
 
         out = b""
         freeze = len(raw) > 65536
-        if freeze:
+        stop_mode = freeze and (stop_tasks or stream)
+        if freeze and not stop_mode:
             try:
-                self.exec("import mpos.ui; mpos.ui.task_handler.disable()")
+                self.exec("from mpos import TaskManager; TaskManager.disable()")
             except Exception:
                 freeze = False
         try:
-            for _attempt in (0, 1):
-                if self._write_b64_chunks(encoded, b64_path, progress):
-                    break
+            error = None
+            if stop_mode and stream:
+                error, out = self._write_streamed_stopped(raw, path, progress)
+                if error is not None:
+                    raise OSError(
+                        "the device did not accept all {} bytes of {}: {}"
+                        .format(len(raw), path, error))
             else:
-                raise OSError(
-                    "the device did not accept all {} bytes of {}".format(
-                        len(encoded), path))
+                if stop_mode:
+                    # The stop and the copy must share one mpremote session:
+                    # TaskManager.stop() ends the asyncio REPL that this
+                    # controller talks to, and a fresh connection boots the OS
+                    # (and its REPL task) again before the copy starts.
+                    error = self._write_b64_chunks_stopped(
+                        encoded, b64_path, progress)
+                else:
+                    for _attempt in (0, 1):
+                        error = self._write_b64_chunks(
+                            encoded, b64_path, progress)
+                        if error is None:
+                            break
+                if error is not None:
+                    raise OSError(
+                        "the device did not accept all {} bytes of {}: {}"
+                        .format(len(encoded), path, error))
 
-            # The decode is a *file* run with mpremote, not a pasted exec:
-            # the OS's aiorepl truncates a multi-line paste of this size, and
-            # a truncated block leaves the REPL interpreting the remainder as
-            # new commands. `mpremote run` has carried the same script over
-            # this link without dropping a byte.
-            script = _decode_script(b64_path, path, gz_path, packed)
-            with tempfile.NamedTemporaryFile(
-                    suffix=".py", mode="w", delete=False) as tmp:
-                tmp.write(script)
-                script_path = tmp.name
-            try:
-                # fs cp carries the script reliably; exec then only has to
-                # read it from flash. (A pasted block of this size is exactly
-                # what the aiorepl truncates, and `mpremote run` pastes.)
-                subprocess.run(
-                    _mpremote_cmd(self.port, "fs", "cp", script_path,
-                                  ":/_mpos_decode.py"),
-                    capture_output=True, timeout=300)
-                out = subprocess.run(
-                    _mpremote_cmd(self.port, "exec",
-                                  "exec(open('/_mpos_decode.py').read())"),
-                    capture_output=True, timeout=900).stdout
-            finally:
-                os.unlink(script_path)
-        finally:
-            if freeze:
+                # The decode is a *file* run with mpremote, not a pasted exec:
+                # the OS's aiorepl truncates a multi-line paste of this size, and
+                # a truncated block leaves the REPL interpreting the remainder as
+                # new commands. `mpremote run` has carried the same script over
+                # this link without dropping a byte.
+                script = _decode_script(b64_path, path, gz_path, packed)
+                with tempfile.NamedTemporaryFile(
+                        suffix=".py", mode="w", delete=False) as tmp:
+                    tmp.write(script)
+                    script_path = tmp.name
                 try:
-                    self.exec("import mpos.ui; mpos.ui.task_handler.enable()")
+                    # fs cp carries the script reliably; exec then only has to
+                    # read it from flash. (A pasted block of this size is exactly
+                    # what the aiorepl truncates, and `mpremote run` pastes.)
+                    subprocess.run(
+                        _mpremote_cmd(self.port, "fs", "cp", script_path,
+                                      ":/_mpos_decode.py"),
+                        capture_output=True, timeout=300)
+                    out = subprocess.run(
+                        _mpremote_cmd(self.port, "exec",
+                                      "exec(open('/_mpos_decode.py').read())"),
+                        capture_output=True, timeout=900).stdout
+                finally:
+                    os.unlink(script_path)
+        finally:
+            if stop_mode:
+                # TaskManager.stop() ends the async REPL for good; only a
+                # reset brings the OS back.
+                try:
+                    self._mpremote_exec("import machine; machine.reset()",
+                                        timeout=60)
+                except Exception:
+                    pass
+            elif freeze:
+                try:
+                    self.exec("from mpos import TaskManager; TaskManager.enable()")
                 except Exception:
                     pass
 
@@ -1793,13 +2012,20 @@ for s in t:
         with open(test_path) as f:
             test_content = f.read()
 
-        # Collect and stage fixtures the test refers to via ../tests/<asset>.
-        fixture_names = set(re.findall(r"\.\./tests/([^\"]+\.(?:mpk|ttf))", test_content))
+        # Collect and stage fixtures the test refers to via ../tests/<path>.
+        fixture_files = []
+        fixture_dirs = []
+        for name in sorted(set(re.findall(r"\.\./tests/([^\"'\s]+)", test_content))):
+            host_path = os.path.join(host_test_dir, name)
+            if os.path.isfile(host_path):
+                fixture_files.append(name)
+            elif os.path.isdir(host_path):
+                fixture_dirs.append(name)
         for helper in re.findall(r"^from (\w+) import", test_content, re.M):
             helper_path = os.path.join(host_test_dir, helper + ".py")
             if os.path.exists(helper_path):
-                fixture_names.add(helper + ".py")
-        if fixture_names:
+                fixture_files.append(helper + ".py")
+        if fixture_files or fixture_dirs:
             subprocess.run(
                 _mpremote_cmd(
                     self.port, "exec",
@@ -1807,7 +2033,7 @@ for s in t:
                 ),
                 capture_output=True, timeout=20,
             )
-            for name in sorted(fixture_names):
+            for name in sorted(set(fixture_files)):
                 host_fixture = os.path.join(host_test_dir, name)
                 if not os.path.exists(host_fixture):
                     continue
@@ -1816,8 +2042,30 @@ for s in t:
                                   host_fixture, ":tests/{}".format(name)),
                     capture_output=True, timeout=60,
                 )
+            for dirname in sorted(set(fixture_dirs)):
+                host_dir = os.path.join(host_test_dir, dirname)
+                make = ["import os"]
+                prefix = "tests"
+                for part in dirname.strip("/").split("/"):
+                    prefix += "/" + part
+                    make.append("try:\n os.mkdir(%r)\nexcept OSError:\n pass" % prefix)
+                subprocess.run(
+                    _mpremote_cmd(self.port, "exec", "\n".join(make)),
+                    capture_output=True, timeout=30,
+                )
+                for root, _dirs, files in os.walk(host_dir):
+                    rel_root = os.path.relpath(root, host_test_dir).replace(os.sep, "/")
+                    for filename in sorted(files):
+                        subprocess.run(
+                            _mpremote_cmd(
+                                self.port, "cp",
+                                os.path.join(root, filename),
+                                ":tests/{}/{}".format(rel_root, filename)),
+                            capture_output=True, timeout=60,
+                        )
+        if "../tests/" in test_content:
             # Device fixtures live under /tests, not ../tests — rewrite the
-            # path so M:../tests/x.ttf resolves to the staged /tests/x.ttf.
+            # path so ../tests/<path> resolves to the staged tests/<path>.
             test_content = test_content.replace("../tests/", "tests/")
 
         # Stage the test on the device as _runner_test.py, then run only a
@@ -2107,6 +2355,89 @@ class MPOSController:
             wait_render=wait_render,
         )
 
+    def ota_install(self, url, ssid=None, password=None, restart=True,
+                    timeout=600, progress=None):
+        """Install a .ota from *url* into the inactive slot, optionally reboot.
+
+        The updater lives in the builtin OSUpdate app: it writes the app image
+        to the partition that is not running and switches otadata, so a badge
+        needs no bootloader entry and keeps its settings and SD card. A full
+        16 MB ``.bin`` (partition table/bootloader) still needs esptool and
+        START+RESET. *progress* is called as ``progress(written, total)``.
+        Returns the updater's result dict.
+        """
+        if ssid:
+            self.exec(
+                "import network, time\n"
+                "w = network.WLAN(network.STA_IF)\n"
+                "w.active(True)\n"
+                "if not w.isconnected():\n"
+                "    w.connect({!r}, {!r})\n"
+                "    for _ in range(20):\n"
+                "        if w.isconnected():\n"
+                "            break\n"
+                "        time.sleep(1)\n".format(ssid, password)
+            )
+            if not self.eval("network.WLAN(network.STA_IF).isconnected()"):
+                raise OSError("WiFi did not connect; the OTA download needs a network")
+            time.sleep(0.5)
+        setup_out = self.exec(
+            "import sys, asyncio\n"
+            "if 'builtin/apps/com.micropythonos.osupdate' not in sys.path:\n"
+            "    sys.path.append('builtin/apps/com.micropythonos.osupdate')\n"
+            "import osupdate_core\n"
+            "class _MposOtaOnline:\n"
+            "    def is_online(self):\n"
+            "        return True\n"
+            "_mpos_ota_result = None\n"
+            "def _mpos_ota_start(url):\n"
+            "    global _mpos_ota_task\n"
+            "    async def _run():\n"
+            "        global _mpos_ota_result\n"
+            "        _mpos_ota_result = await _mpos_ota_updater.download_and_install(url)\n"
+            "    _mpos_ota_task = asyncio.create_task(_run())\n"
+            "_mpos_ota_updater = osupdate_core.UpdateDownloader("
+            "connectivity_manager=_MposOtaOnline())\n"
+            "_mpos_ota_start({!r})\n".format(url)
+        )
+        if b"Traceback" in setup_out:
+            raise RuntimeError("OTA setup failed: {}".format(setup_out.decode(errors="replace")))
+        for _ in range(10):
+            try:
+                if self.eval("_mpos_ota_updater is not None"):
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("OTA updater was not set up: {}".format(
+                setup_out.decode(errors="replace")))
+        deadline = time.time() + timeout
+        result = None
+        while time.time() < deadline:
+            time.sleep(1)
+            result = self.eval("_mpos_ota_result")
+            if result is not None:
+                break
+            if progress:
+                progress(
+                    self.eval("_mpos_ota_updater.bytes_written_so_far"),
+                    self.eval("_mpos_ota_updater.total_size_expected"),
+                )
+        if result is None:
+            raise TimeoutError("OTA install did not finish in {} s".format(timeout))
+        if not result.get("success"):
+            raise OSError("OTA install failed: {}".format(result.get("error") or result))
+        if restart:
+            try:
+                self.exec(
+                    "_mpos_ota_updater.set_boot_partition_and_restart()",
+                    timeout=5,
+                )
+            except Exception:
+                pass
+        return result
+
     def backscreen(self):
         return self.exec("import mpos.ui ; mpos.ui.back_screen()")
 
@@ -2155,9 +2486,12 @@ class MPOSController:
     def read_file(self, path):
         return self._backend._read_remote_file(path)
 
-    def write_file(self, path, data, progress=None):
+    def write_file(self, path, data, progress=None, stop_tasks=False,
+                   stream=False):
         """Write a file on the device, verified where the transport allows it."""
-        return self._backend.write_remote_file(path, data, progress=progress)
+        return self._backend.write_remote_file(
+            path, data, progress=progress, stop_tasks=stop_tasks,
+            stream=stream)
 
     def get_widget_tree(self):
         return self._backend.get_widget_tree()
@@ -2195,7 +2529,7 @@ def main():
     parser = argparse.ArgumentParser(description="MicroPythonOS Controller")
     parser.add_argument(
         "action", nargs="?", default="exec",
-        help="Action: exec, eval, screenshot, startapp, freespace, backscreen, installapp, listapps, deleteapp, push, click, longpress, drag (default: exec)",
+        help="Action: exec, eval, screenshot, startapp, freespace, backscreen, installapp, listapps, deleteapp, logcat, push, ota-install, click, longpress, drag (default: exec)",
     )
     parser.add_argument("args", nargs="*", help="Arguments")
     parser.add_argument("--binary", help="Path to lvgl_micropy_unix binary")
@@ -2207,6 +2541,30 @@ def main():
     parser.add_argument(
         "--no-reset", action="store_true",
         help="Skip DTR/RTS reset on serial connect (device already running)"
+    )
+    parser.add_argument(
+        "--stop-tasks", action="store_true",
+        help="Stop the OS's async tasks for a push and reset the board when "
+             "it is done. Needed on a board whose UART REPL shares stdin with "
+             "the OS's async REPL (the MaTouch): otherwise the REPL task eats "
+             "raw-REPL bytes and a large file stops partway.",
+    )
+    parser.add_argument(
+        "--stream", action="store_true",
+        help="Append the file in parts instead of writing one base64 copy and "
+             "decoding it: for a filesystem too small to hold the base64 text "
+             "and the target at once (a 2.8 MB app package on a 9 MB "
+             "filesystem). Implies --stop-tasks.",
+    )
+    parser.add_argument(
+        "--wifi-ssid", help="Join this WiFi network before an ota-install"
+    )
+    parser.add_argument(
+        "--wifi-password", default="", help="Password for --wifi-ssid"
+    )
+    parser.add_argument(
+        "--no-restart", action="store_true",
+        help="For ota-install: write the inactive slot but stay on this image"
     )
     args = parser.parse_args()
 
@@ -2276,9 +2634,34 @@ def main():
                 print("  {}% ({} bytes)".format(percent, done), flush=True)
 
         with ctrl:
-            size = ctrl.write_file(remote, data, progress=progress)
+            size = ctrl.write_file(remote, data, progress=progress,
+                                   stop_tasks=args.stop_tasks,
+                                   stream=args.stream)
         print("Wrote {} ({} bytes)".format(remote, size))
         return 0
+    elif args.action == "ota-install":
+        if not args.args:
+            print("error: ota-install needs <url>", file=sys.stderr)
+            return 1
+        url = args.args[0]
+
+        def ota_progress(written, total):
+            if total:
+                print(
+                    "  {}% ({} / {})".format(written * 100 // total, written, total),
+                    flush=True,
+                )
+
+        with ctrl:
+            result = ctrl.ota_install(
+                url,
+                ssid=args.wifi_ssid,
+                password=args.wifi_password,
+                restart=not args.no_restart,
+                progress=ota_progress,
+            )
+        print(result)
+        return 0 if result.get("success") else 1
     elif args.action == "freespace":
         with ctrl:
             free = ctrl.check_free_space()
@@ -2341,6 +2724,13 @@ for a in AppManager.get_app_list():
     print(a.fullname)
 """)
             sys.stdout.buffer.write(out)
+    elif args.action == "logcat":
+        # The OS keeps its log in RAM (mpos/log.py) and only errors on the
+        # UART, so this is how a host reads what a badge logged.
+        with ctrl:
+            out = ctrl.exec("import mpos; print(mpos.logcat())")
+            sys.stdout.buffer.write(out)
+            sys.stdout.buffer.write(b"\n")
     elif args.action == "deleteapp":
         if not args.args:
             print("error: app name required", file=sys.stderr)

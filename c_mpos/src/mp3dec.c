@@ -181,6 +181,12 @@ static mp_obj_t mp3dec_decode_into(size_t n_args, const mp_obj_t *args) {
     bool out_full = false;
     uint32_t decoded_here = 0;
 
+    // The loop only touches this decoder and the caller's buffers, so release
+    // the GIL once, from the first frame until the end. Taking it back after
+    // every frame (26 to 72 ms of audio) means waiting for the thread that has
+    // it each time: while LVGL redraws a busy screen, about 45 ms per frame.
+    bool gil_released = false;
+
     for (;;) {
         mp3dec_skip_tags(self);
         size_t avail = self->in_len - self->in_pos;
@@ -222,10 +228,12 @@ static mp_obj_t mp3dec_decode_into(size_t n_args, const mp_obj_t *args) {
         mp3dec_frame_info_t info;
         memset(&info, 0, sizeof(info));
         int samples;
-        MP_THREAD_GIL_EXIT();
+        if (!gil_released) {
+            MP_THREAD_GIL_EXIT();
+            gil_released = true;
+        }
         samples = mp3dec_decode_frame(self->dec, self->scratch, self->inbuf + self->in_pos,
                                       (int)self->frame_len, self->pcm, &info);
-        MP_THREAD_GIL_ENTER();
 
         if (samples > 0) {
             self->in_pos += self->frame_len;
@@ -257,6 +265,10 @@ static mp_obj_t mp3dec_decode_into(size_t n_args, const mp_obj_t *args) {
             self->info = info;
             decoded_here++;
         }
+    }
+
+    if (gil_released) {
+        MP_THREAD_GIL_ENTER();
     }
 
     mp3dec_compact(self);

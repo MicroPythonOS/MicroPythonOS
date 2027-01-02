@@ -1168,3 +1168,193 @@ class TestPostUrl(unittest.TestCase):
             self.assertIsNone(body)
 
         asyncio.run(run_test())
+
+
+class TestResumeWithoutRangeSupport(unittest.TestCase):
+    """A server that ignores Range must not fail a resume that can start over.
+
+    BadgeHub answers a Range request with the whole file and HTTP 200 (issue
+    #427).  For a download the manager owns (a file, a buffer, or a
+    chunk_callback with a restart_callback) it can discard what it has and
+    replay from byte 0; a caller-supplied Range (OTA resume) must keep failing.
+    """
+
+    PAYLOAD = bytes((i * 11) % 256 for i in range(12000))
+
+    class _FakeContent:
+        def __init__(self, buf):
+            self._buf = buf
+            self._pos = 0
+
+        async def read(self, n):
+            chunk = self._buf[self._pos:self._pos + n]
+            self._pos += len(chunk)
+            return chunk
+
+    class _FakeResp:
+        def __init__(self, status, headers, content):
+            self.status = status
+            self.headers = headers
+            self.content = content
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    def _run(self, *, mode, first_body_len, honor_range=False,
+             caller_range=None, restart_callback=None, collect=None,
+             truncate_every_time=False, requests_out=None):
+        import asyncio
+        import sys
+
+        payload = self.PAYLOAD
+        requests = [] if requests_out is None else requests_out
+
+        class _Session:
+            def get(self, request_url, headers=None, **kwargs):
+                rng = (headers or {}).get("Range")
+                requests.append(rng)
+                if rng is not None and honor_range:
+                    start = int(rng.split("=")[1].split("-")[0])
+                    return TestResumeWithoutRangeSupport._FakeResp(
+                        206,
+                        {"Content-Range": "bytes %d-%d/%d" % (
+                            start, len(payload) - 1, len(payload))},
+                        TestResumeWithoutRangeSupport._FakeContent(payload[start:]),
+                    )
+                # A server without range support: always 200 with the whole body.
+                # The first connection is cut short; later ones deliver it all,
+                # unless the test keeps cutting every body short.
+                if len(requests) == 1 or truncate_every_time:
+                    body = payload[:first_body_len]
+                else:
+                    body = payload
+                return TestResumeWithoutRangeSupport._FakeResp(
+                    200, {"Content-Length": str(len(payload))},
+                    TestResumeWithoutRangeSupport._FakeContent(body))
+
+            async def close(self):
+                pass
+
+        class _FakeAiohttp:
+            pass
+
+        fake = _FakeAiohttp()
+        fake.ClientSession = _Session
+
+        kwargs = {}
+        if caller_range is not None:
+            kwargs["headers"] = {"Range": caller_range}
+        if mode == "chunk":
+            kwargs["chunk_callback"] = collect
+            if restart_callback is not None:
+                kwargs["restart_callback"] = restart_callback
+        elif mode == "file":
+            kwargs["outfile"] = self._outfile
+            try:
+                os.remove(self._outfile)
+            except OSError:
+                pass
+
+        old_aiohttp = sys.modules.get("aiohttp")
+        sys.modules["aiohttp"] = fake
+        try:
+            async def _go():
+                return await DownloadManager._download_url_async(
+                    "http://fake.invalid/f.bin", **kwargs)
+            result = asyncio.run(_go())
+        finally:
+            if old_aiohttp is None:
+                try:
+                    del sys.modules["aiohttp"]
+                except KeyError:
+                    pass
+            else:
+                sys.modules["aiohttp"] = old_aiohttp
+
+        return result, requests
+
+    def setUp(self):
+        self._outfile = "/tmp/test_download_manager/restart.bin"
+        try:
+            os.mkdir("/tmp/test_download_manager")
+        except OSError:
+            pass
+
+    def test_file_download_restarts_from_zero(self):
+        result, requests = self._run(
+            mode="file", first_body_len=5000)
+        self.assertTrue(result)
+        self.assertEqual(requests, [None, "bytes=5000-", None])
+        with open(self._outfile, "rb") as handle:
+            self.assertEqual(handle.read(), self.PAYLOAD)
+
+    def test_memory_download_restarts_from_zero(self):
+        result, requests = self._run(mode="memory", first_body_len=5000)
+        self.assertEqual(result, self.PAYLOAD)
+        self.assertEqual(requests, [None, "bytes=5000-", None])
+
+    def test_chunk_callback_restarts_when_a_restart_callback_is_given(self):
+        collected = []
+        restarts = []
+
+        async def collect(chunk):
+            collected.append(chunk)
+
+        async def restart():
+            restarts.append(True)
+            del collected[:]
+
+        result, requests = self._run(
+            mode="chunk", first_body_len=5000, collect=collect,
+            restart_callback=restart)
+        self.assertTrue(result)
+        self.assertEqual(len(restarts), 1)
+        self.assertEqual(requests, [None, "bytes=5000-", None])
+        self.assertEqual(b"".join(collected), self.PAYLOAD)
+
+    def test_chunk_callback_without_restart_callback_still_raises(self):
+        collected = []
+
+        async def collect(chunk):
+            collected.append(chunk)
+
+        with self.assertRaises(OSError):
+            self._run(mode="chunk", first_body_len=5000, collect=collect)
+        # Nothing was replayed into the consumer after the 200.
+        self.assertEqual(b"".join(collected), self.PAYLOAD[:5000])
+
+    def test_a_server_that_always_ignores_range_gives_up(self):
+        requests = []
+        with self.assertRaises(OSError):
+            self._run(mode="memory", first_body_len=5000,
+                      truncate_every_time=True, requests_out=requests)
+        # Initial request, then two drop/resume/replay pairs, then the
+        # reconnect budget ends. The replay loop is bounded.
+        self.assertEqual(len(requests), 5)
+        self.assertEqual(requests.count(None), 3)
+
+    def test_caller_supplied_range_still_fails_on_200(self):
+        with self.assertRaises(OSError):
+            self._run(mode="memory", first_body_len=5000,
+                      caller_range="bytes=1000-")
+
+    def test_range_support_still_resumes_without_a_restart(self):
+        collected = []
+        restarts = []
+
+        async def collect(chunk):
+            collected.append(chunk)
+
+        async def restart():
+            restarts.append(True)
+
+        result, requests = self._run(
+            mode="chunk", first_body_len=5000, honor_range=True,
+            collect=collect, restart_callback=restart)
+        self.assertTrue(result)
+        self.assertEqual(restarts, [])
+        self.assertEqual(requests, [None, "bytes=5000-"])
+        self.assertEqual(b"".join(collected), self.PAYLOAD)

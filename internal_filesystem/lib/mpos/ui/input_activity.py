@@ -2,6 +2,7 @@ import logging
 import lvgl as lv
 
 from ..app.activity import Activity
+from .appearance_manager import AppearanceManager
 from .camera_activity import CameraActivity
 from .display_metrics import DisplayMetrics
 from .widget_animator import WidgetAnimator
@@ -99,6 +100,8 @@ class InputActivity(Activity):
     textarea = None
     dropdown = None
     radio_container = None
+    checkbox_container = None
+    _checkboxes = None
     slider = None
     _scan_warning_label = None
     _scanned_text = None
@@ -161,12 +164,28 @@ class InputActivity(Activity):
                 if initial_value == option_value:
                     self.active_radio_index = i
                     cb.add_state(lv.STATE.CHECKED)
+        elif ui and ui == "checkboxes" and ui_options:
+            self.checkbox_container = lv.obj(input_screen)
+            self.checkbox_container.set_width(lv.pct(100))
+            self.checkbox_container.set_height(lv.SIZE_CONTENT)
+            self.checkbox_container.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+            selected = set(v.strip() for v in str(initial_value).split(",") if v.strip())
+            locked = set(v for _, v in self.setting.get("locked_ui_options", ()))
+            self._checkboxes = []
+            for option_text, option_value in ui_options + list(self.setting.get("locked_ui_options", ())):
+                cb = lv.checkbox(self.checkbox_container)
+                cb.set_text(option_text)
+                if option_value in selected or option_value in locked:
+                    cb.add_state(lv.STATE.CHECKED)
+                if option_value in locked:
+                    cb.add_state(lv.STATE.DISABLED)
+                self._checkboxes.append((cb, option_value))
         elif ui and ui == "dropdown" and ui_options:
             self.dropdown = lv.dropdown(input_screen)
             self.dropdown.set_width(lv.pct(100))
             options_with_newlines = ""
             for option in ui_options:
-                if option[0] != option[1]:
+                if option[0] != option[1] and self.setting.get("show_option_values", True):
                     options_with_newlines += ("%s (%s)\n" % (option[0], option[1]))
                 else: # don't show identical options
                     options_with_newlines += ("%s\n" % option[0])
@@ -260,7 +279,6 @@ class InputActivity(Activity):
         # Cancel button
         cancel_btn = lv.button(btn_cont)
         cancel_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
-        cancel_btn.set_style_opa(lv.OPA._70, lv.PART.MAIN)
         cancel_label = lv.label(cancel_btn)
         cancel_label.set_text("Cancel")
         cancel_label.center()
@@ -268,6 +286,7 @@ class InputActivity(Activity):
         # Save button
         save_btn = lv.button(btn_cont)
         save_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
+        AppearanceManager.style_actions(save_btn, cancel_btn)
         save_label = lv.label(save_btn)
         save_label.set_text("Save")
         save_label.center()
@@ -375,6 +394,12 @@ class InputActivity(Activity):
             if selected_idx >= 0:
                 return ui_options[selected_idx][1]
             return ""
+        elif ui and ui == "checkboxes" and ui_options:
+            locked = set(v for _, v in self.setting.get("locked_ui_options", ()))
+            return ",".join(
+                val for cb, val in (self._checkboxes or ())
+                if val not in locked and cb.get_state() & lv.STATE.CHECKED
+            )
         elif ui and ui == "dropdown" and ui_options:
             selected_index = self.dropdown.get_selected()
             if __debug__: logger.debug("selected item: %s", selected_index)

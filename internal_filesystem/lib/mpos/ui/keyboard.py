@@ -148,6 +148,9 @@ class MposKeyboard:
         if code == lv.EVENT.READY or code == lv.EVENT.CANCEL:
             self.hide_keyboard()
             return
+        if code == lv.EVENT.FOCUSED or code == lv.EVENT.DEFOCUSED:
+            self._show_textarea_cursor(code == lv.EVENT.FOCUSED)
+            return
         # Process VALUE_CHANGED events for actual typing
         if code != lv.EVENT.VALUE_CHANGED:
             return
@@ -170,13 +173,12 @@ class MposKeyboard:
         if not ta:
             return
 
-        current_text = ta.get_text()
-        new_text = current_text
-
+        # Edit at the cursor with the textarea's own functions: set_text() would
+        # move the cursor to the end.
         # Handle special keys
         if text == lv.SYMBOL.BACKSPACE:
-            # Delete last character
-            new_text = current_text[:-1]
+            # Delete the character before the cursor
+            ta.delete_char()
         elif text == lv.SYMBOL.UP:
             # Switch to uppercase
             self.set_mode(self.MODE_UPPERCASE)
@@ -195,7 +197,7 @@ class MposKeyboard:
             return  # Don't modify text
         elif text == self.LABEL_SPACE:
             # Space bar
-            new_text = current_text + " "
+            ta.add_text(" ")
         elif text ==  lv.SYMBOL.OK:
             self._keyboard.send_event(lv.EVENT.READY, None)
             return
@@ -206,14 +208,29 @@ class MposKeyboard:
                 self._keyboard.send_event(lv.EVENT.READY, None)
                 return
             else:
-                new_text = current_text + "\n"
+                ta.add_text("\n")
         else:
             # Regular character
-            new_text = current_text + text
             self._ensure_textarea_emoji_font(ta, text)
+            ta.add_text(text)
 
-        # Update textarea
-        ta.set_text(new_text)
+    def _show_textarea_cursor(self, show):
+        """
+        Show the textarea's cursor while the keyboard has the focus.
+
+        The theme draws the cursor only while the textarea is FOCUSED, and it
+        loses that state when the keyboard takes the focus. Without the cursor
+        the user cannot see where the keyboard types.
+        """
+        if self._textarea is None:
+            return
+        try:
+            if show:
+                self._textarea.add_state(lv.STATE.FOCUSED)
+            else:
+                self._textarea.remove_state(lv.STATE.FOCUSED)
+        except lv.LvReferenceError:
+            pass  # the textarea was deleted before the keyboard
 
     def _without_newline_key(self, key_map, ctrl_map):
         """
@@ -252,7 +269,12 @@ class MposKeyboard:
             on_show: Optional callback invoked when the keyboard is shown
             on_hide: Optional callback invoked after the keyboard is hidden
         """
+        has_focus = self._keyboard.has_state(lv.STATE.FOCUSED)
+        if has_focus:
+            self._show_textarea_cursor(False)
         self._textarea = textarea
+        if has_focus:
+            self._show_textarea_cursor(True)
         self._textarea_emoji_font_applied = False
         self._on_show = on_show
         self._on_hide = on_hide

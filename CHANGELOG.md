@@ -1,11 +1,153 @@
 Future release (next version)
 =====
 
+Frameworks:
+- aiohttp: request writes are bounded by the request timeout, so a stalled TLS handshake or request body no longer hangs for minutes.
+
+0.26.0
+======
+
+Board Support:
+- Fri3d 2026: the display reports its backlight level, so a USB display suspend/resume keeps the brightness instead of restoring -1.
+- LilyGO T-Watch-2020 v1: basic board support with display, touch, AXP202 power and the PCF8563 RTC; detected automatically.
+- Squixl: the fuel gauge empty alert fires at 5% and emits `PowerManager`'s `battery_low` event; the haptic feedback is now an event listener.
+- Waveshare ESP32-P4 4.3-inch boards poll touch every 8 ms. The GT911 driver reuses its read buffers.
+- Waveshare ESP32-S3-Touch-LCD-3.5: the camera switches off when an app closes it. Before, it kept running until the power was cut, which used current and could disturb board detection after a restart.
+- Waveshare ESP32-S3-Touch-LCD-3.5: no more click before a sound. The audio codec's master clock keeps running, because the codec clicks when it starts again after a pause.
+- Waveshare ESP32-S3-Touch-LCD-3.5: no longer starts up as a LilyGO T-Deck after a restart in which its camera holds GPIO18 low or keeps changing it. Board detection asks again before it believes that an I2C device answered, and the T-Deck's touch chip has to give its product id.
+- Waveshare ESP32-S3-Touch-LCD-3.5: the power button in the drawer switches the board off, and PWR starts it again. Before, only RESET could wake it.
+- Waveshare ESP32-S3-Touch-LCD-3.5: added the PCF85063 external RTC driver so the clock is restored at boot and updated on NTP sync.
+
 Builtin Apps:
-- AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
+- About fits narrow displays and shows memory, storage and firmware slot usage.
+- WiFi: "Scan QR" is next to the list of networks instead of on the page behind "Add network", which is now called "Add manually". A scanned network opens with its name and password filled in, and a QR code without a network says so.
+- Settings groups light and dark mode and theme colours under Appearance and adds a Lightning Piggy palette.
+- WiFi: names and passwords with `;`, `:`, `,`, `"` or a backslash are read correctly from a QR code. Before, a password was cut off at a semicolon.
+- Settings groups startup, sensor and storage controls under Advanced.
+
+Build:
+- ESP32: `btree` is not built (`MICROPY_PY_BTREE=0`) on the classic ESP32 boards either, so the image fits their fixed 0x390000 app slot; the OS and its apps do not use it.
+- ESP32: test-only `mpos.testing.mocks`/`unittest` and desktop-only `drivers.indev.sdl_keyboard`/`mpos.board.linux`/`mpos.coverage` are no longer frozen into the firmware, keeping the fixed app slots within budget; the test runner stages `unittest` and the mocks on the device for on-device runs.
+- ESP32: the driver for the AXP2101 power chip only keeps what the OS needs, which makes the images about 28 KB smaller. `BatteryManager.pmu` therefore has fewer functions.
+- `mpy_ld` accepts RISC-V `.srodata` sections, so the ESP32-P4 native modules of Doom and Duke Nukem 3D can link the Debian `riscv64-unknown-elf` toolchain's PC-relative `libgcc`; the Espressif toolchain's own `libgcc` is not position-independent for a native module.
 
 Frameworks:
+- Settings lets you choose the Back swipe distance. The default is 10% of the screen width.
+- BLEManager: new framework for Bluetooth Low Energy — shared radio ownership (`acquire`/`release`), scanning with filters and combined advertisement/scan-response results, connectable advertising with automatic restart, a multi-service GATT server with self-healing registration and 32-bit UUID support, a GATT client with automatic discovery and cancelled-connect cleanup, and a desktop simulation mode (`BLEManager.Simulation`).
+- DisplayManager: new framework in `mpos` owning display brightness and backlight capability (`get_brightness()`, `set_brightness()`, `has_brightness_control()`, `has_brightness_levels()`, `reload_settings()`). It drives the saved brightness, detects on/off and level backlights, and is shared by the Settings Display Brightness row and the drawer slider. Its backlight probe waits for the level to settle, so boards whose PWM updates asynchronously still report level control on every boot.
+- PowerManager: new framework in `mpos` owning display power state (`wake()`, `dim()`, `sleep_now()`, `reload_settings()`, `acquire_wake_lock()`/`release_wake_lock()`, `power_off()`). The screen dims after 30 seconds and turns off after 1 minute of inactivity, both configurable in Settings; the first touch or key wakes it without activating the control underneath, and an activity can keep the screen on with `keep_screen_on = True` (the camera does). Settings also gain Screen Dim and Screen Off rows.
+- Notifications show the sending app’s icon when available and a bell otherwise.
+- PowerManager: PMU events (`power_key_short`, `power_key_long`, `charger_inserted`, `charger_removed`, `battery_low`) are delivered through `add_event_listener()`/`remove_event_listener()`. A low-battery notification appears at 5% and clears when the battery recovers. The T-Watch S3 Plus PWR key now toggles the screen through `PowerManager`, and its AXP2101 warn threshold is set to 5%.
+- BatteryManager: `is_charging()` and `is_usb_present()` report charging and external-power state, returning `None` when the board has no hardware for it. AXP2101 boards (T-Watch S3 Plus, Waveshare ESP32-S3-Touch-LCD-3.5) expose `isCharging()`/`isVbusIn()`; the unPhone exposes its power-management chip's USB status.
+- Going Home from the drawer reveals the launcher without briefly showing the previous app.
+- PowerManager: a board can declare `can_pmu_off` and `can_wake_after_pmu_off`; when both are true and its `power_off()` hook succeeds, the PMU shutdown replaces the deep-sleep fallback. The unPhone's power-off hook now uses its power switch/shipping-mode path.
+- PowerManager: `screen_off` and `screen_on` events plus `Activity.onScreenOff()`/`onScreenOn()` callbacks. `NativeDisplay.flush()` skips rendering work while the screen is off, and the notification-bar timers pause until the screen wakes.
+- PowerManager: `suspend(duration_ms)` and `deep_sleep(until)` own the deep-sleep path and let the board arm its wake sources through a `prepare_suspend()` hook. The T-Watch S3 Plus arms its PMU interrupt pin for PWR wake, and the Waveshare 1.54 and unPhone arm their power-switch wake pins.
+- PowerManager: configurable wake sources (`register_wake_source()`, `get_available_wake_sources()`, `get_enabled_wake_sources()`, `is_wake_source_enabled()`), IMU wrist-raise wake while the screen is off, and wake-cause reporting (`woke_from_deep_sleep()`, `get_wake_cause()`, `is_time_valid()`). Settings shows a multi-select **Wake Sources** row (`ui: "checkboxes"`) whenever the board declares wake sources; the always-available **Power reset** is shown checked and disabled, and touch still wakes the screen when neither Touch nor Power button is enabled.
+- PowerManager: deep-sleep wake fast path. When waking from deep sleep with an App configured under **Settings → Auto Start App**, the OS skips the boot splash and launcher and starts that app directly; if the app is missing or fails to start, it falls back to the normal boot sequence.
+- InputActivity / SettingsActivity: new `"checkboxes"` UI type for multi-select settings, stored as a comma-separated string of option values.
+- Navigation: the Home button frees the images of the screens it closes. Before, every press kept the launcher's previous icons in LVGL's image cache, about 180 KB with 15 apps installed, until the cache was full (3.6 MB).
+- Time: when setting the clock over NTP fails as Wi-Fi connects, it is tried again until it works. Before, the clock stayed at 2000-01-01, and apps that wait for the time, such as Nostr wallets, kept waiting.
+- Wi-Fi: the network monitor starts at boot and retries an offline connection once after about 24 seconds, then at the normal interval, so a device recovers without an app having to open the manager.
+- WebSocketApp (`uaiowebsocket`): `close()` always ends the connection. Before, a server that accepted it but never answered kept it open, so a few of those used up an ESP32's connections until a restart. A connection attempt that fails is closed right away too.
+- The power button in the drawer runs the board's `power_off()` before deep sleep. It was skipped, so the PWR button of the Waveshare ESP32-S3-Touch-LCD-1.54 could not wake it.
+- LoRa: Fri3d 2026 and LilyGO T-Deck use the upstream micropython-lib SX1262 driver through a hardware-chip-select SPI adapter that sends each command as one transfer, replacing the forked driver.
+- TimeZone: `get_abbreviation()` returns the abbreviation in effect, such as `MST` or `MDT`.
+- `mpos.platform`: an ESP32-P4 of chip revision v3.x uses `esp32p4-rev3` as its platform key for native app files, the same split as the firmware images; v0.x/v1.x keep `esp32p4`. A `rv32imc` native module serves both chip revisions.
+- CameraActivity: a scanned QR code with non-ASCII text, such as an accented letter, is returned as text instead of hexadecimal numbers.
+
+Platform:
+- Serial console: pasted code that has `await` only in a nested `async def`, a comment or a string keeps its definitions. Before, they were lost, so `MPOSController.ota_install()` waited 600 s without sending the update request.
+- Desktop: polling 5 or more sockets together with an object that has no file descriptor, such as a TLS connection, no longer crashes the process. When MicroPython's `select.poll()` enlarged its list of file descriptors, such an object got an invalid pointer. ESP32 boards don't have this code.
+- ESP32-P4: the MicroPython task stack is 48 KiB instead of 24 KiB, so the native-module ports of Doom and Duke Nukem 3D have the engine's stack space (Duke's CON compiler overflowed 24 KiB).
+
+Testing:
+- `scripts/mpos_screen_camera.py` can verify several boards from one webcam frame: `--region x,y,w,h` limits alignment to one panel, and `rig-verify --rig rig.json` scores every named screen from a single capture (waking each display first so the dim/off timer does not fail the check).
+- `scripts/mpos_screen_camera.py` reads the framebuffer reference through the REPL in small base64 chunks instead of `mpremote fs cp`, so boards whose UART REPL shares stdin with the OS's async REPL (Waveshare ESP32-P4 4.3) work too, while large prints over USB-CDC no longer cut off the reference. It holds a wake lock while reading and capturing, so the screen timeout does not turn the display off during an OTA validation.
+- `test_webserver.py`, `test_multi_connect.py` and `test_multi_websocket_with_bad_ones.py` wait until their thread has left the asyncio event loop. Before, the thread could still be in it when the OS resumed the same loop, and the desktop binary crashed (SIGSEGV) after the test had passed; the web server test did so in about half of the runs on macOS.
+
+0.25.0
+======
+
+Board Support:
+- Fri3d 2026: the LoRa radio's chip select is driven by the SPI hardware and its bus runs at 8 MHz (one-shot transfers misread at 16 MHz), so a display refresh can no longer be shifted into the radio between the bytes of a command.
+- LilyGO T-Deck / T-Deck Plus: new board, detected automatically. Display (320x240 landscape, 80 MHz SPI), GT911 touch, the I2C keyboard and the trackball (roll moves the focus, click is Enter, a long click goes back), speaker, ES7210 microphone, TF card, battery level, SX1262 LoRa and the Plus's GPS (38400 baud).
+- LilyGO T-Deck: the original T-Deck, which has no GPS, runs the same firmware; the board file sets up the GPS only when a module drives its UART line.
+- LilyGO T-Deck: the two display buffers are 28 800 bytes each instead of 38 400, which leaves 19 KB more internal RAM for app threads; a MeshCore app could not start its radio thread ("can't create thread").
+- Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3: the MIPI-CSI camera connector works with an OV5647 module — a live preview and pictures, which the P4's hardware encoder saves as JPEG (480x480: about 30 KB in 0.2 s, where the raw frame is 461 KB).
+
+Builtin Apps:
+- OSUpdate: an ESP32-P4 of chip revision v3.x is offered the `esp32p4-rev3` image instead of the `esp32p4` one, which that chip cannot start.
+
+Build:
+- ESP32-P4: the new `csicam` module and Espressif's esp_video 2.6.0 are built in (+169 KB, 452 KB of headroom left), and `machine.I2C` uses ESP-IDF's `i2c_master` driver (`MICROPY_HW_ESP_NEW_I2C_DRIVER`), because the camera sensor is controlled over the bus that touch and the audio codec use.
+- ESP32 targets are built with ESP-IDF v5.5.5 instead of v5.5.1, which ESP32-P4 chips of revision v3.x need. A MicroPython patch keeps Bluetooth working with it.
+- `esp32p4-rev3` target: an image for ESP32-P4 chip revision v3.x, which cannot run the `esp32p4` image. CI builds it as `MicroPythonOS_esp32p4-rev3_<version>.bin` and `.ota`.
+- Releases: the `esp32p4-rev3` image is published to the update server and the web installer, and a release without its files is stopped.
+- ESP32-S3: `btree` is not built (`MICROPY_PY_BTREE=0`), because the OS and its apps do not use it and the image has to fit the Fri3d badge's fixed 3.5 MiB app slot.
+
+Frameworks:
+- AudioManager: WAV and MP3 clips play when a network app leaves little internal RAM. The I2S buffer fits the clip (8 KB instead of 32 KB for 16 kHz mono) and gets smaller if it still does not fit; before, the clip was silent (`ENOMEM`).
+- AudioManager: a WAV or MP3 clip plays without gaps while the screen is busy, such as Lightning Piggy's payment sound with its confetti. The player gets its turn before every redraw, and the MP3 decoder no longer waits for one after every frame.
+- CameraActivity: a picture is saved a chunk at a time with a progress percentage instead of blocking the UI until it is written, and a failed write no longer leaves a partial file.
+- CameraActivity: the screen stays responsive at any preview size — a camera's `capture()` may return `None` when it has no newer frame, and the capture timer slows down when a capture plus redraw takes long, so taps still get through.
+- CameraManager: a `Camera` can give a `default_resolution` for the preview and an `encode_jpeg` function; with one, a picture is saved as `.jpg` instead of `.raw`.
+- CameraSettingsActivity: Erase, Cancel and Save are in a bar below the tabs, so they are on screen on every tab without scrolling.
+- DownloadManager: when a resumed transfer gets the whole file back (HTTP 200 from a server without `Range` support, such as BadgeHub), the download restarts from byte 0 instead of failing, so one dropped connection no longer aborts an AppStore install. An `osupdate` resume still fails, because replaying an OTA image from the start would corrupt it.
+- DownloadManager: an HTTPS request no longer checks the server's certificate, which takes about a second on an ESP32-S3. No CA certificates are loaded, so the result was always ignored.
+- LoRaManager: a board can set the radio's TCXO voltage (`tcxoVoltage`, 3.0 V unless the board says otherwise); LoRa Chat uses it, so its radio tunes on the T-Deck (1.8 V).
+- MposKeyboard: typing and backspace work at the cursor, so a tap in the middle of a text edits it there instead of at the end, and the cursor stays visible while the keyboard is open.
+- `NativeActivity`: a native game's failures (starting the engine, a frame, the audio sink, a repaint) are logged at error level instead of printed, so they reach both the RAM log and the UART.
+- SX1262 LoRa driver: with `cs_pin=None` (the SPI.Device created with `cs=<pin>`) each command goes out as one SPI transfer, so a display flush on a shared bus can no longer land between its bytes; commands from two threads now wait for each other. The T-Deck uses this: its radio answered status 0x00 and transmits failed (`ERR_SPI_CMD_FAILED`) while the screen was redrawing. Boards that pass a CS pin keep driving it from the driver.
+- Navigation: going back from an app keeps the app's screen visible while the previous screen slides in, instead of half a second of blank background.
+
+Platform:
+- ESP32: `bluetooth.BLE().active(True)` raises `OSError` instead of resetting the board when ESP-IDF cannot start NimBLE: `ENOMEM` when the Bluetooth controller cannot get its internal RAM, `EIO` for other failures, such as host buffers that do not fit (seen on the Waveshare ESP32-S3-Touch-LCD-2 with Lightning Piggy running). Backport of MicroPython b3d88cf210, widened to ESP-IDF's positive error codes such as `ESP_ERR_NO_MEM`.
+- ESP32: a `bluetooth.BLE().active(True)` that times out (`ETIMEDOUT`, for example when the NimBLE host task cannot get its stack) shuts NimBLE down and gives back its memory. Before, the controller and every NimBLE buffer stayed allocated (about 32 KB of internal RAM) and each later start failed with `EIO` until a reset. On the ESP32-P4, when the co-processor's Bluetooth controller is off, the next `active(True)` reset the board. A host task that is still busy stops in the background; until it has, `active(True)` raises `EBUSY`.
+- ESP32-S3: the NimBLE host's buffers (message pools, HCI transport, GATT tables) are allocated in PSRAM, so a Bluetooth session needs about 39 KB of internal RAM instead of about 60 KB.
+- ESP32-P4: a board that goes back to a pre-5.5.5 image (an older release, or a bootloader rollback) fails every TLS handshake until it is power-cycled: ESP-IDF 5.5.5 powers the ECC block down, and a software reset keeps that state.
+- ESP32: the screen, touch and network keep going while a sound plays. A blocking `machine.I2S` write held up all other Python threads until its audio had played, up to half a second at a time.
+- ESP32-P4: Bluetooth starts when the ESP32-C6 co-processor runs esp_hosted 2.5.2 or newer. That firmware keeps the C6's Bluetooth controller off until the host turns it on, which MicroPython never did, so `bluetooth.BLE().active(True)` timed out with `OSError(ETIMEDOUT)`. A patch now turns the controller on when Bluetooth starts and off again in `active(False)`. Older C6 firmware, which starts the controller by itself, is left alone; it does not answer the version check, so there every `active(True)` waits up to 1 s for it. Only an answered version is kept, so a C6 that is busy when Bluetooth starts is asked again next time.
+- ESP32-P4: Wi-Fi traffic that uses up the internal RAM makes transfers slower instead of resetting the board or stopping Wi-Fi until a restart. esp_hosted went on without the buffer or semaphore it did not get; a patch handles that.
+- ESP32-P4: Wi-Fi keeps working after a reply from the ESP32-C6 arrives late, for example when Bluetooth starts during a Wi-Fi scan. esp_hosted gave every later request the reply of the request before it, so scans failed and the Wi-Fi status was wrong until a restart. A patch drops such late replies.
+- ESP32: other threads keep running during a TLS handshake, so playing audio no longer drops out when an HTTPS connection starts.
+- ESP32-P4: the firmware runs from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), so the MIPI-DSI display no longer blinks while the flash is written. This uses about 3.5 MiB of the 32 MiB PSRAM.
+- LVGL: an allocation the heap cannot satisfy now gives LVGL NULL, as any C allocator does, instead of raising MemoryError from inside LVGL's C code. An image too large to decode is skipped; before, the display stopped redrawing for good and the next widget change hung.
+- LVGL: `lv.image.cache_drop(src)` drops a decoded image and its cached header from LVGL's image cache, so an app can free that memory right away; `None` drops every image. `lv.image.header_cache_drop(src)` drops only the header.
+
+Testing:
+- `scripts/native_loader/`: the MaTouch matrix runs end-to-end unattended — a push stops the OS tasks for the copy, and REPL commands are sent in small chunks with a retry, so the board's shared UART REPL no longer drops them.
+
+0.24.0
+======
+
+Board Support:
+- MaTouch ESP32-S3 SPI 2.8": the BOOT button is a keypad input (still the back key) and declares itself as the board's button, so Doom and Duke 3D can use it to fire. The camera's touch repair no longer grabs whichever input device happens to be first when it re-creates the GT911.
+
+Builtin Apps:
+- AppStore: the uPyStore source is removed, because uPyStore will be a separate app of its own.
+- uPyStore (`com.freakstudio.upystore`) is preloaded from BadgeHub as its own app, so a fresh image has both the built-in AppStore and the FreakStudio storefront.
+
+Build:
+- 16 MB ESP32-S3 badge images: the reserved `retro-core` and `duke3d-go` app slots are removed now that native engines live as littlefs2e extents in the app directory, so the filesystem grows from 7 MB to 9 MB (`0x710000` to the end of flash).
+- Preloaded sample data: the Fri3d badge theme (`fri3d_badge_of_honor.wav`), `farts.wav` and a kitten image join the existing samples and video.
+- Web bundle: the sitebar shows the build's real OS version and news link, stamped from `build_info.py` at build time instead of a hardcoded release.
+
+Frameworks:
+- AppManager: App Store installs stream into a staging folder and are renamed into `apps/` only after the whole package validated, so a failed or interrupted update keeps the installed version. The package is never written to flash, so an install needs room for one copy of the app instead of the `.mpk` plus the extracted result; a reset mid-install is finished or cleaned up at boot.
+- `logging`: the log is kept in a RAM ring buffer and read with `mpos.logcat()` (or the controller's `logcat` action); only errors still go to the UART. A badge without a cable therefore keeps its recent history, and routine boot warnings no longer interleave with a host's raw-REPL session on a board whose UART REPL is shared with the asyncio REPL.
+- `InputManager`: `register_indev(..., button_keys=...)` lets a board declare the keys its buttons can send, and `button_keys()` reports them, so a game can pick a control from what the hardware has instead of assuming a badge layout.
+- `KeyHolds` (native games): each input source is released on its own, so a touch band and a physical button can hold the same action at once; lifting a thumb no longer cancels a trigger that is still down.
 - `mpos_core`: ABI 12 appends direct file callbacks (`write_file`, `remove_file`, `rename_file`, `make_dir`) that a core running on the MicroPython task can use to write files of its own; `start()` accepts them as four optional trailing arguments.
+- `mpos_core`: ABI 13 adds the touch-menu API (`menu_active`, `menu_item`, `menu_tap`, `menu_scroll`), so a host can tap a menu row and drag a list by finger travel. A core built before ABI 13 keeps running with gameplay touch only.
+
+Platform:
+- ESP32-S3/P4: native modules can execute from PSRAM through page-list MMU mappings, with internal-exec fallback. Original ESP32 and no-PSRAM builds keep the internal-only path.
+- Xtensa natmod linker: section-symbol GOT entries are keyed per object and `R_XTENSA_32` addends are honoured, fixing silent corruption in multi-object modules.
+
+Testing:
+- `scripts/native_loader/`: permanent QEMU and MaTouch coverage for the PSRAM loader and the old-vs-new Xtensa linker behavior.
+- `scripts/mpos_controller.py push`: `--stop-tasks` and `--stream` let a board whose UART REPL shares stdin with the OS's asyncio REPL receive a multi-megabyte file, in parts, with a device-side CRC check.
 
 0.23.1
 ======

@@ -59,3 +59,19 @@ ota-validation-server: ## Serve local osupdate metadata for the OTA gate (ARGS='
 .PHONY: test-d-shell-host
 test-d-shell-host: ## Run D-Shell host regressions without hardware
 	python3 tests/cpython_d_shell.py
+
+.PHONY: test-lilygo-t-deck-host
+test-lilygo-t-deck-host: ## Run LilyGO T-Deck host regressions without hardware
+	python3 tests/cpython_lilygo_t_deck.py
+
+.PHONY: test-board-detection-host
+test-board-detection-host: ## Run board detection host regressions without hardware
+	python3 tests/cpython_board_detection.py
+
+.PHONY: test-axp2101-host
+test-axp2101-host: ## Check that the AXP2101 driver has everything the boards use
+	python3 tests/cpython_axp2101_driver.py
+
+.PHONY: test-sx1262-host
+test-sx1262-host: ## Run SX1262 LoRa driver host regressions without hardware
+	python3 tests/cpython_lora_spi.py
