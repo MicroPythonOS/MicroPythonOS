@@ -1,0 +1,22 @@
+{
+"name": "Steps",
+"publisher": "Pavel Machek",
+"short_description": "Step counter",
+"long_description": "Simple step counting application.",
+"fullname": "cz.ucw.pavel.steps",
+"version": "0.0.3",
+"category": "utilities",
+"activities": [
+    {
+      "entrypoint": "main.py",
+      "classname": "Main",
+      "intent_filters": [
+        {
+          "action": "main",
+          "category": "launcher"
+        }
+      ]
+    }
+  ]
+}
+
