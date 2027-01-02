@@ -148,13 +148,7 @@ class Main(PagedCanvas):
         distance_m = steps * self.stride_len
         distance_km = distance_m / 1000.0
 
-        self.c.text(0, 20, f"""
-Steps: {steps}
-
-Distance:
-{distance_m:.1f} m
+        self.c.text(0, 20, f"""Steps: {steps}
+Distance: {distance_m:.1f} m
 {distance_km:.3f} km
-
-Stride:
-{self.stride_len:.2f} m
-""")
+Stride: {self.stride_len:.2f} m""")
