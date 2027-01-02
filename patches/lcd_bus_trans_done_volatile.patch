@@ -1,0 +1,189 @@
+diff --git a/ext_mod/lcd_bus/common_include/i2c_bus.h b/ext_mod/lcd_bus/common_include/i2c_bus.h
+index 0cd7f51..1555e3a 100644
+--- a/ext_mod/lcd_bus/common_include/i2c_bus.h
++++ b/ext_mod/lcd_bus/common_include/i2c_bus.h
+@@ -20,7 +20,7 @@
+         void *buf2;
+         uint32_t buffer_flags;
+ 
+-        bool trans_done;
++        volatile bool trans_done;
+         bool rgb565_byte_swap;
+ 
+         lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/common_include/i80_bus.h b/ext_mod/lcd_bus/common_include/i80_bus.h
+index 40819bb..6522478 100644
+--- a/ext_mod/lcd_bus/common_include/i80_bus.h
++++ b/ext_mod/lcd_bus/common_include/i80_bus.h
+@@ -25,7 +25,7 @@
+             void *buf2;
+             uint32_t buffer_flags;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             lcd_panel_io_t panel_io_handle;
+@@ -80,7 +80,7 @@
+             void *buf1;
+             void *buf2;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/common_include/rgb_bus.h b/ext_mod/lcd_bus/common_include/rgb_bus.h
+index a9bbacb..6b98df1 100644
+--- a/ext_mod/lcd_bus/common_include/rgb_bus.h
++++ b/ext_mod/lcd_bus/common_include/rgb_bus.h
+@@ -20,7 +20,7 @@
+         void *buf2;
+         uint32_t buffer_flags;
+ 
+-        bool trans_done;
++        volatile bool trans_done;
+         bool rgb565_byte_swap;
+ 
+         lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/common_include/spi_bus.h b/ext_mod/lcd_bus/common_include/spi_bus.h
+index cde3908..69b185f 100644
+--- a/ext_mod/lcd_bus/common_include/spi_bus.h
++++ b/ext_mod/lcd_bus/common_include/spi_bus.h
+@@ -24,7 +24,7 @@
+             void *buf2;
+             uint32_t buffer_flags;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             lcd_panel_io_t panel_io_handle;
+@@ -64,7 +64,7 @@
+             void *buf1;
+             void *buf2;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             /* stores function pointers to carry out work to be done */
+diff --git a/ext_mod/lcd_bus/esp32_include/dsi_bus.h b/ext_mod/lcd_bus/esp32_include/dsi_bus.h
+index d6c8365..383845a 100644
+--- a/ext_mod/lcd_bus/esp32_include/dsi_bus.h
++++ b/ext_mod/lcd_bus/esp32_include/dsi_bus.h
+@@ -40,7 +40,7 @@
+ 
+             uint32_t buffer_flags;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/esp32_include/i2c_bus.h b/ext_mod/lcd_bus/esp32_include/i2c_bus.h
+index b4921f1..52c6ef2 100644
+--- a/ext_mod/lcd_bus/esp32_include/i2c_bus.h
++++ b/ext_mod/lcd_bus/esp32_include/i2c_bus.h
+@@ -25,7 +25,7 @@
+ 
+         uint32_t buffer_flags;
+ 
+-        bool trans_done;
++        volatile bool trans_done;
+         bool rgb565_byte_swap;
+ 
+         lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/esp32_include/i80_bus.h b/ext_mod/lcd_bus/esp32_include/i80_bus.h
+index 47fe1bb..ed8ff6f 100644
+--- a/ext_mod/lcd_bus/esp32_include/i80_bus.h
++++ b/ext_mod/lcd_bus/esp32_include/i80_bus.h
+@@ -29,7 +29,7 @@
+ 
+             uint32_t buffer_flags;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/esp32_include/led_bus.h b/ext_mod/lcd_bus/esp32_include/led_bus.h
+index e18fe48..c3e4693 100644
+--- a/ext_mod/lcd_bus/esp32_include/led_bus.h
++++ b/ext_mod/lcd_bus/esp32_include/led_bus.h
+@@ -53,7 +53,7 @@
+         void *buf2;
+         uint32_t buffer_flags;
+ 
+-        bool trans_done;
++        volatile bool trans_done;
+         bool rgb565_byte_swap;
+ 
+         lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/esp32_include/rgb_bus.h b/ext_mod/lcd_bus/esp32_include/rgb_bus.h
+index edd4b61..2f7d394 100644
+--- a/ext_mod/lcd_bus/esp32_include/rgb_bus.h
++++ b/ext_mod/lcd_bus/esp32_include/rgb_bus.h
+@@ -80,7 +80,7 @@
+ 
+             uint32_t buffer_flags;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/esp32_include/spi_bus.h b/ext_mod/lcd_bus/esp32_include/spi_bus.h
+index aea784d..91f0cd1 100644
+--- a/ext_mod/lcd_bus/esp32_include/spi_bus.h
++++ b/ext_mod/lcd_bus/esp32_include/spi_bus.h
+@@ -29,7 +29,7 @@
+ 
+         uint32_t buffer_flags;
+ 
+-        bool trans_done;
++        volatile bool trans_done;
+         bool rgb565_byte_swap;
+ 
+         lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/lcd_types.h b/ext_mod/lcd_bus/lcd_types.h
+index cd4cc5a..cbc23a7 100644
+--- a/ext_mod/lcd_bus/lcd_types.h
++++ b/ext_mod/lcd_bus/lcd_types.h
+@@ -96,7 +96,7 @@
+ 
+         uint32_t buffer_flags;
+ 
+-        bool trans_done;
++        volatile bool trans_done;
+         bool rgb565_byte_swap;
+ 
+         lcd_panel_io_t panel_io_handle;
+diff --git a/ext_mod/lcd_bus/modlcd_bus.c b/ext_mod/lcd_bus/modlcd_bus.c
+index ac3852a..04f25fc 100644
+--- a/ext_mod/lcd_bus/modlcd_bus.c
++++ b/ext_mod/lcd_bus/modlcd_bus.c
+@@ -176,6 +176,10 @@ mp_obj_t mp_lcd_bus_tx_color(size_t n_args, const mp_obj_t *pos_args, mp_map_t *
+     mp_buffer_info_t bufinfo;
+     mp_get_buffer_raise(args[ARG_data].u_obj, &bufinfo, MP_BUFFER_READ);
+ 
++    if (self->callback == mp_const_none) {
++        self->trans_done = false;
++    }
++
+     mp_lcd_err_t ret = lcd_panel_io_tx_color(
+         args[ARG_self].u_obj,
+         (int)args[ARG_cmd].u_int,
+diff --git a/ext_mod/lcd_bus/sdl_bus/sdl_bus.h b/ext_mod/lcd_bus/sdl_bus/sdl_bus.h
+index 5347667..9947f54 100644
+--- a/ext_mod/lcd_bus/sdl_bus/sdl_bus.h
++++ b/ext_mod/lcd_bus/sdl_bus/sdl_bus.h
+@@ -37,7 +37,7 @@
+             void *buf1;
+             void *buf2;
+ 
+-            bool trans_done;
++            volatile bool trans_done;
+             bool rgb565_byte_swap;
+ 
+             lcd_panel_io_t panel_io_handle;
