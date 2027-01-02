@@ -312,25 +312,18 @@ class MposKeyboard:
         family = None
         size = 12
         if current_font is not None:
-            base_font = current_font
-            try:
-                fallback_font = current_font.fallback
-                if fallback_font is not None:
-                    base_font = fallback_font
-            except Exception:
-                pass
-
+            # A fallback can be a language supplement, exposed as an
+            # opaque LVGL pointer. Preserve the active font's line height.
+            height = current_font.get_line_height()
+            size = max(1, int(height))
             for record in FontManager._get_builtin_font_records():
-                if record["font"] is base_font:
+                if record["font"] is current_font or record.get("localized") is current_font:
                     family = record["family"]
                     size = record["size"]
                     break
-
-            if family is None:
-                try:
-                    size = max(1, int(base_font.get_line_height()))
-                except Exception:
-                    pass
+                # A style lookup can also return a new wrapper.
+                if record["family"] == "Montserrat" and record["font"].get_line_height() == height:
+                    size = record["size"]
 
         emoji_font = FontManager.getFont(size=size, family=family, emoji=True)
         textarea.set_style_text_font(emoji_font, lv.PART.MAIN)

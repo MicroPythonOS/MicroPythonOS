@@ -1,7 +1,9 @@
+from .font_manager import FontManager
 import logging
 import lvgl as lv
 
 from ..app.activity import Activity
+from ..i18n import SETTINGS, localize_setting, tr, use_language
 from .setting_activity import SettingActivity
 import mpos.ui
 
@@ -54,14 +56,14 @@ def _row_value_text(setting, stored_value):
     if setting.get("dont_persist"):
         default_value = setting.get("default_value")
         if default_value is not None:
-            return f"(defaults to {_value_label_for(setting, default_value)})"
-        return "(not persisted)"
+            return tr("(defaults to {})").format(_value_label_for(setting, default_value))
+        return tr("(not persisted)")
     if stored_value is None:
         default_value = setting.get("default_value")
         if default_value is not None:
             # Map default to its human-readable label too, when one exists.
-            return f"(defaults to {_value_label_for(setting, default_value)})"
-        return "(not set)"
+            return tr("(defaults to {})").format(_value_label_for(setting, default_value))
+        return tr("(not set)")
     # Map stored value to its ui_options label when present
     # (e.g. "lightningpiggy" → "Lightning Piggy"). No-op when
     # no ui_options or the value isn't in the list. Prefs are JSON, so a
@@ -95,18 +97,24 @@ class SettingsActivity(Activity):
 
     def onResume(self, screen):
         # Create settings entries
+        namespace = getattr(self.prefs, "appname", "")
+        if namespace == SETTINGS and use_language(self.prefs.get_string("language", "en")):
+            mpos.ui.topmenu._refresh_notification_widgets()
         screen.clean()
         if not self.prefs:
             logger.error("SettingsActivity cannot render without prefs")
             return
 
-        for setting in self.settings:
+        for original in self.settings:
+            setting = original
             if "should_show" in setting:
                 should_show = setting["should_show"]
                 if callable(should_show):
                     should_show = should_show(setting)
                 if not should_show:
                     continue
+            if namespace == SETTINGS or namespace.startswith(SETTINGS + "."):
+                setting = localize_setting(setting)
             # Container for each setting
             setting_cont = lv.obj(screen)
             setting_cont.set_width(lv.pct(100))
@@ -114,12 +122,12 @@ class SettingsActivity(Activity):
             setting_cont.set_style_border_width(1, lv.PART.MAIN)
             setting_cont.set_style_pad_all(mpos.ui.DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
             setting_cont.add_flag(lv.obj.FLAG.CLICKABLE)
-            setting["cont"] = setting_cont  # Store container reference for visibility control
+            original["cont"] = setting["cont"] = setting_cont  # Store container reference for visibility control
 
             # Title label (bold, larger)
             title = lv.label(setting_cont)
             title.set_text(setting["title"])
-            title.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+            title.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
             title.set_pos(0, 0)
 
             # Value label (smaller, below title)
@@ -130,10 +138,10 @@ class SettingsActivity(Activity):
                 stored_value = self.prefs.get_string(setting["key"])
                 value_text = _row_value_text(setting, stored_value)
             value.set_text(value_text)
-            value.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+            value.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
             value.set_style_text_color(lv.color_hex(0x666666), lv.PART.MAIN)
             value.set_pos(0, 20)
-            setting["value_label"] = value  # Store reference for updating
+            original["value_label"] = setting["value_label"] = value  # Store reference for updating
             setting_cont.add_event_cb(lambda e, s=setting: self.startSettingActivity(s), lv.EVENT.CLICKED, None)
             mpos.ui.add_focus_border(setting_cont)
 

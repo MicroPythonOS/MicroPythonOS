@@ -81,12 +81,13 @@ class AppearanceManager:
         # Get the display driver from the active screen
         screen = lv.screen_active()
         disp = screen.get_display()
+        from .font_manager import FontManager
         lv.theme_default_init(
             disp,
             primary_color,
             cls._accent_color or lv.color_hex(0xFBDC05),
             theme_dark_bool,
-            lv.font_montserrat_12
+            FontManager.getFont(size=12)
         )
         # Reset keyboard button fix style so it's recreated with new theme colors
         cls._keyboard_button_fix_style = None

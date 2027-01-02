@@ -1,3 +1,5 @@
+from mpos.ui.font_manager import FontManager
+from mpos.i18n import tr
 import lvgl as lv
 
 from mpos import Activity, DisplayMetrics, Intent, SettingsActivity, SharedPreferences, WebServer, WifiService
@@ -18,16 +20,16 @@ class WebServerSettings(Activity):
         screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
 
         header = lv.label(screen)
-        header.set_text("WebServer")
-        header.set_style_text_font(lv.font_montserrat_20, lv.PART.MAIN)
+        header.set_text(tr("WebServer"))
+        header.set_style_text_font(FontManager.getFont(size=20), lv.PART.MAIN)
 
         self.status_label = lv.label(screen)
-        self.status_label.set_style_text_font(lv.font_montserrat_14, lv.PART.MAIN)
+        self.status_label.set_style_text_font(FontManager.getFont(size=14), lv.PART.MAIN)
         self.status_label.set_long_mode(lv.label.LONG_MODE.WRAP)
         self.status_label.set_width(lv.pct(100))
 
         self.detail_label = lv.label(screen)
-        self.detail_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        self.detail_label.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
         self.detail_label.set_long_mode(lv.label.LONG_MODE.WRAP)
         self.detail_label.set_width(lv.pct(100))
 
@@ -49,7 +51,7 @@ class WebServerSettings(Activity):
         self.settings_button.set_size(lv.pct(45), lv.SIZE_CONTENT)
         self.settings_button.add_event_cb(self.open_settings, lv.EVENT.CLICKED, None)
         settings_label = lv.label(self.settings_button)
-        settings_label.set_text("Settings")
+        settings_label.set_text(tr("Settings"))
         settings_label.center()
 
         self.setContentView(screen)
@@ -60,18 +62,18 @@ class WebServerSettings(Activity):
 
     def refresh_status(self):
         status = WebServer.status()
-        state_text = "Running" if status.get("started") else "Stopped"
-        self.status_label.set_text(f"Status: {state_text}")
-        autostart_text = "On" if status.get("autostart") else "Off"
+        state_text = tr("Running") if status.get("started") else tr("Stopped")
+        self.status_label.set_text(tr("Status: {}").format(state_text))
+        autostart_text = tr("On") if status.get("autostart") else tr("Off")
         port = status.get("port")
         ip_address = WifiService.get_ipv4_address()
         if ip_address:
             url_text = f"http://{ip_address}:{port}/"
         else:
             url_text = f"http://<wifi ip>:{port}/"
-        self.detail_label.set_text(f"URL: {url_text}\nAutostart: {autostart_text}")
+        self.detail_label.set_text(f"URL: {url_text}\n" + tr("Autostart") + ": " + autostart_text)
 
-        button_text = "Stop" if status.get("started") else "Start"
+        button_text = tr("Stop") if status.get("started") else tr("Start")
         self.action_label.set_text(button_text)
         self.action_label.center()
 

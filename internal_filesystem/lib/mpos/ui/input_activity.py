@@ -1,3 +1,5 @@
+from .font_manager import FontManager
+from ..i18n import tr
 import logging
 import lvgl as lv
 
@@ -138,7 +140,7 @@ class InputActivity(Activity):
         setting_label = lv.label(top_cont)
         setting_label.set_text(self.setting["title"])
         setting_label.align(lv.ALIGN.TOP_LEFT, 0, 0)
-        setting_label.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        setting_label.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
 
         ui = self.setting.get("ui")
         ui_options = self.setting.get("ui_options")
@@ -149,6 +151,8 @@ class InputActivity(Activity):
             self.radio_container.set_height(lv.SIZE_CONTENT)
             self.radio_container.set_flex_flow(lv.FLEX_FLOW.COLUMN)
             self.radio_container.add_event_cb(self.radio_event_handler, lv.EVENT.VALUE_CHANGED, None)
+            if self.setting.get("key") == "language" and DisplayMetrics.height() <= 240:
+                self.radio_container.set_style_pad_row(4, lv.PART.MAIN)
             # `allow_deselect` is an opt-in for inputs where "nothing
             # selected" is a legitimate value.
             self._radio_allow_deselect = bool(self.setting.get("allow_deselect", False))
@@ -211,7 +215,7 @@ class InputActivity(Activity):
 
             self._slider_val_label = lv.label(input_screen)
             self._slider_val_label.set_text(str(current_val))
-            self._slider_val_label.set_style_text_font(lv.font_montserrat_24, lv.PART.MAIN)
+            self._slider_val_label.set_style_text_font(FontManager.getFont(size=24), lv.PART.MAIN)
             self._slider_val_label.set_style_pad_top(DisplayMetrics.pct_of_width(6), lv.PART.MAIN)
 
             self.slider = lv.slider(input_screen)
@@ -249,7 +253,7 @@ class InputActivity(Activity):
                 self._scan_warning_label.set_text("")
                 self._scan_warning_label.set_long_mode(lv.label.LONG_MODE.WRAP)
                 self._scan_warning_label.set_width(lv.pct(95))
-                self._scan_warning_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+                self._scan_warning_label.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
                 self._scan_warning_label.set_style_text_color(lv.palette_main(lv.PALETTE.DEEP_ORANGE), lv.PART.MAIN)
                 self._scan_warning_label.set_style_margin_left(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
                 self._scan_warning_label.set_style_pad_top(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
@@ -265,7 +269,7 @@ class InputActivity(Activity):
             note_label.set_text(note_text)
             note_label.set_long_mode(lv.label.LONG_MODE.WRAP)
             note_label.set_width(lv.pct(95))
-            note_label.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+            note_label.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
             note_label.set_style_text_color(lv.color_hex(0x999999), lv.PART.MAIN)
             note_label.set_style_pad_top(DisplayMetrics.pct_of_width(3), lv.PART.MAIN)
 
@@ -280,7 +284,7 @@ class InputActivity(Activity):
         cancel_btn = lv.button(btn_cont)
         cancel_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         cancel_label = lv.label(cancel_btn)
-        cancel_label.set_text("Cancel")
+        cancel_label.set_text(tr("Cancel"))
         cancel_label.center()
         cancel_btn.add_event_cb(lambda e: self.cancel_input(), lv.EVENT.CLICKED, None)
         # Save button
@@ -288,7 +292,7 @@ class InputActivity(Activity):
         save_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         AppearanceManager.style_actions(save_btn, cancel_btn)
         save_label = lv.label(save_btn)
-        save_label.set_text("Save")
+        save_label.set_text(tr("Save"))
         save_label.center()
         save_btn.add_event_cb(lambda e: self.save_input(), lv.EVENT.CLICKED, None)
 
@@ -297,12 +301,12 @@ class InputActivity(Activity):
             cambutton.align(lv.ALIGN.BOTTOM_MID, 0, 0)
             cambutton.set_size(lv.pct(100), lv.pct(30))
             cambuttonlabel = lv.label(cambutton)
-            cambuttonlabel.set_text("Scan data from QR code")
-            cambuttonlabel.set_style_text_font(lv.font_montserrat_18, lv.PART.MAIN)
+            cambuttonlabel.set_text(tr("Scan data from QR code"))
+            cambuttonlabel.set_style_text_font(FontManager.getFont(size=18), lv.PART.MAIN)
             cambuttonlabel.align(lv.ALIGN.TOP_MID, 0, 0)
             cambuttonlabel2 = lv.label(cambutton)
             cambuttonlabel2.set_text("Tip: Create your own QR code,\nusing https://genqrcode.com or another tool.")
-            cambuttonlabel2.set_style_text_font(lv.font_montserrat_10, lv.PART.MAIN)
+            cambuttonlabel2.set_style_text_font(FontManager.getFont(size=10), lv.PART.MAIN)
             cambuttonlabel2.align(lv.ALIGN.BOTTOM_MID, 0, 0)
             cambutton.add_event_cb(self.cambutton_cb, lv.EVENT.CLICKED, None)
 

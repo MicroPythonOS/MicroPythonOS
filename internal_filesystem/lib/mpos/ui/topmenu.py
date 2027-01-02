@@ -1,3 +1,4 @@
+from ..i18n import tr
 import gc
 import logging
 import lvgl as lv
@@ -254,14 +255,14 @@ def _refresh_drawer_notifications():
     drawer_notifications_container.clean()
 
     if not notifications:
-        drawer_notifications_title.set_text(lv.SYMBOL.BELL + " Notifications")
+        drawer_notifications_title.set_text(lv.SYMBOL.BELL + " " + tr("Notifications"))
         empty_label = lv.label(drawer_notifications_container)
-        empty_label.set_text("No notifications")
+        empty_label.set_text(tr("No notifications"))
         empty_label.align(lv.ALIGN.TOP_LEFT, 0, 0)
         return
 
     drawer_notifications_title.set_text(
-        lv.SYMBOL.BELL + " Notifications (" + str(len(notifications)) + ")"
+        lv.SYMBOL.BELL + " " + tr("Notifications") + " (" + str(len(notifications)) + ")"
     )
 
     for notification in notifications:
@@ -485,6 +486,7 @@ def create_drawer():
     if drawer is not None:
         return
     drawer = lv.obj(lv.layer_top())
+    drawer.set_style_text_font(FontManager.getFont(), lv.PART.MAIN)
     # Fill from below the notification bar down to the bottom edge of the
     # screen so no strip of the underlying app stays visible (and tappable)
     # beneath the open drawer.
@@ -699,7 +701,7 @@ def create_drawer():
     notif_section.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
 
     drawer_notifications_title = lv.label(notif_section)
-    drawer_notifications_title.set_text(lv.SYMBOL.BELL + " Notifications")
+    drawer_notifications_title.set_text(lv.SYMBOL.BELL + " " + tr("Notifications"))
     drawer_notifications_title.set_width(lv.pct(100))
 
     drawer_notifications_container = lv.obj(notif_section)

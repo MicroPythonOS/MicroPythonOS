@@ -3,6 +3,7 @@ import logging
 import lvgl as lv
 
 from mpos import Activity, AppearanceManager, AppManager, AudioManager, DisplayManager, InputManager, Intent, NumberFormat, PowerManager, SettingsActivity, TimeZone, USBManager
+from mpos.i18n import LANGUAGES, app_name, available_languages
 from mpos.notification_manager import DEFAULT_NOTIFICATION_SOUND, NOTIFICATION_SOUND_OPTIONS, NotificationManager
 from mpos.ui import gesture_navigation
 
@@ -124,6 +125,13 @@ class Settings(SettingsActivity):
                 "placeholder": "Scan and connect to Wi-Fi",
             },
             {
+                "title": "Language",
+                "key": "language",
+                "ui": "radiobuttons",
+                "ui_options": LANGUAGES,
+                "default_value": "en",
+            },
+            {
                 "title": "Hotspot",
                 "key": "hotspot_settings",
                 "ui": "activity",
@@ -191,7 +199,7 @@ class Settings(SettingsActivity):
             # meaningful: it means "boot straight to the launcher, don't
             # autostart anything". The user needs to be able to reach that
             # state by tapping the currently-selected app to un-select it.
-            {"title": "Auto Start App", "key": "auto_start_app", "ui": "radiobuttons", "ui_options":  [(app.name, app.fullname) for app in AppManager.get_app_list()], "allow_deselect": True},
+            {"title": "Auto Start App", "key": "auto_start_app", "ui": "radiobuttons", "ui_options":  [(app_name(app), app.fullname) for app in AppManager.get_app_list()], "allow_deselect": True},
             {"title": "Check IMU Calibration", "key": "check_imu_calibration", "ui": "activity", "activity_class": CheckIMUCalibrationActivity},
             {"title": "Calibrate IMU", "key": "calibrate_imu", "ui": "activity", "activity_class": CalibrateIMUActivity},
             # USB host mode is expert-grade: activating kills USB-CDC (the
@@ -204,6 +212,12 @@ class Settings(SettingsActivity):
             {"title": "Format internal data partition", "key": "format_internal_data_partition", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("No, do not format", "no"), ("Yes, erase all settings, files and non-builtin apps", "yes")], "changed_callback": self.format_internal_data_partition},
             {"title": "Format sdcard FAT32", "key": "format_sdcard_fat32", "dont_persist": True, "ui": "radiobuttons", "ui_options":  [("No, do not format", "no"), ("Yes, format sdcard as FAT32", "yes")], "changed_callback": self.format_sdcard_fat32},
         ]
+
+    def startSettingActivity(self, setting):
+        if setting["key"] == "language":
+            setting = setting.copy()
+            setting["ui_options"] = available_languages()
+        super().startSettingActivity(setting)
 
     # Change handlers:
     def usb_host_mode_changed(self, new_value):
