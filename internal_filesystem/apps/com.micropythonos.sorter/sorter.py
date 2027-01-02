@@ -2,6 +2,7 @@ from mpos import Activity, AppearanceManager, AudioManager, DisplayMetrics, Inte
 from mpos.ui.input_manager import InputManager
 import mpos.ui
 import lvgl as lv
+import heapq
 import os
 import random
 import time
@@ -16,15 +17,18 @@ _EMOJIS = sorted([f for f in os.listdir(_EMOJI_FS_DIR) if f.endswith(".png")])
 # littlefs.
 _MAX_EMOJI_ORDER = 20
 
-# Difficulty scaling knobs. These tune how quickly each dimension grows.
-_LEVEL1_FILLED = 2
-_LEVEL1_CAPACITY = 3
-_LEVEL1_EXTRA = 2
-_FILLED_STEP_EVERY = 2   # +1 filled tube every N levels
-_CAPACITY_STEP_EVERY = 5  # +1 tube depth every N levels
-_EXTRA_DROP_EVERY = 4    # -1 spare tube every N levels
-_EXTRA_MIN = 1
-_MAX_FILLED = 7
+# Difficulty scaling: (first level, filled tubes, capacity, spare tubes).
+# One dimension changes at a time, with several levels to practise each setup.
+_LEVEL_STEPS = (
+    (1, 2, 3, 2),
+    (3, 3, 3, 2),
+    (5, 4, 3, 2),
+    (8, 4, 4, 2),
+    (11, 5, 4, 2),
+    (14, 5, 5, 2),
+    (17, 6, 5, 2),
+)
+_MAX_FILLED = 6
 _MAX_CAPACITY = 5
 _MAX_LEVEL = 100
 
@@ -126,48 +130,101 @@ def _shuffle_seeded(lst, rand_int):
 _YIELD_EVERY_STATES = 128
 
 
+def _count_blocks(tubes):
+    total = 0
+    for tube in tubes:
+        last = None
+        for item in tube:
+            if item != last:
+                total += 1
+                last = item
+    return total
+
+
+def _map_solution(tubes, capacity, path):
+    actual = [list(t) for t in tubes]
+    mapped = []
+    for src_idx, tgt_idx in path:
+        order = sorted(range(len(actual)), key=lambda k: tuple(actual[k]))
+        src = order[src_idx]
+        tgt = order[tgt_idx]
+        _apply_move(actual[src], actual[tgt], capacity)
+        mapped.append((src, tgt))
+    return mapped
+
+
 def _solve_path_iter(tubes, capacity, max_states, out=None, yield_every=_YIELD_EVERY_STATES):
     """Yield periodically while searching; append the path to *out*."""
     if _is_solved(tubes):
         if out is not None:
             out.append([])
         return
-    start = tuple(tuple(t) for t in tubes)
+    colors = set()
+    for tube in tubes:
+        for item in tube:
+            colors.add(item)
+    filled = len(colors)
+    start = tuple(sorted(tuple(t) for t in tubes))
+    start_h = _count_blocks(start) - filled
+    heap = [(3 * start_h, 0, 0, start)]
     parent = {start: (None, None, None)}
-    queue = [start]
-    idx = 0
+    gscore = {start: 0}
+    counter = 0
     steps = 0
-    while idx < len(queue) and len(parent) < max_states:
-        state = queue[idx]
-        idx += 1
+    while heap and len(parent) < max_states:
+        _, _, g, state = heapq.heappop(heap)
+        if gscore.get(state) != g:
+            continue
         current = [list(t) for t in state]
+        first_empty = -1
+        for k, t in enumerate(current):
+            if not t:
+                first_empty = k
+                break
         for i, src in enumerate(current):
             if not src:
                 continue
+            if i > 0 and state[i] == state[i - 1]:
+                continue
+            src_uniform = True
+            first = src[0]
+            for item in src:
+                if item != first:
+                    src_uniform = False
+                    break
             for j, tgt in enumerate(current):
                 if i == j:
                     continue
-                if _can_move(src, tgt, capacity):
-                    new_tubes = [list(t) for t in state]
-                    _apply_move(new_tubes[i], new_tubes[j], capacity)
-                    new_state = tuple(tuple(t) for t in new_tubes)
-                    if new_state not in parent:
-                        parent[new_state] = (state, i, j)
-                        steps += 1
-                        if steps % yield_every == 0:
-                            yield None
-                        if _is_solved(new_tubes):
-                            path = [(i, j)]
-                            cur = state
-                            while parent[cur][0] is not None:
-                                _, s, t = parent[cur]
-                                path.append((s, t))
-                                cur = parent[cur][0]
-                            path.reverse()
-                            if out is not None:
-                                out.append(path)
-                            return
-                        queue.append(new_state)
+                if not tgt:
+                    if j != first_empty or src_uniform:
+                        continue
+                if not _can_move(src, tgt, capacity):
+                    continue
+                new_tubes = [list(t) for t in state]
+                _apply_move(new_tubes[i], new_tubes[j], capacity)
+                new_state = tuple(sorted(tuple(t) for t in new_tubes))
+                new_g = g + 1
+                if new_g >= gscore.get(new_state, 1 << 30):
+                    continue
+                gscore[new_state] = new_g
+                parent[new_state] = (state, i, j)
+                counter += 1
+                steps += 1
+                if steps % yield_every == 0:
+                    yield None
+                if _is_solved(new_tubes):
+                    path = [(i, j)]
+                    cur = state
+                    while parent[cur][0] is not None:
+                        _, s, t = parent[cur]
+                        path.append((s, t))
+                        cur = parent[cur][0]
+                    path.reverse()
+                    if out is not None:
+                        out.append(_map_solution(tubes, capacity, path))
+                    return
+                new_h = _count_blocks(new_state) - filled
+                heapq.heappush(heap, (2 * new_g + 3 * new_h, counter, new_g, new_state))
     if out is not None:
         out.append([])
 
@@ -184,7 +241,7 @@ def _generate_level_iter(filled, capacity, extra, rand_int, max_retries=30, out=
     for i in range(filled):
         balls.extend([i] * capacity)
 
-    max_states = filled * 5000
+    max_states = filled * 100
 
     tubes = []
     for attempt in range(1, max_retries + 1):
@@ -224,10 +281,12 @@ def _generate_level(filled, capacity, extra, rand_int, max_retries=30, progress_
 
 def _level_params(level):
     level = max(1, min(level, _MAX_LEVEL))
-    filled = min(_MAX_FILLED, _LEVEL1_FILLED + (level - 1) // _FILLED_STEP_EVERY)
-    capacity = min(_MAX_CAPACITY, _LEVEL1_CAPACITY + (level - 1) // _CAPACITY_STEP_EVERY)
-    extra = max(_EXTRA_MIN, _LEVEL1_EXTRA - (level - 1) // _EXTRA_DROP_EVERY)
-    return filled, capacity, extra
+    params = _LEVEL_STEPS[0][1:]
+    for first_level, filled, capacity, extra in _LEVEL_STEPS:
+        if level < first_level:
+            break
+        params = (filled, capacity, extra)
+    return params
 
 
 class Sorter(Activity):
@@ -420,7 +479,11 @@ class Sorter(Activity):
 
         num_tubes = len(self.tubes)
         gap = 4
-        tube_width = max(28, (DisplayMetrics.width() - (num_tubes - 1) * gap) // num_tubes)
+        tube_width = (DisplayMetrics.width() - (num_tubes - 1) * gap) // num_tubes
+        if tube_width < 28:
+            gap = 2
+            tube_width = (DisplayMetrics.width() - (num_tubes - 1) * gap) // num_tubes
+        tube_width = max(20, tube_width)
         game_h = DisplayMetrics.pct_of_height(75)
         max_tube_h = DisplayMetrics.pct_of_height(65)
         emoji_sz = max(14, min(32, tube_width - 4, int(max_tube_h // (self.capacity * 1.3))))

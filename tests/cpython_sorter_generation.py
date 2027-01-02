@@ -11,6 +11,7 @@ Usage:
 """
 
 import ast
+import heapq
 import os
 import random
 import unittest
@@ -27,6 +28,8 @@ KEEP_FUNCTIONS = {
     "_top_run",
     "_make_lcg",
     "_shuffle_seeded",
+    "_count_blocks",
+    "_map_solution",
     "_solve_path",
     "_solve_path_iter",
     "_generate_level",
@@ -50,7 +53,7 @@ def load_solver():
         def listdir(_path):
             return []
 
-    namespace = {"random": random, "os": FakeOS}
+    namespace = {"random": random, "os": FakeOS, "heapq": heapq}
     exec(compile(ast.Module(body=body, type_ignores=[]), SORTER_PATH, "exec"), namespace)
     return namespace
 
@@ -120,6 +123,44 @@ class TestSorterGeneration(unittest.TestCase):
         for _ in generator:
             pass
         self.assertEqual((tubes, moves), out[0])
+
+    def test_generated_solution_solves_the_level(self):
+        generate = self.solver["_generate_level"]
+        params = self.solver["_level_params"]
+        can_move = self.solver["_can_move"]
+        apply_move = self.solver["_apply_move"]
+        is_solved = self.solver["_is_solved"]
+        for level in (1, 5, 11, 17, 20):
+            filled, capacity, extra = params(level)
+            tubes, moves = generate(filled, capacity, extra, self._rand_for_level(level))
+            self.assertTrue(moves, "level %s should have a solution" % level)
+            state = [list(t) for t in tubes]
+            for src, tgt in moves:
+                self.assertTrue(can_move(state[src], state[tgt], capacity))
+                apply_move(state[src], state[tgt], capacity)
+            self.assertTrue(is_solved(state), "solution should solve level %s" % level)
+
+    def test_difficulty_ramps_gradually_to_level_20(self):
+        params = self.solver["_level_params"]
+        max_filled = self.solver["_MAX_FILLED"]
+        max_capacity = self.solver["_MAX_CAPACITY"]
+        previous = params(1)
+        self.assertEqual(previous, (2, 3, 2))
+        for level in range(2, 21):
+            filled, capacity, extra = params(level)
+            self.assertGreaterEqual(filled, previous[0])
+            self.assertGreaterEqual(capacity, previous[1])
+            self.assertEqual(extra, 2)
+            self.assertLessEqual(filled, max_filled)
+            self.assertLessEqual(capacity, max_capacity)
+            self.assertLessEqual(filled + extra, 8)
+            filled_jump = filled - previous[0]
+            capacity_jump = capacity - previous[1]
+            self.assertLessEqual(filled_jump, 1)
+            self.assertLessEqual(capacity_jump, 1)
+            self.assertLessEqual(filled_jump + capacity_jump, 1)
+            previous = (filled, capacity, extra)
+        self.assertEqual(params(20), (6, 5, 2))
 
 
 if __name__ == "__main__":
