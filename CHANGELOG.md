@@ -14,7 +14,7 @@ Frameworks:
 
 Platform:
 - ESP32 display: synchronous `lcd_bus.tx_color()` no longer hangs forever. `trans_done` is volatile now, so the wait loop re-reads it, and the flag is cleared before a synchronous transfer so an earlier asynchronous transfer cannot make it return early.
-- ESP32 network: mDNS is disabled to save about 21 KB. The badge no longer advertises `<hostname>.local`, and `socket.getaddrinfo` no longer resolves `*.local` hostnames.
+- ESP32 network: mDNS is disabled to save about 21 KB. The badge no longer advertises `<hostname>.local`, and `socket.getaddrinfo` no longer resolves `*.local` hostnames (can be re-added in pure MicroPython if needed).
 
 0.26.0
 ======
